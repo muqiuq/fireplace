@@ -30,7 +30,7 @@ struct Log {
 
 struct Stack {
     std::array<Log,4> logs{};
-    void update(double elapsed);
+    void update(double elapsed,float fuel=1);
     float sourceHeight(int layer, float x) const {
         if (layer == 2) return 51;
         int first = layer*2;

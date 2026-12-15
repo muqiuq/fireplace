@@ -1,4 +1,5 @@
 #include "fire.hpp"
+#include "burn.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -51,7 +52,35 @@ void checkWood() {
     }
 }
 
+void checkBurn() {
+    Burn burn;
+    burn.minutes=1;
+    burn.advance(600,100,100,false);
+    check(burn.power && burn.fuel==1,"continuous burn");
+    burn.manual=true;
+    burn.advance(30,100,100,false);
+    check(burn.fuel==0.5,"full load duration");
+    burn.advance(180,100,100,true);
+    burn.power=false;
+    check(burn.advance(10,100,100,false)==0 && burn.fuel==0.5,"save wood when paused or off");
+    burn.power=true;
+    check(burn.advance(80,125,120,false)==20 && !burn.power && !burn.fuel,"burn out");
+    burn.advance(1000,100,100,false);
+    check(!burn.power && !burn.fuel,"no automatic reload");
+    burn.addWood();
+    check(burn.power && burn.fuel==1 && burn.loads==1,"relight");
+    Fire fire;
+    fire.setFuel(0);
+    fire.advance();
+    for (auto log:fire.wood().logs) check(log.age==1 && log.top(log.x)==0,"spent log");
+    fire.addWood();
+    fire.setFuel(1);
+    fire.advance();
+    check(fire.wood().logs[0].age<0.5f,"fresh wood");
+}
+
 int main() {
+    checkBurn();
     checkWood();
     Fire fire;
     fire.setHeat(0);

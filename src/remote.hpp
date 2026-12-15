@@ -4,8 +4,13 @@
 #include <string>
 
 #include "messages.hpp"
+#include "burn.hpp"
+
+class Music;
+class ScreenPower;
 
 struct DisplayState {
+    Burn burn;
     int heat = 100, speed = 100, brightness = 100, sparks = 100;
     int crackle = 16, volume = 22;
     bool fullscreen = false, audioAvailable = false;
@@ -18,7 +23,8 @@ struct DisplayState {
 // main thread. A zero port leaves the keyboard controls available offline.
 class Remote {
 public:
-    Remote(const std::string& assets, int port, float heat, bool loopback = false);
+    Remote(const std::string& assets, int port, float heat, bool loopback = false,
+           Music* music = nullptr, ScreenPower* screen = nullptr);
     ~Remote();
     DisplayState state();
     void changeHeat(int delta);

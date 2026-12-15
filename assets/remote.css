@@ -101,13 +101,13 @@ h2 { margin:0; font-size:19px; font-weight:500; letter-spacing:-.35px }
 #expand[aria-expanded=true] .icon { transform:rotate(180deg) }
 #sliders { padding:2px 26px 26px }
 #sliders .slider { margin-top:16px }
-#sliders label,#fullscreen span { display:flex; gap:10px; align-items:center; color:#f2e7dd }
+#sliders label,[role=switch] span { display:flex; gap:10px; align-items:center; color:#f2e7dd }
 #sliders .icon { color:#f4aa66; width:18px; height:18px }
-#fullscreen { width:100%; margin-top:8px; min-height:44px; font-size:15px; font-weight:500 }
-#fullscreen i { width:44px; height:25px; background:#56483e; border-radius:16px; padding:4px }
-#fullscreen i::before { content:""; display:block; width:17px; height:17px; background:#e7dbd1; border-radius:50%; transition:transform .15s }
-#fullscreen[aria-checked=true] i { background:var(--gold) }
-#fullscreen[aria-checked=true] i::before { transform:translateX(19px); background:#41200c }
+[role=switch] { width:100%; margin-top:8px; min-height:44px; font-size:15px; font-weight:500 }
+[role=switch] i { width:44px; height:25px; background:#56483e; border-radius:16px; padding:4px }
+[role=switch] i::before { content:""; display:block; width:17px; height:17px; background:#e7dbd1; border-radius:50%; transition:transform .15s }
+[role=switch][aria-checked=true] i { background:var(--gold) }
+[role=switch][aria-checked=true] i::before { transform:translateX(19px); background:#41200c }
 #sound { margin-top:15px; border-top:1px solid var(--line); padding-top:20px }
 #sound h2 { font:normal 23px Georgia,serif }
 #sound input:disabled { opacity:.45; cursor:default }
@@ -199,3 +199,70 @@ body:has(dialog[open]) { overflow:hidden }
   #expand { font-size:22px }
   #fire .scene .row { padding-inline:14px }
 }
+
+/* Power and wood stay in reach when the picture sliders are collapsed. */
+select { font:inherit; font-size:14px; color:#ffebd6; background:#191411; border:1px solid #544337; border-radius:10px; padding:8px; min-height:40px; cursor:pointer; min-width:0 }
+#hearth { padding:4px 26px 14px }
+#hearth:has(+ #sliders:not([hidden])) { border-bottom:1px solid var(--line) }
+#power { width:auto; margin:0 }
+#mode { min-width:128px }
+#fire.off .scene { background-blend-mode:normal,luminosity; background-color:#211c18; background-image:linear-gradient(#110e0cb3,#211c18),url(/preview.png) }
+#wood { margin-top:12px }
+#burnTime { margin-bottom:8px }
+#burnTime label { font-size:14px; color:var(--muted) }
+#burnMinutes { flex-shrink:0 }
+#addWood { min-height:40px; font-size:15px }
+#wood .time { width:60% }
+#media { display:grid; gap:24px; grid-template-columns:minmax(0,1fr) }
+#music { padding:22px 26px }
+#music .now,#noMusic,#uploadStatus:not(:empty) { margin-top:16px }
+#uploadStatus { overflow-wrap:anywhere; color:var(--gold) }
+#track { margin-top:7px; width:100%; font-size:16px; padding:11px 12px; text-overflow:ellipsis }
+#upload { color:var(--gold); border-color:#916039; background:#362518 }
+.player { margin-top:16px; flex-wrap:wrap; gap:8px }
+.transport { gap:6px }
+.transport button { width:42px; height:42px; color:#ffdbb8 }
+.transport button:disabled,#power:disabled,#pause:disabled { opacity:.45; cursor:default }
+.transport .icon { fill:currentColor }
+#play { border-radius:50%; color:#321b0e; width:46px; height:46px }
+#play .icon { stroke-width:3 }
+#music .slider { border-top:1px solid var(--line); padding-top:15px }
+#music .slider label { display:flex; gap:10px; align-items:center }
+#music .slider .icon { color:var(--gold); width:18px }
+@media(max-width:930px) {
+  #media { gap:16px }
+  #music,#hearth { padding-inline:18px }
+}
+@media(max-width:790px) {
+  #music { padding:16px }
+  #musicTitle { font-size:25px }
+  .transport { gap:0 }
+  #play { width:42px; height:42px }
+  #music .slider { margin-top:12px; padding-top:12px }
+  #hearth { padding-inline:16px }
+  #fire .scene { height:112px }
+}
+@media(max-width:365px) {
+  #repeat { font-size:13px; padding-inline:4px }
+  .transport button { width:36px }
+}
+
+#screenPanel { border-top:1px solid var(--line); margin-top:14px; padding-top:15px }
+#screenTitle { display:flex; align-items:center; gap:10px; font-size:16px }
+#screenTitle .icon { color:var(--gold) }
+.screenButtons { display:flex; border:1px solid #544337; padding:3px; border-radius:12px; background:#171310 }
+.screenButtons button { color:var(--muted); min-width:60px; min-height:34px; font-size:14px; border-radius:8px }
+.screenButtons button[aria-pressed=true] { background:#493122; color:#ffc18a }
+#screenStatus:not(:empty) { color:#ffc18a; margin:10px 0 }
+#editScreen { padding:12px 0 2px; font-size:14px; width:100%; min-height:42px; color:#f2e7dd }
+#editScreen .icon { width:16px; height:16px }
+#editScreen[aria-expanded=true] .icon { transform:rotate(180deg) }
+#screenPlan { margin-left:auto; color:var(--gold); font-variant-numeric:tabular-nums }
+#screenForm { display:grid; gap:12px; padding:16px 0 5px }
+#screenEnabled { width:20px; height:20px; accent-color:var(--gold); cursor:pointer }
+.screenTimes { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+.screenTimes label { color:var(--muted); font-size:14px; min-width:0 }
+.screenTimes input { width:100%; min-width:0; padding:9px 6px; min-height:44px; margin-top:5px; font-size:16px; color:#ffebd6 }
+#piTime { color:var(--gold) }
+#saveScreen { width:auto; padding:0 18px; height:42px; font-size:14px }
+#cancelScreen { font-size:15px; min-height:42px }

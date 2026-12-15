@@ -52,7 +52,7 @@ build_pi() {
     mkdir -p build
     docker build --platform linux/arm64 -t fireplace-pi-builder:bookworm - < linux/Dockerfile
     COPYFILE_DISABLE=1 tar --format=ustar -cf - src assets docs/artwork.md docs/preview.png \
-        docs/remote.png docs/remote-mobile.png docs/messages.png docs/crackle.m4a \
+        docs/remote.png docs/remote-mobile.png docs/screen.png docs/messages.png docs/crackle.m4a \
         macos/icon.png linux Makefile VERSION README.md |
         docker run --rm -i --platform linux/arm64 --user 1000:1000 \
             fireplace-pi-builder:bookworm sh -ec '

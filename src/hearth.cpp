@@ -35,7 +35,7 @@ float fall(double elapsed, Collapse event) {
 }
 } // namespace
 
-void Stack::update(double elapsed) {
+void Stack::update(double elapsed,float fuel) {
     float rearLoss=0;
     for (int i=0; i<4; ++i) {
         const auto& rest=places[i];
@@ -44,6 +44,10 @@ void Stack::update(double elapsed) {
         float wear=1-std::exp(-elapsed/rest.timeScale);
         float age=rest.initialChar+(rest.finalChar-rest.initialChar)*wear;
         float bed=rest.radius*0.24f*wear;
+        // Small pieces finish first and settle into the bed of ash.
+        float spent=std::min(1.f,(1-fuel)*(1+0.055f*i));
+        age=std::min(1.f,age+(1-age)*spent*spent);
+        bed+=rest.radius*0.68f*spent*spent;
         float drop=0;
         for (auto event : supports[i]) drop+=fall(elapsed,event);
         // The left end of the front piece shares some of the load at

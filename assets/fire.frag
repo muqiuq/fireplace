@@ -51,6 +51,7 @@ float timber(vec2 pixel, vec4 pose, vec4 surface, float light, float pulse,
     float edge = max(bias.x,bias.y) + 0.26*min(bias.x,bias.y);
     float depth = 1.0 - 0.52*edge*edge - age + wear*(1.0-age*0.52);
     float cover = smoothstep(-0.015,0.023,depth) * smoothstep(0.05,0.93,bark.a);
+    cover *= smoothstep(0.0,0.07,1.0-age);
     cover *= smoothstep(44.0,74.0,pixel.y + 25.0*(grain-0.5));
 
     float charred = 1.0-smoothstep(0.18,0.75,depth);

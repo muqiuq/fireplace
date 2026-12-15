@@ -41,6 +41,64 @@
           <button id="pause" class="outline"><span></span><b>Pause</b></button>
         </div>
       </div>
+      <div id="hearth">
+        <div class="row">
+          <button class="row" role="switch" aria-checked="true" aria-label="Fire power" id="power">
+            <i aria-hidden="true"></i><span>Fire on</span>
+          </button>
+          <select id="mode" aria-label="Burn mode">
+            <option value="0">Continuous</option>
+            <option value="1">Burn down</option>
+          </select>
+        </div>
+        <div id="wood" hidden>
+          <div class="row" id="burnTime">
+            <label for="burnMinutes">Full load at normal heat &amp; speed</label>
+            <select id="burnMinutes">
+              <option value="1">1 min</option><option value="5">5 min</option>
+              <option value="10">10 min</option><option value="20" selected>20 min</option>
+              <option value="30">30 min</option><option value="60">1 hour</option>
+              <option value="120">2 hours</option>
+            </select>
+          </div>
+          <div class="row">
+            <div class="time"><span id="woodStatus"></span><progress aria-label="Wood remaining" id="fuel" max="100"></progress></div>
+            <button id="addWood">+ Add wood</button>
+          </div>
+        </div>
+        <section id="screenPanel" aria-labelledby="screenTitle" hidden>
+          <div class="row">
+            <h2 id="screenTitle">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+              Screen
+            </h2>
+            <div class="screenButtons" role="group" aria-label="All displays">
+              <button id="screenOn" aria-pressed="false">On</button>
+              <button id="screenOff" aria-pressed="false">Off</button>
+            </div>
+          </div>
+          <div id="screenStatus" class="muted" role="status"></div>
+          <button class="row" id="editScreen" aria-controls="screenForm" aria-expanded="false">
+            Daily schedule <span id="screenPlan"></span>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <form id="screenForm" hidden>
+            <label class="row" for="screenEnabled">Enable schedule
+              <input id="screenEnabled" type="checkbox">
+            </label>
+            <div class="screenTimes">
+              <label>Turn on<input id="wakeTime" type="time" step="60" required></label>
+              <label>Turn off<input id="sleepTime" type="time" step="60" required></label>
+            </div>
+            <div class="muted" id="piTime"></div>
+            <div class="muted">Applies to all displays when saved. Manual changes last until the next scheduled switch.</div>
+            <div class="row">
+              <button type="button" id="cancelScreen">Cancel</button>
+              <button class="primary" id="saveScreen">Save schedule</button>
+            </div>
+          </form>
+        </section>
+      </div>
       <div id="sliders">
         <div id="picture"></div>
         <button class="row" type="button" role="switch" aria-checked="false" id="fullscreen">
@@ -54,6 +112,37 @@
           </div>
         </div>
       </div>
+    </section>
+    <div id="media">
+    <section class="card" id="music" aria-labelledby="musicTitle">
+      <div class="row">
+        <h1 id="musicTitle">Music</h1>
+        <input type="file" id="files" multiple accept=".mp3,audio/mpeg" hidden>
+        <button id="upload" class="outline">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>
+          Upload MP3
+        </button>
+      </div>
+      <div id="uploadStatus" class="muted" role="status"></div>
+      <div id="library" hidden>
+        <div class="row now">
+          <span id="musicStatus" class="muted"></span>
+          <span id="trackCount" class="muted"></span>
+        </div>
+        <select id="track" aria-label="Choose track"></select>
+        <div class="row player">
+          <div class="row transport">
+            <button id="previous" aria-label="Previous track"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14M19 5v14L8 12Z"/></svg></button>
+            <button id="play" class="primary" aria-label="Play"></button>
+            <button id="next" aria-label="Next track"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14M5 5v14l11-7Z"/></svg></button>
+            <button id="stop" aria-label="Stop"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12v12H6Z"/></svg></button>
+          </div>
+          <select id="repeat" aria-label="Repeat">
+            <option value="off">Repeat off</option><option value="all">Repeat all</option><option value="one">Repeat one</option>
+          </select>
+        </div>
+      </div>
+      <div id="noMusic" class="muted">Upload MP3s to play on the fireplace. Up to 64 MB each.</div>
     </section>
     <section class="card" id="manager" aria-labelledby="heading">
       <div class="row top">
@@ -82,6 +171,7 @@
         <button id="clear">Clear all</button>
       </div>
     </section>
+    </div>
   </div>
   <div class="error" id="error" role="alert"></div>
 </main>

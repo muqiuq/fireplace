@@ -3,7 +3,7 @@ VERSION := $(shell cat VERSION)
 CONFIG ?= release
 OUT := build/$(CONFIG)
 PROGRAM := $(OUT)/fireplace
-SOURCES := src/main.cpp src/audio.cpp src/fire.cpp src/hearth.cpp src/renderer.cpp src/remote.cpp src/messages.cpp src/lettering.cpp
+SOURCES := src/main.cpp src/screen.cpp src/audio.cpp src/music.cpp src/fire.cpp src/hearth.cpp src/renderer.cpp src/remote.cpp src/messages.cpp src/lettering.cpp
 OBJECTS := $(SOURCES:src/%.cpp=$(OUT)/%.o)
 CPPFLAGS += $(shell sdl2-config --cflags) $(shell libpng-config --cflags)
 CXXFLAGS += -std=c++17 -Wall -Wextra -Wpedantic -MMD -MP
@@ -11,8 +11,9 @@ LDLIBS += $(shell sdl2-config --libs) $(shell libpng-config --ldflags)
 ifeq ($(shell uname -s),Darwin)
     LDLIBS += -framework OpenGL -framework CoreText -framework CoreGraphics -framework CoreFoundation
 else
-    CPPFLAGS += $(shell pkg-config --cflags pangocairo) -pthread
-    LDLIBS += -lGLESv2 $(shell pkg-config --libs pangocairo) -pthread
+    OBJECTS += $(OUT)/screen_linux.o $(OUT)/output-power.o
+    CPPFLAGS += -I$(OUT) $(shell pkg-config --cflags pangocairo wayland-client x11 xext) -pthread
+    LDLIBS += -lGLESv2 $(shell pkg-config --libs pangocairo wayland-client x11 xext) -pthread
 endif
 ifeq ($(CONFIG),debug)
     CXXFLAGS += -O0 -g
@@ -36,6 +37,16 @@ run: all
 
 $(OUT):
 	mkdir -p $@
+ifneq ($(shell uname -s),Darwin)
+POWER_XML := src/vendor/wlr-output-power-management-unstable-v1.xml
+$(OUT)/output-power.h: $(POWER_XML) | $(OUT)
+	wayland-scanner client-header $< $@
+$(OUT)/output-power.c: $(POWER_XML) | $(OUT)
+	wayland-scanner private-code $< $@
+$(OUT)/output-power.o: $(OUT)/output-power.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+$(OUT)/screen_linux.o: $(OUT)/output-power.h
+endif
 $(OUT)/main.o: VERSION
 $(OUT)/main.o: CPPFLAGS += -DFIREPLACE_VERSION='"$(VERSION)"'
 $(OUT)/%.o: src/%.cpp | $(OUT)
@@ -49,19 +60,19 @@ $(OUT)/test_fire: $(OUT)/test_fire.o $(OUT)/fire.o $(OUT)/hearth.o
 	$(CXX) $(LDFLAGS) $^ -o $@
 $(OUT)/test_remote.o: tests/test_remote.cpp | $(OUT)
 	$(CXX) -Isrc $(CXXFLAGS) -O0 -c $< -o $@
-$(OUT)/test_remote: $(OUT)/test_remote.o $(OUT)/remote.o $(OUT)/messages.o
-	$(CXX) $(LDFLAGS) $^ -pthread -o $@
+$(OUT)/test_remote: $(OUT)/test_remote.o $(OUT)/remote.o $(OUT)/screen.o $(OUT)/messages.o $(OUT)/music.o
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/test_lettering.o: tests/test_lettering.cpp | $(OUT)
 	$(CXX) -Isrc $(CXXFLAGS) -c $< -o $@
 $(OUT)/test_lettering: $(OUT)/test_lettering.o $(OUT)/lettering.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/test_audio.o: tests/test_audio.cpp | $(OUT)
 	$(CXX) -Isrc $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
-$(OUT)/test_audio: $(OUT)/test_audio.o $(OUT)/audio.o
+$(OUT)/test_audio: $(OUT)/test_audio.o $(OUT)/audio.o $(OUT)/music.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 test: $(OUT)/test_fire $(OUT)/test_remote $(OUT)/test_lettering $(OUT)/test_audio
 	$(OUT)/test_fire
-	$(OUT)/test_remote
+	$(TEST_ENV) $(OUT)/test_remote
 	$(TEST_ENV) $(OUT)/test_lettering
 	$(TEST_ENV) SDL_AUDIODRIVER=dummy $(OUT)/test_audio
 smoke: $(PROGRAM)
@@ -104,8 +115,8 @@ package: $(PROGRAM)
 	mkdir -p build/fireplace/assets build/fireplace/docs
 	cp $(PROGRAM) build/fireplace/
 	cp $(ASSETS) build/fireplace/assets/
-	cp docs/artwork.md docs/preview.png docs/remote.png docs/remote-mobile.png docs/messages.png docs/crackle.m4a build/fireplace/docs/
-	cp VERSION README.md src/vendor/httplib.LICENSE build/fireplace/
+	cp docs/artwork.md docs/preview.png docs/remote.png docs/remote-mobile.png docs/screen.png docs/messages.png docs/crackle.m4a build/fireplace/docs/
+	cp VERSION README.md $(POWER_XML) src/vendor/httplib.LICENSE build/fireplace/
 	tar -C build -czf build/fireplace-linux-$(shell uname -m).tar.gz fireplace
 
 DEBROOT := build/deb
@@ -115,6 +126,7 @@ deb: $(PROGRAM)
 	sed 's/@ARCH@/$(ARCH)/; s/@VERSION@/$(VERSION)/' linux/control > $(DEBROOT)/DEBIAN/control
 	install -m755 $(PROGRAM) $(DEBROOT)/usr/lib/fireplace/fireplace
 	install -m644 $(ASSETS) $(DEBROOT)/usr/lib/fireplace/assets/
+	install -Dm644 $(POWER_XML) $(DEBROOT)/usr/share/doc/fireplace/$(notdir $(POWER_XML))
 	install -Dm644 src/vendor/httplib.LICENSE $(DEBROOT)/usr/share/doc/fireplace/httplib.LICENSE
 	install -Dm644 linux/fireplace.desktop $(DEBROOT)/usr/share/applications/fireplace.desktop
 	install -Dm644 macos/icon.png $(DEBROOT)/usr/share/pixmaps/fireplace.png

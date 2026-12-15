@@ -1,4 +1,7 @@
 #include "remote.hpp"
+#include "music.hpp"
+#include "screen.hpp"
+#include "text.hpp"
 #include "vendor/httplib.h"
 
 #include <arpa/inet.h>
@@ -77,28 +80,6 @@ int number(const Request& req, const std::string& key, int low, int high) {
     return result;
 }
 
-// Count Unicode scalar values, rejecting malformed UTF-8 before it gets
-// anywhere near the system text renderer.
-int messageLength(const std::string& text) {
-    int count=0;
-    bool visible=false;
-    for (size_t i=0; i<text.size();) {
-        unsigned char lead=text[i++];
-        if (++count>40 || lead<32 || lead>=245 || (lead>=128 && lead<194)) return 0;
-        int extra=lead<128 ? 0 : lead<224 ? 1 : lead<240 ? 2 : 3;
-        unsigned cp=extra ? lead & (63>>extra) : lead;
-        for (int j=0; j<extra; ++j) {
-            if (i==text.size() || (text[i]&192)!=128) return 0;
-            cp=(cp<<6)|(text[i++]&63);
-        }
-        if ((extra==2 && cp<0x800) || (extra==3 && cp<0x10000) ||
-            (cp>=0xd800 && cp<=0xdfff) || cp>0x10ffff || (cp>=127 && cp<160)
-            || cp==0x2028 || cp==0x2029) return 0;
-        if (cp>32 && cp!=160 && !(cp>=0x2000 && cp<=0x200f)) visible=true;
-    }
-    return visible ? count : 0;
-}
-
 void json(Response& res,const std::string& data) {
     res.set_content(data,"application/json");
 }
@@ -109,6 +90,8 @@ struct Remote::Impl {
     DisplayState display;
     bool fullscreenPending=false;
     Messages messages;
+    Music* music=nullptr;
+    ScreenPower* screen=nullptr;
     Clock::time_point pinUntil{}, blockedUntil{}, last=Clock::now();
     int failures=0, nextMessage=1, nextOwner=1;
     struct Session { Clock::time_point expires; int owner; };
@@ -126,7 +109,8 @@ struct Remote::Impl {
 
     void expire(Clock::time_point now) {
         if (now>=pinUntil) display.pin.clear();
-        messages.advance(std::chrono::duration<double>(now-last).count());
+        double dt=std::chrono::duration<double>(now-last).count();
+        messages.advance(display.burn.advance(dt,display.heat,display.speed,display.paused));
         last=now;
     }
 
@@ -143,6 +127,7 @@ struct Remote::Impl {
                 // Repeated requests never replace or extend an active PIN.
                 if (display.pin.empty()) {
                     display.pin=randomSecret(true);
+                    if (screen) screen->pairing(true);
                     pinUntil=now+60s;
                     failures=0;
                 }
@@ -155,6 +140,7 @@ struct Remote::Impl {
                 res.status=401;
                 if (++failures>=5) {
                     display.pin.clear();
+                    if (screen) screen->pairing(false);
                     blockedUntil=now+30s;
                     res.status=429;
                 }
@@ -162,6 +148,7 @@ struct Remote::Impl {
             }
             auto token=randomSecret(false);
             display.pin.clear();
+            if (screen) screen->pairing(false);
             if (sessions.size()>=16) sessions.erase(std::min_element(sessions.begin(),sessions.end(),
                 [](const auto& a,const auto& b){return a.second.expires<b.second.expires;}));
             sessions["Bearer "+token]={now+12h,nextOwner++};
@@ -184,13 +171,43 @@ struct Remote::Impl {
             else if (name=="brightness" && v>=30 && v<=125) display.brightness=v;
             else if (name=="sparks" && v>=0) display.sparks=v;
             else if (name=="crackle" && v>=0 && v<=100) display.crackle=v;
+            else if (name=="musicVolume" && v>=0 && v<=100 && music) music->volume(v);
             else if (name=="volume" && v>=0 && v<=100) display.volume=v;
-            else if (name=="fullscreen" && v>=0 && v<=1) {
+            else if (name=="power" && v>=0 && v<=1) {
+                if (v && !display.burn.fuel) { res.status=409; return; }
+                display.burn.power=v;
+                if (v) display.paused=false;
+            } else if (name=="manual" && v>=0 && v<=1) {
+                display.burn.manual=v;
+                if (!v && display.burn.fuel>0) display.burn.fuel=1;
+            } else if (name=="burnMinutes" && v>=1 && v<=120) display.burn.minutes=v;
+            else if (name=="addWood" && v==1) {
+                display.burn.addWood();
+                display.paused=false;
+            } else if (name=="fullscreen" && v>=0 && v<=1) {
                 display.fullscreen=v;
                 fullscreenPending=true;
             }
             else if (name=="paused" && v>=0 && v<=1) display.paused=v;
             else { res.status=400; return; }
+        } else if (req.path=="/api/screen") {
+            if (!screen) { res.status=403; return; }
+            auto action=req.get_param_value("action");
+            if (action=="power") {
+                int value=number(req,"value",0,1);
+                if (value<0) { res.status=400; return; }
+                screen->power(value);
+            } else if (action=="schedule") {
+                int enabled=number(req,"enabled",0,1);
+                int on=ScreenSchedule::parse(req.get_param_value("on"));
+                int off=ScreenSchedule::parse(req.get_param_value("off"));
+                if (enabled<0 || on<0 || off<0 || on==off) { res.status=400; return; }
+                if (!screen->configure({enabled==1,on,off})) { res.status=500; return; }
+            } else { res.status=400; return; }
+        } else if (req.path=="/api/music") {
+            auto action=req.get_param_value("action");
+            if (!music || (action=="play" && !display.audioAvailable)) { res.status=503; return; }
+            if (!music->control(action,req.get_param_value("value"))) { res.status=400; return; }
         } else if (req.path=="/api/message") {
             auto text=req.get_param_value("text");
             auto effect=req.get_param_value("effect");
@@ -199,7 +216,7 @@ struct Remote::Impl {
             int seconds=req.has_param("minutes") ? 60*number(req,"minutes",1,240)
                                                  : number(req,"seconds",1,14400);
             int frequency=req.has_param("frequency") ? number(req,"frequency",1,100) : 100;
-            int characters=messageLength(text);
+            int characters=visibleLength(text,40);
             if (seconds<=0 || frequency<=0 || !characters) { res.status=400; return; }
             Effect style;
             if (effect=="flames") style=Effect::Flames;
@@ -224,11 +241,17 @@ struct Remote::Impl {
             messages.items.clear();
         } else if (req.path=="/api/state" || req.path=="/api/messages") {
             std::ostringstream out;
+            const auto& burn=display.burn;
             out<<"{\"heat\":"<<display.heat<<",\"speed\":"<<display.speed
                <<",\"brightness\":"<<display.brightness<<",\"sparks\":"<<display.sparks
                <<",\"volume\":"<<display.volume<<",\"crackle\":"<<display.crackle
                <<",\"audioAvailable\":"<<display.audioAvailable<<",\"fullscreen\":"<<display.fullscreen
-               <<",\"paused\":"<<display.paused;
+               <<",\"paused\":"<<display.paused
+               <<",\"power\":"<<burn.power<<",\"manual\":"<<burn.manual
+               <<",\"burnMinutes\":"<<burn.minutes<<",\"fuel\":"<<burn.fuel*100
+               <<",\"woodRemaining\":"<<std::ceil(burn.fuel*burn.fullSeconds(display.heat,display.speed));
+            if (screen) out<<",\"screen\":"<<screen->status();
+            if (music) out<<",\"music\":"<<music->status();
             if (req.path=="/api/state") {
                 // Keep the original status response free of message text.
                 auto last=messages.items.empty() ? nullptr : &messages.items.back();
@@ -260,7 +283,7 @@ struct Remote::Impl {
 
     void serve(const std::string& assets, int port, bool loopback) {
         server.new_task_queue=[] {return new httplib::ThreadPool(3,12);};
-        server.set_payload_max_length(2048);
+        server.set_payload_max_length(Music::uploadLimit);
         server.set_read_timeout(3,0);
         server.set_write_timeout(3,0);
         server.set_keep_alive_max_count(5);
@@ -277,6 +300,14 @@ struct Remote::Impl {
             {"Referrer-Policy","no-referrer"}
         });
         server.set_pre_routing_handler([](const Request& req, Response& res) {
+            bool upload=req.method=="POST" && req.path=="/api/upload";
+            auto type=req.get_header_value("Content-Type");
+            if (req.has_header("Transfer-Encoding") || req.has_header("Content-Encoding") ||
+                req.get_header_value_u64("Content-Length")>(upload ? Music::uploadLimit : 2048)) {
+                res.status=413;
+                res.set_header("Connection","close");
+                return httplib::Server::HandlerResponse::Handled;
+            }
             auto host=req.get_header_value("Host");
             auto suffix=":"+std::to_string(req.local_port);
             auto origin=req.get_header_value("Origin");
@@ -284,7 +315,7 @@ struct Remote::Impl {
                 (host!=req.local_addr+suffix && host!="localhost"+suffix) ||
                 (!origin.empty() && origin!="http://"+host) ||
                 (req.method=="POST" && (req.get_header_value("X-Fireplace")!="1" ||
-                 req.target!=req.path || req.get_header_value("Content-Type").find("application/x-www-form-urlencoded")!=0))) {
+                 req.target!=req.path || (upload ? type!="audio/mpeg" : type.find("application/x-www-form-urlencoded")!=0)))) {
                 res.status=403;
                 return httplib::Server::HandlerResponse::Handled;
             }
@@ -305,7 +336,23 @@ struct Remote::Impl {
         auto handle=[this](const Request& req,Response& res){api(req,res);};
         server.Get("/api/state",handle);
         server.Get("/api/messages",handle);
-        server.Post("/api/(pin|login|logout|settings|message|manage|clear)",handle);
+        server.Post("/api/(pin|login|logout|settings|message|manage|clear|music|screen)",handle);
+        server.Post("/api/upload",[this](const Request& req,Response& res,const httplib::ContentReader& read) {
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                auto it=sessions.find(req.get_header_value("Authorization"));
+                if (it==sessions.end() || it->second.expires<=Clock::now()) {
+                    res.status=401;
+                    res.set_header("Connection","close");
+                    return;
+                }
+            }
+            // Reading a song must never hold the display lock.
+            auto name=httplib::decode_path_component(req.get_header_value("X-Filename"));
+            res.status=music ? music->upload(name,req.get_header_value_u64("Content-Length"),
+                [&](const Music::Sink& sink){return read(sink);}) : 503;
+            if (res.status!=204) res.set_header("Connection","close");
+        });
         const char* bind=loopback?"127.0.0.1":"0.0.0.0";
         if (!server.bind_to_port(bind,port)) {
             server.stop();
@@ -319,7 +366,9 @@ struct Remote::Impl {
     }
 };
 
-Remote::Remote(const std::string& assets,int port,float heat,bool loopback) : impl(new Impl) {
+Remote::Remote(const std::string& assets,int port,float heat,bool loopback,Music* music,ScreenPower* screen) : impl(new Impl) {
+    impl->screen=screen;
+    impl->music=music;
     impl->display.heat=int(std::round(heat*100));
     if (port) impl->serve(assets,port,loopback);
 }

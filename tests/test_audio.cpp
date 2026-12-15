@@ -1,4 +1,7 @@
 #include "audio.hpp"
+#include "music.hpp"
+#include <cstdlib>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -8,6 +11,52 @@
 
 void check(bool condition,const char* message) {
     if (!condition) throw std::runtime_error(message);
+}
+
+void checkMusic() {
+    // 350 ms mono 44.1 kHz sine, converted to the shared 48 kHz stereo output.
+    auto dir=(std::filesystem::temp_directory_path()/"fireplace-audio-XXXXXX").string();
+    check(mkdtemp(dir.data())!=nullptr,"test directory");
+    struct Cleanup {
+        std::string path;
+        ~Cleanup() { std::filesystem::remove_all(path); }
+    } cleanup{dir};
+    for (auto name:{"a.mp3","b.mp3"})
+        std::filesystem::copy_file("tests/tone.mp3",std::filesystem::path(dir)/name);
+    Music music(dir);
+    auto has=[&](const char* value){return music.status().find(value)!=std::string::npos;};
+    auto render=[&] {
+        std::array<float,1024> buffer{};
+        music.mix(buffer.data(),512);
+        float peak=0;
+        for (float s:buffer) peak=std::max(peak,std::abs(s));
+        SDL_Delay(1);
+        return peak;
+    };
+    check(!render() && has(R"("playing":0)"),"silent music startup");
+    music.control("repeat","one");
+    music.control("play","");
+    int audible=0;
+    for (int n=0;n<300 && audible<80;++n) if (render()>0.001f) ++audible;
+    check(audible==80 && has(R"("track":"a.mp3")"),"decode and repeat one");
+    music.control("pause","");
+    check(!render() && has(R"("paused":1)"),"pause music");
+    music.volume(0);
+    music.control("play","");
+    for (int i=0;i<10;++i) check(!render(),"music mute");
+    music.volume(100);
+    music.control("repeat","all");
+    music.control("next","");
+    check(has(R"("track":"b.mp3")"),"next song");
+    for (int n=0;n<200 && has(R"("track":"b.mp3")");++n) render();
+    check(has(R"("track":"a.mp3")") && has(R"("playing":1)"),"repeat all wraps");
+    music.control("repeat","off");
+    for (int n=0;n<300 && has(R"("playing":1)");++n) render();
+    check(has(R"("playing":0)") && has(R"("failed":0)"),"stop at playlist end");
+    FireAudio device(&music);
+    music.control("play","");
+    for (int n=0;n<150 && has(R"("playing":1)");++n) SDL_Delay(10);
+    check(has(R"("playing":0)"),"SDL callback consumes music even with no crackle");
 }
 
 int main() {
@@ -57,6 +106,7 @@ int main() {
         player.set(0,0);
         SDL_Delay(90);
     }
+    checkMusic();
     SDL_Quit();
-    std::cout<<"Crackle audio tests passed.\n";
+    std::cout<<"Crackle and music tests passed.\n";
 }

@@ -6,7 +6,8 @@ let pending = 0, version = 0;
 const ranges = [
   ['heat', 'Intensity', 50, 140], ['brightness', 'Brightness', 30, 125],
   ['speed', 'Speed', 50, 150], ['sparks', 'Sparks', 0, 200],
-  ['crackle', 'Crackle intensity', 0, 100], ['volume', 'Volume', 0, 100]
+  ['crackle', 'Crackle intensity', 0, 100], ['volume', 'Volume', 0, 100],
+  ['musicVolume', 'Music volume', 0, 100]
 ];
 
 function paired(ready) {
@@ -20,6 +21,11 @@ function paired(ready) {
     $('editor').close();
     $('confirm').close();
     updateList([]);
+    editSchedule(false);
+    screenState = null;
+    $('screenPanel').hidden = true;
+    $('track').replaceChildren();
+    $('uploadStatus').textContent = '';
     updates.clear();
     $('login').hidden = true;
     $('show').className = 'primary';
@@ -37,10 +43,22 @@ async function request(path, data) {
   const headers = {'X-Fireplace':'1'};
   if (token) headers.Authorization = 'Bearer ' + token;
   const options = {headers,signal:AbortSignal.timeout(6000)};
-  if (data) Object.assign(options,{method:'POST',body:new URLSearchParams(data)});
+  if (path==='upload') {
+    headers['Content-Type'] = 'audio/mpeg';
+    headers['X-Filename'] = encodeURIComponent(data.name);
+    Object.assign(options,{method:'POST',body:data,signal:AbortSignal.timeout(300000)});
+  } else if (data) Object.assign(options,{method:'POST',body:new URLSearchParams(data)});
   let response;
   try { response = await fetch('/api/'+path,options); }
   catch { throw Error('Can’t reach the fire. Check your connection and try again.'); }
+  if (path==='upload') {
+    if (response.status===409) throw Error('Already in your library.');
+    if (response.status===415) throw Error('Can’t decode this MP3.');
+    if (response.status===400) throw Error('Check the filename and try again.');
+    if (response.status===500) throw Error('Can’t save this file on the fireplace.');
+  }
+  if (path==='screen' && response.status===500) throw Error('Can’t save the schedule on the Pi.');
+  if (path==='settings' && response.status===409) throw Error('Add wood to light the fire.');
   if (response.status === 404) throw Error('That message has expired or was removed.');
   if (response.status === 409) throw Error('All 32 message slots are in use. Remove a message first.');
   if (response.status === 429) throw Error('Too many attempts. Wait 30 seconds, then show a new PIN.');
@@ -113,7 +131,7 @@ function updateTimers() {
   }
   for (const {message:m,node,received} of rows.values()) {
     const running = m.status==='showing' || m.status==='resting';
-    const elapsed = running ? (performance.now()-received)/1000 : 0;
+    const elapsed = fireOn && running ? (performance.now()-received)/1000 : 0;
     const left = Math.max(0,Math.ceil(m.remaining-elapsed));
     const label = node.querySelector('.left');
     const value = duration(left)+' left';
@@ -167,6 +185,10 @@ async function refresh() {
     paired(true);
     $('online').classList.remove('off');
     $('online').querySelector("span").textContent = 'Connected';
+    updateBurn(state);
+    updateScreen(state.screen);
+    updateMusic(state.music,state.audioAvailable);
+    state.musicVolume = state.music?.volume ?? 0;
     for (const [key] of ranges) {
       $(key).value = state[key];
       paint($(key));
@@ -226,7 +248,7 @@ function paint(slider) {
 function soundStatus() {
   const muted = !$('volume').valueAsNumber || !$('crackle').valueAsNumber;
   $('soundStatus').textContent = $('volume').disabled ? 'Audio unavailable' :
-    muted ? 'Muted' : $('pause').classList.contains('paused') ? 'Paused' : '';
+    !fireOn ? 'Fire off' : muted ? 'Muted' : $('pause').classList.contains('paused') ? 'Paused' : '';
 }
 for (const [key,title,min,max] of ranges) {
   const div = document.createElement('div');
@@ -234,9 +256,9 @@ for (const [key,title,min,max] of ranges) {
   div.innerHTML = '<div class="row"><label for="'+key+'">'+title+'</label>'+
     '<output for="'+key+'" id="'+key+'Value"></output></div>'+
     '<input type="range" id="'+key+'" min="'+min+'" max="'+max+'" step="1">';
-  div.querySelector('label').insertAdjacentHTML('afterbegin',icon(key));
+  div.querySelector('label').insertAdjacentHTML('afterbegin',icon(key==='musicVolume'?'volume':key));
   const sound = key==='crackle' || key==='volume';
-  $(sound?'sound':'picture').append(div);
+  $(key==='musicVolume'?'library':sound?'sound':'picture').append(div);
   $(key).oninput = e => {
     paint(e.target);
     $(key+'Value').value = e.target.value + '%';
@@ -256,6 +278,145 @@ $('text').oninput = () => {
   $('text').value = chars.join('');
   $('count').textContent = chars.length + ' / 40';
   $('text').setCustomValidity(chars.join('').trim() ? '' : 'Enter a message.');
+};
+
+let screenState = null;
+function updateScreen(screen) {
+  screenState = screen;
+  $('screenPanel').hidden = !screen;
+  if (!screen) return;
+  $('screenOn').setAttribute('aria-pressed',screen.power===1);
+  $('screenOff').setAttribute('aria-pressed',screen.power===0);
+  $('screenOn').disabled = $('screenOff').disabled = !!screen.pending;
+  $('screenStatus').textContent = screen.pending ? 'Switching screen…' :
+    screen.power===null ? 'Can’t read screen power. Check display support on the Pi.' :
+    screen.failed ? 'The display didn’t confirm the change. Try again.' : '';
+  $('screenPlan').textContent = screen.enabled ? screen.on+' – '+screen.off : 'Off';
+  $('piTime').textContent = 'Pi local time · '+screen.now;
+}
+function editSchedule(open) {
+  $('editScreen').setAttribute('aria-expanded',open);
+  $('screenForm').hidden = !open;
+  if (open) {
+    $('screenEnabled').checked = !!screenState.enabled;
+    $('wakeTime').value = screenState.on;
+    $('sleepTime').value = screenState.off;
+    $('sleepTime').setCustomValidity('');
+  }
+}
+async function screenCommand(data) {
+  ++pending;
+  ++version;
+  $('screenOn').disabled = $('screenOff').disabled = $('saveScreen').disabled = true;
+  try {
+    await request('screen',data);
+    if (data.action==='schedule') editSchedule(false);
+  } catch (e) { report(e); }
+  finally {
+    --pending;
+    $('screenOn').disabled = $('screenOff').disabled = $('saveScreen').disabled = false;
+    refresh();
+  }
+}
+$('screenOn').onclick = () => screenCommand({action:'power',value:1});
+$('screenOff').onclick = () => screenCommand({action:'power',value:0});
+$('editScreen').onclick = () => editSchedule($('screenForm').hidden);
+$('cancelScreen').onclick = () => editSchedule(false);
+$('screenForm').oninput = () => $('sleepTime').setCustomValidity('');
+$('screenForm').onsubmit = event => {
+  event.preventDefault();
+  const on = $('wakeTime').value, off = $('sleepTime').value;
+  if (on===off) {
+    $('sleepTime').setCustomValidity('Choose different on and off times.');
+    $('sleepTime').reportValidity();
+    return;
+  }
+  screenCommand({action:'schedule',enabled:Number($('screenEnabled').checked),on,off});
+};
+
+let fireOn = true;
+function updateBurn(state) {
+  fireOn = !!state.power;
+  $('fire').classList.toggle('off',!fireOn);
+  $('power').setAttribute('aria-checked',fireOn);
+  $('power').querySelector('span').textContent = fireOn ? 'Fire on' : 'Fire off';
+  $('power').disabled = !state.fuel;
+  $('pause').disabled = !fireOn;
+  $('mode').value = state.manual;
+  $('wood').hidden = !state.manual && !!state.fuel;
+  $('burnTime').hidden = !state.manual;
+  $('burnMinutes').value = state.burnMinutes;
+  $('fuel').value = state.fuel;
+  $('woodStatus').textContent = state.fuel ? Math.ceil(state.fuel)+'% · '+duration(state.woodRemaining)+' left' : 'Out of wood';
+}
+$('power').onclick = () => setValue('power',Number(!fireOn));
+$('mode').onchange = () => setValue('manual',$('mode').value);
+$('burnMinutes').onchange = () => setValue('burnMinutes',$('burnMinutes').value);
+$('addWood').onclick = () => setValue('addWood',1);
+
+function updateMusic(m,available) {
+  $('music').hidden = !m;
+  if (!m) return;
+  const select = $('track');
+  if (select.length!==m.tracks.length || m.tracks.some((name,i)=>select.options[i].value!==name)) {
+    select.replaceChildren(...m.tracks.map(name=>new Option(name.slice(0,-4),name)));
+  }
+  select.value = m.track;
+  $('repeat').value = m.repeat;
+  $('library').hidden = !m.tracks.length;
+  $('noMusic').hidden = !!m.tracks.length;
+  $('trackCount').textContent = m.tracks.length+' track'+(m.tracks.length===1?'':'s');
+  $('musicStatus').textContent = !available ? 'Audio unavailable' : m.failed ? 'Can’t play this file' :
+    m.playing ? 'Playing' : m.paused ? 'Paused' : 'Stopped';
+  $('play').disabled = $('musicVolume').disabled = !available;
+  const action = m.playing ? 'Pause' : m.paused ? 'Resume' : 'Play';
+  $('play').setAttribute('aria-label',action);
+  $('play').title = action;
+  $('play').dataset.action = m.playing ? 'pause' : 'play';
+  $('play').innerHTML = icon(m.playing?'pause':'resume');
+  $('previous').disabled = $('next').disabled = m.tracks.length<2;
+  $('stop').disabled = !m.playing && !m.paused;
+}
+async function musicCommand(action,value='') {
+  ++pending;
+  ++version;
+  try { await request('music',{action,value}); }
+  catch (e) { report(e); }
+  finally { --pending; refresh(); }
+}
+$('play').onclick = () => musicCommand($('play').dataset.action);
+for (const action of ['previous','next','stop']) {
+  $(action).onclick = () => musicCommand(action);
+}
+$('repeat').onchange = () => musicCommand('repeat',$('repeat').value);
+$('track').onchange = () => musicCommand('select',$('track').value);
+$('upload').onclick = () => $('files').click();
+$('files').onchange = async () => {
+  const files = Array.from($('files').files);
+  $('files').value = '';
+  if (!files.length) return;
+  const session = token;
+  $('upload').disabled = true;
+  const errors = [];
+  let count = 0;
+  try {
+    for (const file of files) {
+      if (!session || session!==token) return;
+      $('uploadStatus').textContent = 'Uploading '+file.name+'…';
+      try {
+        if (!/^[^.].*\.mp3$/i.test(file.name) || !file.size) throw Error('Choose an MP3 file.');
+        if (file.size>64*1024*1024) throw Error('File exceeds 64 MB.');
+        await request('upload',file);
+        count++;
+      } catch (e) {
+        if (session!==token) { report(e); return; }
+        errors.push(file.name+' — '+e.message);
+      }
+    }
+    if (session!==token) return;
+    $('uploadStatus').textContent = [count ? 'Added '+count+' track'+(count===1?'':'s')+'.' : '',...errors].join(' ');
+    refresh();
+  } finally { $('upload').disabled = false; }
 };
 
 function expand(open) {
@@ -292,12 +453,12 @@ function updateList(messages) {
     const {node} = entry;
     entry.message = m;
     entry.received = performance.now();
-    node.dataset.status = m.status;
+    node.dataset.status = fireOn ? m.status : 'paused';
     const method = node.querySelector('.method');
     method.className = 'method '+m.effect;
     method.innerHTML = icon({flames:'heat',embers:'sparks',smoke:'smoke'}[m.effect])+effects[m.effect];
     node.querySelector('.mode').textContent = m.frequency===100 ? 'Always' : m.frequency+'%';
-    node.querySelector('.state').textContent = statuses[m.status];
+    node.querySelector('.state').textContent = !fireOn && m.status!=='paused' ? 'Fire off' : statuses[m.status];
     const heading = node.querySelector('h2');
     heading.classList.toggle('private',!m.text);
     heading.textContent = m.text || 'Private message #'+m.id;
@@ -321,7 +482,7 @@ function updateList(messages) {
   $('summary').hidden = !messages.length;
   const showing = messages.filter(m=>m.status==='showing').length;
   const queued = messages.filter(m=>m.status==='queued').length;
-  $('summaryText').textContent = showing+' showing'+(queued?' · '+queued+' queued':'');
+  $('summaryText').textContent = !fireOn ? 'Timers held while fire is off' : showing+' showing'+(queued?' · '+queued+' queued':'');
   updateTimers();
 }
 

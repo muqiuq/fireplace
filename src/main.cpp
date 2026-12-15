@@ -1,6 +1,8 @@
 #include "fire.hpp"
 #include "audio.hpp"
+#include "music.hpp"
 #include "renderer.hpp"
+#include "screen.hpp"
 
 #include <SDL.h>
 
@@ -9,7 +11,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
+#include <pwd.h>
+#include <unistd.h>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
@@ -151,7 +156,20 @@ std::string assetPath() {
     return path + "../../assets/"; // Running directly from build/debug or build/release.
 }
 
+std::filesystem::path dataDirectory() {
+    auto home=std::getenv("HOME");
+    if (!home || !*home) {
+        auto user=getpwuid(getuid());
+        if (!user) return {};
+        home=user->pw_dir;
+    }
+    return std::filesystem::path(home)/".fireplace";
+}
+
 void run(Options options) {
+#ifdef __linux__
+    desktop::initThreads();
+#endif
     Platform platform;
     platform.open(options);
     SDL_Window* window = platform.window;
@@ -162,9 +180,20 @@ void run(Options options) {
     // Start with an established fire.
     for (int i=0; i<90; ++i) fire.advance();
     bool snapshot = !options.output.empty();
+    std::optional<Music> library;
+    auto home=dataDirectory();
+    bool online=!snapshot && options.port;
+    if (online) library.emplace(home.empty() ? home : home/"music");
+    Music* music=library ? &*library : nullptr;
     std::optional<FireAudio> audio;
-    if (!snapshot) audio.emplace();
-    Remote remote(assets,snapshot ? 0 : options.port,fire.heat(),options.loopback);
+    if (!snapshot) audio.emplace(music);
+    std::unique_ptr<ScreenPower> screen;
+#ifdef __linux__
+    if (online && desktop::raspberryPi())
+        screen=std::make_unique<ScreenPower>(home.empty() ? home : home/"screen.conf",desktop::screenPower);
+#endif
+    Remote remote(assets,snapshot ? 0 : options.port,fire.heat(),options.loopback,music,screen.get());
+    unsigned loads=0;
     SDL_Rect windowed{SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,options.width,options.height};
     // A Pi may start fullscreen on a panel smaller than the default window.
     SDL_Rect bounds{};
@@ -218,7 +247,10 @@ void run(Options options) {
             switch (event.key.keysym.sym) {
             case SDLK_ESCAPE: case SDLK_q: return;
             case SDLK_f: case SDLK_F11: remote.toggleFullscreen(); break;
-            case SDLK_w: addressUntil = Clock::now()+std::chrono::seconds(10); break;
+            case SDLK_w:
+                if (screen && screen->asleep()) screen->power(true);
+                addressUntil = Clock::now()+std::chrono::seconds(10);
+                break;
             case SDLK_SPACE: remote.togglePause(); break;
             case SDLK_UP: remote.changeHeat(10); break;
             case SDLK_DOWN: remote.changeHeat(-10); break;
@@ -231,10 +263,12 @@ void run(Options options) {
         }
         syncWindow();
         auto state=remote.state();
-        if (audio) audio->set(state.paused ? 0 : state.crackle,state.volume);
+        float fuel=float(state.burn.fuel);
+        if (audio) audio->set(state.paused || !state.burn.power ? 0 :
+                              int(state.crackle*std::sqrt(fuel)),state.volume);
         int width, height;
         SDL_GL_GetDrawableSize(window,&width,&height);
-        if (width<=0 || height<=0 || (SDL_GetWindowFlags(window)&SDL_WINDOW_MINIMIZED)) {
+        if ((screen && screen->asleep()) || width<=0 || height<=0 || (SDL_GetWindowFlags(window)&SDL_WINDOW_MINIMIZED)) {
             SDL_Delay(80);
             last = Clock::now();
             continue;
@@ -246,8 +280,13 @@ void run(Options options) {
             state.pin=url.empty() ? "Remote off" : url;
         if (!state.pin.empty() && state.pin.size()==6) state.pin.insert(3," ");
         fire.setHeat(state.heat*0.01f);
-        fire.setSparks(state.sparks*0.01f);
-        if (!state.paused) {
+        if (loads!=state.burn.loads) {
+            loads=state.burn.loads;
+            fire.addWood();
+        }
+        fire.setFuel(fuel);
+        fire.setSparks(state.sparks*0.01f*fuel);
+        if (state.burn.power && !state.paused) {
             if (snapshot) accumulator += frames ? 1.0/options.fps : 0.0;
             // Avoid catching up an entire debugger stop after continuing.
             else accumulator += std::min(dt,std::max(0.1,1.5/options.fps))*state.speed*0.01;

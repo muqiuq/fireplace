@@ -26,9 +26,11 @@ private:
     void burst();
 };
 
+class Music;
+
 class FireAudio {
 public:
-    FireAudio();
+    explicit FireAudio(Music* music=nullptr);
     ~FireAudio();
     FireAudio(const FireAudio&)=delete;
     FireAudio& operator=(const FireAudio&)=delete;
@@ -37,6 +39,7 @@ public:
 private:
     static void SDLCALL mix(void* userdata,Uint8* bytes,int length);
     SDL_AudioDeviceID device=0;
+    Music* music;
     Crackle crackle;
     std::atomic<int> activity{0}, volume{0};
 };

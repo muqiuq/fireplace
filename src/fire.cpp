@@ -88,6 +88,7 @@ void Fire::inject() {
     // Meandering the jets also sheds vortices into the surrounding flow.
     double t = seconds();
     gust = float(0.31*std::sin(t*1.32) + 0.24*std::sin(t*3.1) + 0.15*std::sin(t*0.41));
+    float supplyScale=std::sqrt(fuelLeft)*std::min(1.f,fuelLeft*6);
     for (auto vent : vents) {
         double phase = vent.x * 0.135 + vent.layer;
         float pulse = float(0.78 + 0.23*std::sin(phase + t*(2.0 + 0.001*vent.x))
@@ -96,7 +97,7 @@ void Fire::inject() {
         // one end of a log to the other over the course of a long session.
         float supply = float(1.0 + 0.14*std::sin(vent.x*0.005 + t*0.73)
                                   + 0.09*std::sin(phase*9 - t*0.29));
-        float fuel = std::min(1.0f, vent.strength * pulse * supply * intensity);
+        float fuel = std::min(1.0f, vent.strength * pulse * supply * intensity)*supplyScale;
         float sway = float(0.66*std::sin(phase*5 + t*9.3) + 0.47*std::sin(phase + t*16));
         float r = vent.radius * width / hearth::width;
         float cx = vent.x * width / hearth::width + sway * r*0.45f;
@@ -214,7 +215,7 @@ void Fire::advance() {
     ++tick;
     burnTime += step * intensity;
     auto previous=stack;
-    stack.update(burnTime);
+    stack.update(burnTime,fuelLeft);
     advect();
     inject();
     project();

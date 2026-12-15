@@ -7,11 +7,18 @@ git diff --cached --quiet && exit 0
 previous=$(git show HEAD:VERSION)
 next=$(printf '%s\n' "$previous" | awk -F. '{printf "%s.%s.%d", $1, $2, $3+1}')
 staged=$(git show :VERSION)
-if [ "$staged" = "$next" ]; then
+# A commit can bundle several already-versioned change sets.
+if printf '%s\n' "$staged" | awk -F. -v prev="$previous" '
+    BEGIN { split(prev, old, ".") }
+    NR == 1 && /^[0-9]+[.][0-9]+[.][0-9]+$/ {
+        ok = ($1 == old[1] && $2 == old[2] && $3+0 > old[3]+0)
+    }
+    END { exit !(NR == 1 && ok) }
+'; then
     exit 0
 fi
 if [ "$staged" != "$previous" ] || ! git diff --quiet -- VERSION; then
-    echo "Expected patch version $next. Check VERSION and stage it before committing." >&2
+    echo "Expected patch version $next or later in the same series. Check VERSION and stage it before committing." >&2
     exit 1
 fi
 printf '%s\n' "$next" >VERSION

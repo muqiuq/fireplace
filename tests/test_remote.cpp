@@ -1,4 +1,8 @@
 #include "remote.hpp"
+#include "music.hpp"
+#include "screen.hpp"
+#include <atomic>
+#include <fstream>
 #include "vendor/httplib.h"
 
 #include <chrono>
@@ -10,6 +14,60 @@
 namespace {
 void check(bool ok, const char* what) {
     if (!ok) throw std::runtime_error(what);
+}
+
+template<typename Test>
+void waitFor(Test test,const char* message) {
+    for (int i=0;i<300;++i) {
+        if (test()) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(false,message);
+}
+
+void checkScreen(const std::string& file) {
+    for (int m=0;m<1440;++m)
+        check(ScreenSchedule::parse(ScreenSchedule::format(m))==m,"round trip local times");
+    for (auto text:{"", "7:30","24:00","12:60","09:00:00","00:0a"})
+        check(ScreenSchedule::parse(text)==-1,"invalid local time");
+    ScreenSchedule daily{true,420,1380};
+    check(!daily.activeAt(419) && daily.activeAt(420) && daily.activeAt(1379) &&
+          !daily.activeAt(1380),"daytime boundaries");
+    ScreenSchedule night{true,1320,360};
+    check(night.activeAt(1320) && night.activeAt(0) && night.activeAt(359) &&
+          !night.activeAt(360) && !night.activeAt(1319),"overnight boundaries");
+    std::atomic<int> minute{1300},writes{0};
+    bool state=true;
+    auto device=[&](std::optional<bool> target) {
+        if (target) { state=*target; ++writes; }
+        return state;
+    };
+    auto clock=[&]{ return minute.load(); };
+    {
+        ScreenPower screen(file,device,clock);
+        check(!screen.configure({true,121,121}),"equal times rejected");
+        check(screen.configure(night),"schedule saved");
+        waitFor([&]{return screen.asleep();},"schedule applied immediately");
+        screen.power(true);
+        waitFor([&]{return !screen.asleep();},"manual override");
+        int before=writes;
+        minute=1320;
+        waitFor([&]{return writes>before;},"next scheduled transition");
+        minute=360;
+        waitFor([&]{return screen.asleep();},"automatic power off");
+        minute=1321;
+        waitFor([&]{return !screen.asleep();},"automatic wake");
+    }
+    minute=720;
+    {
+        ScreenPower restarted(file,device,clock);
+        waitFor([&]{return restarted.asleep();},"restore schedule on restart");
+        check(restarted.configure({false,420,1380}) && restarted.asleep(),"disable without power change");
+    }
+    ScreenPower unavailable(file,[](std::optional<bool>){return std::optional<bool>{};},clock);
+    unavailable.power(false);
+    waitFor([&]{return unavailable.status().find(R"("failed":1)")!=std::string::npos;},"unsupported display");
+    check(!unavailable.asleep(),"do not suppress rendering on failure");
 }
 
 void checkSchedule() {
@@ -66,12 +124,32 @@ int main(int argc, char**) {
     queue.advance(8);
     check(queue.caption(Effect::Flames).message=="Always" && queue.find(2)->gap,"resting timer");
     checkSchedule();
-    Remote remote("assets/",18080,1.0f,true);
+    auto dir=(std::filesystem::temp_directory_path()/"fireplace-test-XXXXXX").string();
+    check(mkdtemp(dir.data())!=nullptr,"isolated music library");
+    struct Cleanup {
+        std::string path;
+        ~Cleanup() { std::filesystem::remove_all(path); }
+    } cleanup{dir};
+    checkScreen(dir+"/schedule");
+    bool monitor=true;
+    ScreenPower screen(dir+"/screen.conf",[&](std::optional<bool> target){
+        if (target) monitor=*target;
+        return monitor;
+    },[]{return 720;});
+    Music music(dir+"/music");
+    Remote remote("assets/",18080,1.0f,true,&music,&screen);
     httplib::Client client(remote.address());
     httplib::Headers headers={{"X-Fireplace","1"}};
     auto post=[&](std::string path,std::string form="") {
         return client.Post("/api/"+path,headers,form,"application/x-www-form-urlencoded");
     };
+    auto upload=[&](std::string name,const std::string& content) {
+        auto h=headers;
+        h.emplace("X-Filename",httplib::encode_path_component(name));
+        auto result=client.Post("/api/upload",h,content,"audio/mpeg");
+        return result ? result->status : 0;
+    };
+    check(upload("A.mp3","test")==401 && post("music","action=play")->status==401,"music authorization");
     auto state=[&] {return client.Get("/api/state",headers);};
     check(client.Get("/")->status==200,"remote page");
     check(remote.state().pin.empty(),"unrequested PIN");
@@ -80,7 +158,11 @@ int main(int argc, char**) {
     check(client.Post("/api/pin","","application/x-www-form-urlencoded")->status==403,"missing request header");
     check(state()->status==401 && post("settings","name=heat&value=130")->status==401,"unauthorized settings");
     check(post("message","text=test&effect=flames&seconds=1")->status==401,"unauthorized message");
+    check(post("screen","action=power&value=0")->status==401,"screen authorization");
+    screen.power(false);
+    waitFor([&]{return screen.asleep();},"initial sleep");
     auto response=post("pin");
+    waitFor([&]{return !screen.asleep();},"temporary PIN wake");
     auto code=remote.state().pin;
     check(code.size()==6 && code.find_first_not_of("0123456789")==std::string::npos,"PIN format");
     check(response->status==200 && response->body.find(code)==std::string::npos,"PIN exposure");
@@ -98,9 +180,41 @@ int main(int argc, char**) {
     auto token=login->body.substr(std::string("{\"token\":\"").size(),64);
     headers.emplace("Authorization","Bearer "+token);
     check(state()->status==200,"authorized status");
+    waitFor([&]{return screen.asleep();},"restore sleep after PIN");
+    check(post("screen","action=power&value=2")->status==400 &&
+          post("screen","action=schedule&enabled=1&on=11:00&off=11:00")->status==400,"screen validation");
+    check(post("screen","action=power&value=1")->status==204,"remote display on");
+    waitFor([&]{return !screen.asleep();},"remote wake");
+    check(post("screen","action=schedule&enabled=1&on=22:30&off=06:30")->status==204,"remote schedule");
+    waitFor([&]{return screen.asleep();},"night schedule via API");
+    check(remote.state().burn.power && list()->body.find(R"("on":"22:30")")!=std::string::npos,
+          "screen and fire independent");
+    check(post("screen","action=schedule&enabled=0&on=22:30&off=06:30")->status==204,"schedule disable");
+    check(post("screen","action=power&value=1")->status==204,"relight monitor");
     auto setting=[&](std::string name,int value) {
         return post("settings","name="+name+"&value="+std::to_string(value))->status;
     };
+    check(setting("power",2)==400 && setting("manual",2)==400 && setting("burnMinutes",0)==400,"burn bounds");
+    check(setting("manual",1)==204 && setting("burnMinutes",1)==204,"manual burn");
+    check(setting("power",0)==204 && !remote.state().burn.power,"fire off");
+    auto fuel=remote.state().burn.fuel;
+    check(fuel==remote.state().burn.fuel && setting("power",1)==204,"saved wood");
+    check(setting("addWood",1)==204 && remote.state().burn.loads==1 && setting("manual",0)==204,"reload");
+    std::ifstream input("tests/tone.mp3",std::ios::binary);
+    std::string tone(std::istreambuf_iterator<char>{input},{});
+    check(!tone.empty(),"tone fixture");
+    check(upload("../A.mp3",tone)==400 && upload("A.wav",tone)==400,"safe names");
+    check(upload("A.mp3","invalid audio")==415,"reject damaged upload");
+    check(post("settings",std::string(2049,'x'))->status==413,"small settings body limit");
+    check(upload("A.mp3",tone+tone)==204 && upload("A.mp3",tone)==409,"no replacement");
+    check(upload("B & café.MP3",tone)==204,"unicode name");
+    check(post("music","action=select&value=invalid")->status==400 &&
+          post("music","action=repeat&value=invalid")->status==400,"invalid playback commands");
+    check(post("music","action=play")->status==503,"no output");
+    check(setting("musicVolume",101)==400 && setting("musicVolume",59)==204,"music volume");
+    Music reopened(dir+"/music");
+    check(reopened.status().find("B & café.MP3")!=std::string::npos &&
+          reopened.status().find(R"("playing":0)")!=std::string::npos,"saved music starts stopped");
     check(remote.state().crackle==16 && remote.state().volume==22,"quiet startup");
     for (auto key:{"crackle","volume"}) {
         check(setting(key,-1)==400 && setting(key,101)==400,"reject invalid audio levels");
@@ -117,6 +231,10 @@ int main(int argc, char**) {
     check(remote.syncWindow(false,true),"keyboard fullscreen");
     check(!remote.syncWindow(false,false) && !remote.state().audioAvailable,"native mode and audio failure");
     check(setting("fullscreen",1)==204 && remote.syncWindow(false,true),"fullscreen request");
+    check(post("music","action=repeat&value=one")->status==204 &&
+          post("music","action=play")->status==204 && setting("power",0)==204,"start music");
+    check(list()->body.find(R"("playing":1)")!=std::string::npos && setting("power",1)==204,"independent playback");
+    check(post("music","action=pause")->status==204 && post("music","action=stop")->status==204,"pause and stop");
     auto controls=list()->body;
     check(controls.find(R"("audioAvailable":1)")!=std::string::npos &&
           controls.find(R"("volume":36)")!=std::string::npos &&

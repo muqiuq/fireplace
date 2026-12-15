@@ -227,6 +227,14 @@ void Renderer::resizeTarget(int w, int h) {
 }
 
 void Renderer::draw(Fire& fire, int width, int height, int limit, const DisplayState& state) {
+    if (!state.burn.power) {
+        glBindFramebuffer(GL_FRAMEBUFFER,0);
+        glViewport(0,0,width,height);
+        glClearColor(0,0,0,1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        drawLabel(pairing,state.pin,Effect::Plain,0.65f,0,1,width,height);
+        return;
+    }
     int w = limit>0 ? std::min(limit,width) : width;
     int h = std::max(1,int(std::lround(double(w)*height/width)));
     if (w<width) resizeTarget(w,h);
@@ -239,7 +247,7 @@ void Renderer::draw(Fire& fire, int width, int height, int limit, const DisplayS
     glUniform1f(glGetUniformLocation(program,"time"),float(std::fmod(fire.seconds(),256.0)));
     glUniform1f(glGetUniformLocation(program,"heat"),fire.heat());
     glUniform1f(glGetUniformLocation(program,"burnPhase"),float(std::fmod(fire.burnSeconds()/512,1.0)));
-    glUniform1f(glGetUniformLocation(program,"brightness"),state.brightness*0.01f);
+    glUniform1f(glGetUniformLocation(program,"brightness"),state.brightness*0.01f*std::min(1.f,float(state.burn.fuel)*8));
     float poses[16], surfaces[16];
     for (int i=0; i<4; ++i) {
         const auto& log = fire.wood().logs[i];
