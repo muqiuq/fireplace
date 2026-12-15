@@ -1,0 +1,122 @@
+CXX ?= c++
+VERSION := $(shell cat VERSION)
+CONFIG ?= release
+OUT := build/$(CONFIG)
+PROGRAM := $(OUT)/fireplace
+SOURCES := src/main.cpp src/audio.cpp src/fire.cpp src/hearth.cpp src/renderer.cpp src/remote.cpp src/messages.cpp src/lettering.cpp
+OBJECTS := $(SOURCES:src/%.cpp=$(OUT)/%.o)
+CPPFLAGS += $(shell sdl2-config --cflags) $(shell libpng-config --cflags)
+CXXFLAGS += -std=c++17 -Wall -Wextra -Wpedantic -MMD -MP
+LDLIBS += $(shell sdl2-config --libs) $(shell libpng-config --ldflags)
+ifeq ($(shell uname -s),Darwin)
+    LDLIBS += -framework OpenGL -framework CoreText -framework CoreGraphics -framework CoreFoundation
+else
+    CPPFLAGS += $(shell pkg-config --cflags pangocairo) -pthread
+    LDLIBS += -lGLESv2 $(shell pkg-config --libs pangocairo) -pthread
+endif
+ifeq ($(CONFIG),debug)
+    CXXFLAGS += -O0 -g
+else ifeq ($(CONFIG),sanitize)
+    CXXFLAGS += -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
+    LDFLAGS += -fsanitize=address,undefined
+    ifeq ($(shell uname -s),Darwin)
+        # Help Homebrew's SDL2 compatibility library find SDL3 under ASan.
+        TEST_ENV := DYLD_LIBRARY_PATH=$(shell sdl2-config --prefix)/lib
+    endif
+else
+    CXXFLAGS += -O3 -DNDEBUG
+endif
+
+.PHONY: all debug run test smoke sanitize clean
+all: $(PROGRAM)
+debug:
+	$(MAKE) CONFIG=debug all
+run: all
+	$(PROGRAM) $(ARGS)
+
+$(OUT):
+	mkdir -p $@
+$(OUT)/main.o: VERSION
+$(OUT)/main.o: CPPFLAGS += -DFIREPLACE_VERSION='"$(VERSION)"'
+$(OUT)/%.o: src/%.cpp | $(OUT)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+$(PROGRAM): $(OBJECTS)
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+$(OUT)/test_fire.o: tests/test_fire.cpp | $(OUT)
+	$(CXX) -Isrc $(CXXFLAGS) -c $< -o $@
+$(OUT)/test_fire: $(OUT)/test_fire.o $(OUT)/fire.o $(OUT)/hearth.o
+	$(CXX) $(LDFLAGS) $^ -o $@
+$(OUT)/test_remote.o: tests/test_remote.cpp | $(OUT)
+	$(CXX) -Isrc $(CXXFLAGS) -O0 -c $< -o $@
+$(OUT)/test_remote: $(OUT)/test_remote.o $(OUT)/remote.o $(OUT)/messages.o
+	$(CXX) $(LDFLAGS) $^ -pthread -o $@
+$(OUT)/test_lettering.o: tests/test_lettering.cpp | $(OUT)
+	$(CXX) -Isrc $(CXXFLAGS) -c $< -o $@
+$(OUT)/test_lettering: $(OUT)/test_lettering.o $(OUT)/lettering.o
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+$(OUT)/test_audio.o: tests/test_audio.cpp | $(OUT)
+	$(CXX) -Isrc $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+$(OUT)/test_audio: $(OUT)/test_audio.o $(OUT)/audio.o
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+test: $(OUT)/test_fire $(OUT)/test_remote $(OUT)/test_lettering $(OUT)/test_audio
+	$(OUT)/test_fire
+	$(OUT)/test_remote
+	$(TEST_ENV) $(OUT)/test_lettering
+	$(TEST_ENV) SDL_AUDIODRIVER=dummy $(OUT)/test_audio
+smoke: $(PROGRAM)
+	$(TEST_ENV) $(PROGRAM) --snapshot $(OUT)/wide.png --size 1434x600 --frames 10
+	$(TEST_ENV) $(PROGRAM) --snapshot $(OUT)/scaled.png --size 1280x720 --max-width 960 --frames 30
+sanitize:
+	$(MAKE) CONFIG=sanitize test smoke
+clean:
+	rm -rf build
+-include $(OBJECTS:.o=.d) $(OUT)/test_fire.d $(OUT)/test_remote.d $(OUT)/test_lettering.d $(OUT)/test_audio.d
+
+ASSETS := assets/fire.frag assets/lettering.frag assets/embers.png assets/wood.png \
+          assets/index.html assets/remote.css assets/remote.js docs/preview.png
+ifeq ($(shell uname -s),Darwin)
+APP := build/Fireplace.app/Contents
+# The last 1.1 build had CFBundleVersion 2.
+MAC_BUILD := $(shell awk -F. '{print $$3 + 2}' VERSION)
+.PHONY: app
+app: $(PROGRAM) build/Fireplace.icns
+	mkdir -p $(APP)/MacOS $(APP)/Resources/assets
+	cp $(PROGRAM) $(APP)/MacOS/fireplace
+	cp $(ASSETS) $(APP)/Resources/assets
+	cp build/Fireplace.icns $(APP)/Resources/
+	sed 's/@VERSION@/$(VERSION)/g; s/@BUILD@/$(MAC_BUILD)/g' macos/Info.plist > $(APP)/Info.plist
+	install -m644 src/vendor/httplib.LICENSE $(APP)/Resources/httplib.LICENSE
+	sh macos/bundle.sh build/Fireplace.app
+
+build/Fireplace.icns: macos/icon.png
+	mkdir -p build/Fireplace.iconset
+	@for size in 16 32 128 256 512; do \
+	    name="build/Fireplace.iconset/icon_$${size}x$${size}"; \
+	    sips -z $$size $$size $< --out "$$name.png" >/dev/null; \
+	    double=$$((size*2)); \
+	    sips -z $$double $$double $< --out "$$name@2x.png" >/dev/null; \
+	done
+	iconutil -c icns build/Fireplace.iconset -o $@
+else
+.PHONY: package deb
+package: $(PROGRAM)
+	mkdir -p build/fireplace/assets build/fireplace/docs
+	cp $(PROGRAM) build/fireplace/
+	cp $(ASSETS) build/fireplace/assets/
+	cp docs/artwork.md docs/preview.png docs/remote.png docs/remote-mobile.png docs/messages.png docs/crackle.m4a build/fireplace/docs/
+	cp VERSION README.md src/vendor/httplib.LICENSE build/fireplace/
+	tar -C build -czf build/fireplace-linux-$(shell uname -m).tar.gz fireplace
+
+DEBROOT := build/deb
+ARCH := $(shell dpkg --print-architecture)
+deb: $(PROGRAM)
+	install -d $(DEBROOT)/DEBIAN $(DEBROOT)/usr/lib/fireplace/assets
+	sed 's/@ARCH@/$(ARCH)/; s/@VERSION@/$(VERSION)/' linux/control > $(DEBROOT)/DEBIAN/control
+	install -m755 $(PROGRAM) $(DEBROOT)/usr/lib/fireplace/fireplace
+	install -m644 $(ASSETS) $(DEBROOT)/usr/lib/fireplace/assets/
+	install -Dm644 src/vendor/httplib.LICENSE $(DEBROOT)/usr/share/doc/fireplace/httplib.LICENSE
+	install -Dm644 linux/fireplace.desktop $(DEBROOT)/usr/share/applications/fireplace.desktop
+	install -Dm644 macos/icon.png $(DEBROOT)/usr/share/pixmaps/fireplace.png
+	dpkg-deb --root-owner-group --build $(DEBROOT) build/fireplace-$(ARCH).deb
+endif

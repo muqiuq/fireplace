@@ -1,0 +1,432 @@
+#include "renderer.hpp"
+#include "hearth.hpp"
+#include "lettering.hpp"
+
+#ifdef __APPLE__
+#define GL_SILENCE_DEPRECATION
+#include <OpenGL/gl3.h>
+#else
+#include <GLES3/gl3.h>
+#endif
+#include <png.h>
+
+#include <cmath>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+#ifdef __APPLE__
+constexpr auto version = "#version 150 core\n";
+#else
+constexpr auto version = "#version 300 es\nprecision highp float;\nprecision highp sampler2D;\n";
+#endif
+
+constexpr auto vertexSource = R"(
+out vec2 uv;
+uniform vec2 crop;
+void main() {
+    vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+    gl_Position = vec4(p,0.0,1.0);
+    uv = 0.5 + p * 0.5 * crop;
+}
+)";
+constexpr auto sparkVertex = R"(
+in vec2 position;
+in vec3 particle;
+out vec3 local;
+void main() {
+    gl_Position = vec4(position,0.0,1.0);
+    local = particle;
+}
+)";
+constexpr auto sparkFragment = R"(
+in vec3 local;
+out vec4 color;
+void main() {
+    float r2 = dot(local.xy,local.xy);
+    float core = max(0.0,1.0 - 3.0*r2);
+    float halo = max(0.0,1.0 - r2);
+    vec3 tint = local.z<0.0 ? vec3(0.84,0.39,0.09) : vec3(1.0);
+    color = vec4((vec3(1.0,0.59,0.16)*core + vec3(0.55,0.11,0.008)*halo*halo)*abs(local.z)*tint,1.0);
+}
+)";
+
+std::string readFile(const std::string& path) {
+    std::ifstream file(path);
+    if (!file) throw std::runtime_error("Cannot read " + path);
+    return {std::istreambuf_iterator<char>(file), {}};
+}
+
+GLuint compile(GLenum type, const char* source) {
+    const char* parts[] = {version, source};
+    GLuint shader = glCreateShader(type);
+    glShaderSource(shader, 2, parts, nullptr);
+    glCompileShader(shader);
+    GLint ok;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char message[4096]{};
+        glGetShaderInfoLog(shader, sizeof(message), nullptr, message);
+        glDeleteShader(shader);
+        throw std::runtime_error(std::string("Shader compile failed\n") + message);
+    }
+    return shader;
+}
+
+GLuint linkProgram(const char* vertex, const char* fragment) {
+    GLuint prog = glCreateProgram();
+    try {
+        for (auto type : {GL_VERTEX_SHADER, GL_FRAGMENT_SHADER}) {
+            auto shader = compile(type, type == GL_VERTEX_SHADER ? vertex : fragment);
+            glAttachShader(prog, shader);
+            glDeleteShader(shader);
+        }
+        glBindAttribLocation(prog, 0, "position");
+        glBindAttribLocation(prog, 1, "particle");
+        glLinkProgram(prog);
+        GLint ok;
+        glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+        if (!ok) {
+            char message[4096]{};
+            glGetProgramInfoLog(prog, sizeof(message), nullptr, message);
+            throw std::runtime_error(std::string("Shader link failed\n") + message);
+        }
+        return prog;
+    } catch (...) {
+        glDeleteProgram(prog);
+        throw;
+    }
+}
+
+void allocate(GLuint handle, int w, int h, const void* pixels, GLint wrap=GL_CLAMP_TO_EDGE) {
+    glBindTexture(GL_TEXTURE_2D,handle);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,wrap);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,wrap);
+}
+
+void loadImage(GLuint handle, const std::string& path, int width, int height) {
+    png_image image{};
+    image.version = PNG_IMAGE_VERSION;
+    if (!png_image_begin_read_from_file(&image, path.c_str()))
+        throw std::runtime_error(path + " - " + image.message);
+    if (image.width != unsigned(width) || image.height != unsigned(height)) {
+        png_image_free(&image);
+        throw std::runtime_error("Unexpected dimensions for " + path);
+    }
+    image.format = PNG_FORMAT_RGBA;
+    std::vector<unsigned char> pixels(PNG_IMAGE_SIZE(image));
+    if (!png_image_finish_read(&image,nullptr,pixels.data(),-width*4,nullptr))
+        throw std::runtime_error(path + " - " + image.message);
+    allocate(handle,width,height,pixels.data());
+}
+
+// A seamless four-octave vector noise tile, generated once at startup.
+void makeNoise(GLuint handle) {
+    constexpr int size = 256;
+    std::mt19937 rng(12345);
+    std::vector<unsigned char> pixels(size*size*4);
+    for (int channel=0; channel<3; ++channel) {
+        std::vector<float> sum(size*size);
+        float amplitude = 0.63f;
+        for (int n=8; n<=64; n*=2) {
+            std::vector<float> values(n*n);
+            for (auto& v : values) v = float(rng()>>8)/16777216.0f-0.5f;
+            auto at = [&](int x, int y) { return values[(y%n)*n+x%n]; };
+            auto curve = [](float t) { return t*t*(3.0f-2.0f*t); };
+            for (int y=0; y<size; ++y) {
+                float py = float(y*n)/size;
+                int j = int(py);
+                float v = curve(py-j);
+                for (int x=0; x<size; ++x) {
+                    float px = float(x*n)/size;
+                    int i = int(px);
+                    float u = curve(px-i);
+                    float a = at(i,j)*(1-u) + at(i+1,j)*u;
+                    float b = at(i,j+1)*(1-u) + at(i+1,j+1)*u;
+                    sum[y*size+x] += (a*(1-v) + b*v)*amplitude;
+                }
+            }
+            amplitude *= 0.52f;
+        }
+        for (int i=0; i<size*size; ++i)
+            pixels[4*i+channel] = static_cast<unsigned char>(std::clamp(0.5f+sum[i],0.0f,1.0f)*255);
+    }
+    allocate(handle,size,size,pixels.data(),GL_REPEAT);
+}
+} // namespace
+
+Renderer::Renderer(const std::string& assetPath) : assets(assetPath) {
+    std::cout << "GPU " << glGetString(GL_RENDERER) << " / " << glGetString(GL_VERSION) << '\n';
+    glGenVertexArrays(1,&vao);
+    glBindVertexArray(vao);
+    glGenBuffers(1,&buffer);
+    glBindBuffer(GL_ARRAY_BUFFER,buffer);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,5*sizeof(float),nullptr);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,5*sizeof(float),reinterpret_cast<void*>(2*sizeof(float)));
+    glGenTextures(4,textures);
+    glGenTextures(1,&target);
+    glGenFramebuffers(1,&framebuffer);
+    loadImage(textures[0],assets+"embers.png",hearth::width,hearth::height);
+    loadImage(textures[3],assets+"wood.png",1536,1024);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+    allocate(textures[1],Fire::width,Fire::height,nullptr);
+    makeNoise(textures[2]);
+    labelProgram = linkProgram(vertexSource,readFile(assets+"lettering.frag").c_str());
+    glUseProgram(labelProgram);
+    glUniform2f(glGetUniformLocation(labelProgram,"crop"),1,1);
+    glUniform1i(glGetUniformLocation(labelProgram,"glyph"),4);
+    glUniform1i(glGetUniformLocation(labelProgram,"noiseMap"),2);
+    sparkProgram = linkProgram(sparkVertex,sparkFragment);
+    reload();
+}
+
+Renderer::~Renderer() {
+    glDeleteProgram(program);
+    glDeleteProgram(sparkProgram);
+    glDeleteProgram(labelProgram);
+    glDeleteTextures(1,&note.texture);
+    glDeleteTextures(1,&embers.texture);
+    glDeleteTextures(1,&smoke.texture);
+    glDeleteTextures(1,&pairing.texture);
+    glDeleteTextures(4,textures);
+    glDeleteTextures(1,&target);
+    glDeleteFramebuffers(1,&framebuffer);
+    glDeleteBuffers(1,&buffer);
+    glDeleteVertexArrays(1,&vao);
+}
+
+void Renderer::reload() {
+    GLuint fresh = linkProgram(vertexSource,readFile(assets+"fire.frag").c_str());
+    glDeleteProgram(program);
+    program = fresh;
+    glUseProgram(program);
+    glUniform1i(glGetUniformLocation(program,"hearth"),0);
+    glUniform1i(glGetUniformLocation(program,"field"),1);
+    glUniform1i(glGetUniformLocation(program,"noiseMap"),2);
+    glUniform1i(glGetUniformLocation(program,"wood"),3);
+    glUniform1i(glGetUniformLocation(program,"letter"),4);
+}
+
+void Renderer::resizeTarget(int w, int h) {
+    glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);
+    if (w==targetWidth && h==targetHeight) return;
+    allocate(target,w,h,nullptr);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,target,0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)
+        throw std::runtime_error("Cannot allocate offscreen render target.");
+    targetWidth=w;
+    targetHeight=h;
+}
+
+void Renderer::draw(Fire& fire, int width, int height, int limit, const DisplayState& state) {
+    int w = limit>0 ? std::min(limit,width) : width;
+    int h = std::max(1,int(std::lround(double(w)*height/width)));
+    if (w<width) resizeTarget(w,h);
+    else glBindFramebuffer(GL_FRAMEBUFFER,0);
+    glViewport(0,0,w,h);
+    glUseProgram(program);
+    float ratio = float(width)/height/hearth::aspect;
+    float sx = std::min(1.0f,ratio), sy = std::min(1.0f,1.0f/ratio);
+    glUniform2f(glGetUniformLocation(program,"crop"),sx,sy);
+    glUniform1f(glGetUniformLocation(program,"time"),float(std::fmod(fire.seconds(),256.0)));
+    glUniform1f(glGetUniformLocation(program,"heat"),fire.heat());
+    glUniform1f(glGetUniformLocation(program,"burnPhase"),float(std::fmod(fire.burnSeconds()/512,1.0)));
+    glUniform1f(glGetUniformLocation(program,"brightness"),state.brightness*0.01f);
+    float poses[16], surfaces[16];
+    for (int i=0; i<4; ++i) {
+        const auto& log = fire.wood().logs[i];
+        poses[4*i] = log.x;
+        poses[4*i+1] = log.y;
+        poses[4*i+2] = log.cosine;
+        poses[4*i+3] = log.sine;
+        surfaces[4*i] = log.length;
+        surfaces[4*i+1] = log.radius;
+        surfaces[4*i+2] = log.atlasY;
+        surfaces[4*i+3] = log.age;
+    }
+    glUniform1f(glGetUniformLocation(program,"texelScale"),hearth::height*sy/h);
+    glUniform4fv(glGetUniformLocation(program,"poses[0]"),4,poses);
+    glUniform4fv(glGetUniformLocation(program,"surfaces[0]"),4,surfaces);
+    for (int i=0; i<4; ++i) {
+        glActiveTexture(GL_TEXTURE0+i);
+        glBindTexture(GL_TEXTURE_2D,textures[i]);
+    }
+    glActiveTexture(GL_TEXTURE1);
+    const auto& field=fire.texture();
+    glTexSubImage2D(GL_TEXTURE_2D,0,0,0,Fire::width,Fire::height,GL_RGBA,GL_UNSIGNED_BYTE,
+                    field.data());
+    bindFlame(state.flames,field,fire.wood(),sx,sy);
+    glDrawArrays(GL_TRIANGLES,0,3);
+    drawSparks(fire,sx,sy);
+    auto caption=[&](Label& label,const Caption& text,Effect effect,float y) {
+        float fade=std::min({1.0f,text.elapsed*3.0f,text.remaining*2.0f});
+        drawLabel(label,text.message,effect,y,text.elapsed,fade,w,h);
+    };
+    caption(embers,state.embers,Effect::Embers,0.20f);
+    caption(smoke,state.smoke,Effect::Smoke,state.pin.empty()?0.76f:0.58f);
+    drawLabel(pairing,state.pin,Effect::Plain,state.smoke.message.empty()?0.77f:0.88f,0,1,w,h);
+    if (w<width) {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
+        glBlitFramebuffer(0,0,w,h,0,0,width,height,GL_COLOR_BUFFER_BIT,GL_LINEAR);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER,0);
+    }
+    if (auto err = glGetError()) throw std::runtime_error("GL error " + std::to_string(err));
+}
+
+void Renderer::bindFlame(const Caption& state,const Fire::Pixels& field,
+                         const hearth::Stack& stack,float sx,float sy) {
+    GLint location=glGetUniformLocation(program,"hidden");
+    glUniform4f(location,0,0,0,0);
+    if (state.message.empty()) {
+        if (!sequence.empty()) {
+            sequence.clear();
+            letters.clear();
+            lastBeat=-1;
+            bindLabel(note,{},Effect::Flames);
+        }
+        glActiveTexture(GL_TEXTURE4);
+        glBindTexture(GL_TEXTURE_2D,textures[2]);
+        return;
+    }
+    if (sequence!=state.message) {
+        sequence=state.message;
+        letters=lettering::splitLetters(sequence);
+        lastBeat=-1;
+    }
+    auto beat=lettering::beat(int(letters.size()),state.elapsed,state.remaining);
+    if (beat.index<0) return;
+    const auto& glyph=letters[beat.index%letters.size()];
+    bindLabel(note,glyph,Effect::Flames);
+    if (glyph==" ") return;
+    // Find a pocket of gas above the wood, then follow nearby hot cells.
+    // Ease the motion so a passing eddy cannot snap a letter between jets.
+    constexpr int w=Fire::width, h=Fire::height;
+    bool first=lastBeat!=beat.index || state.elapsed<lastTime;
+    float aim=0.5f+sx*0.23f*std::sin(2.4f*beat.index-0.5f);
+    float rise=0.035f*(beat.phase-0.5f);
+    float best=-1e6f, targetX=0.5f, targetY=0.5f;
+    for (int x=14; x<w-14; ++x) {
+        float u=(x+0.5f)/w;
+        if (std::abs(u-0.5f)>0.36f*sx || (!first && std::abs(u-flameX)>0.045f)) continue;
+        float px=u*hearth::width;
+        float top=std::max(stack.sourceHeight(0,px),stack.sourceHeight(1,px))/hearth::height;
+        for (int y=38; y<80; ++y) {
+            float v=(y+0.5f)/h;
+            if (v<top+0.052f || std::abs(v-0.5f)>0.35f*sy) continue;
+            if (!first && std::abs(v-flameY)>0.072f) continue;
+            float score=0;
+            for (int j : {-4,0,4}) for (int i : {-4,0,4}) {
+                auto p=&field[((y+j)*w+x+i)*4];
+                score+=std::min(105,int(p[0])+p[1]);
+            }
+            score-=1400*std::abs(u-aim)+900*std::abs(v-0.48f-rise);
+            if (!first) score-=6200*std::abs(u-flameX)+2400*std::abs(v-flameY);
+            if (score>best) { best=score; targetX=u; targetY=v; }
+        }
+    }
+    float follow=first ? 1.f : 1-std::exp(-15.f*(state.elapsed-lastTime));
+    flameX+=follow*(targetX-flameX);
+    flameY+=follow*(targetY-flameY);
+    lastBeat=beat.index;
+    lastTime=state.elapsed;
+    float fade=std::min({1.f,beat.phase*3.5f,(1-beat.phase)*2.8f});
+    fade=fade*fade*(3-2*fade);
+    glUniform4f(location,flameX,flameY+0.4f*rise,0.087f,fade);
+}
+
+void Renderer::bindLabel(Label& label,const std::string& text,Effect effect) {
+    if (text.empty()) {
+        if (label.texture) {
+            glDeleteTextures(1,&label.texture);
+            label={};
+        }
+        return;
+    }
+    glActiveTexture(GL_TEXTURE4);
+    if (!label.texture) glGenTextures(1,&label.texture);
+    glBindTexture(GL_TEXTURE_2D,label.texture);
+    if (label.text!=text || label.effect!=effect) {
+        auto mask=lettering::rasterize(text,effect);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_R8,lettering::maskWidth(effect),lettering::height,
+                     0,GL_RED,GL_UNSIGNED_BYTE,mask.data());
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        label.text=text;
+        label.effect=effect;
+    }
+}
+
+void Renderer::drawLabel(Label& label,const std::string& text,Effect effect,
+                         float position,float time,float fade,int w,int h) {
+    bindLabel(label,text,effect);
+    if (text.empty()) return;
+    int width=std::min(w,int(1.92f*h));
+    int height=std::max(1,width/4);
+    glViewport((w-width)/2,int(position*h)-height/2,width,height);
+    glUseProgram(labelProgram);
+    glUniform1i(glGetUniformLocation(labelProgram,"effect"),int(effect));
+    glUniform1f(glGetUniformLocation(labelProgram,"fade"),fade);
+    glUniform1f(glGetUniformLocation(labelProgram,"time"),time);
+    glUniform1f(glGetUniformLocation(labelProgram,"scale"),std::log2(float(lettering::width)/width));
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+    glDrawArrays(GL_TRIANGLES,0,3);
+    glDisable(GL_BLEND);
+}
+
+void Renderer::drawSparks(const Fire& fire, float sx, float sy) {
+    struct Vertex { float x,y,u,v,glow; };
+    std::array<Vertex,128*6> vertices;
+    int n = 0;
+    for (const auto& s : fire.sparks()) {
+        float vx = s.vx * hearth::width / Fire::width;
+        float vy = s.vy * hearth::height / Fire::height;
+        float speed = std::sqrt(vx*vx + vy*vy + 0.001f);
+        float glow = std::min(1.0f, s.life*2.5f) * (0.85f + 0.28f*std::sin(s.life*29.0f));
+        if (s.cinder) {
+            // Negative intensity selects the cooler tint. Keep a stationary
+            // fragment visible after its velocity drops to zero.
+            glow=-0.72f*s.life/s.lifetime;
+            if (speed<0.1f) { vx=0.1f; vy=0; speed=0.1f; }
+        }
+        auto add = [&](float u,float v) {
+            float along = v * (s.size*2.0f + speed*0.47f)/speed;
+            float across = u * s.size*1.8f/speed;
+            float x = s.x/Fire::width + (along*vx + across*vy)/hearth::width;
+            float y = s.y/Fire::height + (along*vy - across*vx)/hearth::height;
+            vertices[n++] = {(x*2-1)/sx,(y*2-1)/sy,u,v,glow};
+        };
+        add(-1,-1); add(1,-1); add(-1,1);
+        add(-1,1); add(1,-1); add(1,1);
+    }
+    if (n==0) return;
+    glUseProgram(sparkProgram);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE,GL_ONE);
+    glBufferData(GL_ARRAY_BUFFER,n*sizeof(Vertex),vertices.data(),GL_STREAM_DRAW);
+    glDrawArrays(GL_TRIANGLES,0,n);
+    glDisable(GL_BLEND);
+}
+
+void Renderer::saveFrame(const std::string& path, int width, int height) {
+    png_image image{};
+    image.version = PNG_IMAGE_VERSION;
+    image.width = width;
+    image.height = height;
+    image.format = PNG_FORMAT_RGBA;
+    std::vector<unsigned char> pixels(PNG_IMAGE_SIZE(image));
+    glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+    if (!png_image_write_to_file(&image,path.c_str(),0,pixels.data(),-width*4,nullptr))
+        throw std::runtime_error(path + " - " + image.message);
+}

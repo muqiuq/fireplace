@@ -1,0 +1,287 @@
+#include "fire.hpp"
+#include "audio.hpp"
+#include "renderer.hpp"
+
+#include <SDL.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <thread>
+
+namespace {
+#if defined(__linux__) && (defined(__aarch64__) || defined(__arm__))
+constexpr bool armLinux = true;
+#else
+constexpr bool armLinux = false;
+#endif
+
+struct Options {
+    int width = 1434, height = 600;
+    bool fullscreen = armLinux;
+    int maxWidth = armLinux ? 1280 : 0;
+    int fps = armLinux ? 30 : 60;
+    int port = 8080;
+    bool loopback = false;
+    int frames = 0;
+    float heat = 1.0f;
+    std::string output;
+};
+
+void help() {
+    std::cout << R"(Usage: fireplace [options]
+  --fullscreen          Fill the current display
+  --windowed            Open in a resizable window
+  --size WxH            Window dimensions, e.g. 1280x720
+  --max-width N         Render at up to N pixels wide, 0 for native
+  --fps N               Presentation rate limit (1-120)
+  --port N              HTTP remote port (1024-65535, default 8080)
+  --local-only          Accept browser connections on this machine only
+  --no-web              Disable the HTTP remote
+  --heat X              Initial fire intensity (0.5-1.4)
+  --frames N            Exit after N frames and print performance
+  --snapshot FILE.png   Render offscreen at window size and save the last frame
+  --version             Print the app version and exit
+  --help                Show this text
+Keys: W show remote URL, F fullscreen, Space pause, Up/Down heat, R reload shader, Q/Esc quit
+)";
+}
+
+Options parse(int argc, char** argv) {
+    Options o;
+    for (int i=1; i<argc; ++i) {
+        std::string key = argv[i];
+        auto argument = [&]() -> std::string {
+            if (++i == argc) throw std::runtime_error("Missing value for "+key);
+            return argv[i];
+        };
+        auto number = [&](int low,int high) {
+            auto value = argument();
+            std::size_t end;
+            int n = std::stoi(value,&end);
+            if (end!=value.size() || n<low || n>high)
+                throw std::runtime_error("Invalid "+key+" value");
+            return n;
+        };
+        if (key=="--fullscreen") o.fullscreen = true;
+        else if (key=="--windowed") o.fullscreen = false;
+        else if (key=="--max-width") o.maxWidth = number(0,16384);
+        else if (key=="--port") o.port = number(1024,65535);
+        else if (key=="--no-web") o.port = 0;
+        else if (key=="--local-only") o.loopback = true;
+        else if (key=="--fps") o.fps = number(1,120);
+        else if (key=="--frames") o.frames = number(1,1000000000);
+        else if (key=="--snapshot") {
+            o.output = argument();
+            if (o.output.empty()) throw std::runtime_error("Empty output path");
+        } else if (key=="--size") {
+            char tail;
+            if (std::sscanf(argument().c_str(),"%dx%d%c",&o.width,&o.height,&tail)!=2 ||
+                o.width<64 || o.width>8192 || o.height<64 || o.height>8192)
+                throw std::runtime_error("Expected --size WIDTHxHEIGHT, each 64-8192");
+        } else if (key=="--heat") {
+            auto value = argument();
+            std::size_t end;
+            o.heat = std::stof(value,&end);
+            if (end!=value.size() || !(o.heat>=0.5f && o.heat<=1.4f))
+                throw std::runtime_error("Expected --heat between 0.5 and 1.4");
+        } else if (key=="--version") {
+            std::cout << "Fireplace " << FIREPLACE_VERSION << '\n';
+            std::exit(0);
+        } else if (key=="--help" || key=="-h") {
+            help();
+            std::exit(0);
+        } else throw std::runtime_error("Unknown option "+key);
+    }
+    if (!o.output.empty()) {
+        o.fullscreen = false;
+        if (!o.frames) o.frames = 1;
+    }
+    return o;
+}
+
+struct Platform {
+    SDL_Window* window = nullptr;
+    SDL_GLContext context = nullptr;
+    ~Platform() {
+        if (context) SDL_GL_DeleteContext(context);
+        if (window) SDL_DestroyWindow(window);
+        SDL_Quit();
+    }
+    void open(const Options& options) {
+        if (SDL_Init(SDL_INIT_VIDEO)!=0) throw std::runtime_error(SDL_GetError());
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,3);
+#ifdef __APPLE__
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION,2);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,SDL_GL_CONTEXT_PROFILE_CORE);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS,SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+#else
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION,0);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,SDL_GL_CONTEXT_PROFILE_ES);
+#endif
+        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER,1);
+        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE,0);
+        Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE;
+        flags |= options.output.empty() ? SDL_WINDOW_ALLOW_HIGHDPI : SDL_WINDOW_HIDDEN;
+        if (options.fullscreen) flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+        window = SDL_CreateWindow("Fireplace",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,
+                                  options.width,options.height,flags);
+        if (!window) throw std::runtime_error(SDL_GetError());
+        context = SDL_GL_CreateContext(window);
+        if (!context) throw std::runtime_error(SDL_GetError());
+        SDL_GL_SetSwapInterval(options.output.empty() ? 1 : 0);
+        SDL_ShowCursor(options.fullscreen ? SDL_DISABLE : SDL_ENABLE);
+        if (options.output.empty()) SDL_DisableScreenSaver();
+    }
+};
+
+std::string assetPath() {
+    char* base = SDL_GetBasePath();
+    if (!base) throw std::runtime_error(SDL_GetError());
+    std::string path(base);
+    SDL_free(base);
+    if (std::ifstream(path + "assets/embers.png")) return path + "assets/";
+    return path + "../../assets/"; // Running directly from build/debug or build/release.
+}
+
+void run(Options options) {
+    Platform platform;
+    platform.open(options);
+    SDL_Window* window = platform.window;
+    auto assets=assetPath();
+    Renderer renderer(assets);
+    Fire fire;
+    fire.setHeat(options.heat);
+    // Start with an established fire.
+    for (int i=0; i<90; ++i) fire.advance();
+    bool snapshot = !options.output.empty();
+    std::optional<FireAudio> audio;
+    if (!snapshot) audio.emplace();
+    Remote remote(assets,snapshot ? 0 : options.port,fire.heat(),options.loopback);
+    SDL_Rect windowed{SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,options.width,options.height};
+    // A Pi may start fullscreen on a panel smaller than the default window.
+    SDL_Rect bounds{};
+    if (options.fullscreen && SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(window),&bounds)==0 &&
+        bounds.w>0 && bounds.h>0 && (windowed.w>=bounds.w || windowed.h>=bounds.h)) {
+        double scale=0.9*std::min(double(bounds.w)/windowed.w,double(bounds.h)/windowed.h);
+        windowed.w=int(windowed.w*scale);
+        windowed.h=int(windowed.h*scale);
+    }
+    auto syncWindow=[&] {
+        bool actual=SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN;
+        bool desired=remote.syncWindow(actual,audio && audio->available());
+        if (desired!=actual) {
+            if (desired) {
+                SDL_GetWindowPosition(window,&windowed.x,&windowed.y);
+                SDL_GetWindowSize(window,&windowed.w,&windowed.h);
+            }
+            if (SDL_SetWindowFullscreen(window,desired ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0)!=0)
+                std::cerr<<"Fullscreen change failed: "<<SDL_GetError()<<'\n';
+            else if (!desired) {
+                // Some X11 setups leave the window at desktop dimensions.
+                SDL_SetWindowSize(window,windowed.w,windowed.h);
+                SDL_SetWindowPosition(window,windowed.x,windowed.y);
+            }
+            actual=SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN;
+        }
+        if (actual!=options.fullscreen) {
+            SDL_ShowCursor(actual ? SDL_DISABLE : SDL_ENABLE);
+            options.fullscreen=actual;
+        }
+    };
+    syncWindow();
+    auto url=remote.address();
+    if (!url.empty()) SDL_SetWindowTitle(window,("Fireplace  —  "+url).c_str());
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point addressUntil{};
+    auto start = Clock::now(), last = start, deadline = start;
+    auto interval = std::chrono::duration_cast<Clock::duration>(
+        std::chrono::duration<double>(1.0/options.fps));
+    // Half a step of tolerance prevents small presentation jitter from
+    // alternating between a stationary frame and a double step at 60 Hz.
+    double accumulator = snapshot ? 0.0 : Fire::step * 0.5;
+    int frames = 0;
+    for (;;) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            if (event.type==SDL_QUIT) return;
+            if (event.type!=SDL_KEYDOWN) continue;
+            if (event.key.repeat && event.key.keysym.sym!=SDLK_UP && event.key.keysym.sym!=SDLK_DOWN)
+                continue;
+            switch (event.key.keysym.sym) {
+            case SDLK_ESCAPE: case SDLK_q: return;
+            case SDLK_f: case SDLK_F11: remote.toggleFullscreen(); break;
+            case SDLK_w: addressUntil = Clock::now()+std::chrono::seconds(10); break;
+            case SDLK_SPACE: remote.togglePause(); break;
+            case SDLK_UP: remote.changeHeat(10); break;
+            case SDLK_DOWN: remote.changeHeat(-10); break;
+            case SDLK_r:
+                try { renderer.reload(); }
+                catch (const std::exception& e) { std::cerr << e.what() << '\n'; }
+                break;
+            default: break;
+            }
+        }
+        syncWindow();
+        auto state=remote.state();
+        if (audio) audio->set(state.paused ? 0 : state.crackle,state.volume);
+        int width, height;
+        SDL_GL_GetDrawableSize(window,&width,&height);
+        if (width<=0 || height<=0 || (SDL_GetWindowFlags(window)&SDL_WINDOW_MINIMIZED)) {
+            SDL_Delay(80);
+            last = Clock::now();
+            continue;
+        }
+        auto now = Clock::now();
+        double dt = std::chrono::duration<double>(now-last).count();
+        last = now;
+        if (now<addressUntil && state.pin.empty())
+            state.pin=url.empty() ? "Remote off" : url;
+        if (!state.pin.empty() && state.pin.size()==6) state.pin.insert(3," ");
+        fire.setHeat(state.heat*0.01f);
+        fire.setSparks(state.sparks*0.01f);
+        if (!state.paused) {
+            if (snapshot) accumulator += frames ? 1.0/options.fps : 0.0;
+            // Avoid catching up an entire debugger stop after continuing.
+            else accumulator += std::min(dt,std::max(0.1,1.5/options.fps))*state.speed*0.01;
+            while (accumulator + 1e-10 >= Fire::step) {
+                fire.advance();
+                accumulator -= Fire::step;
+            }
+        }
+        renderer.draw(fire,width,height,options.maxWidth,state);
+        if (!snapshot) SDL_GL_SwapWindow(window);
+        if (++frames == options.frames) {
+            if (snapshot) renderer.saveFrame(options.output,width,height);
+            double seconds = std::chrono::duration<double>(Clock::now()-start).count();
+            std::cout << width << "x" << height << " - " << frames << " frames in "
+                      << seconds << " s";
+            if (!snapshot) std::cout << " (" << frames/seconds << " fps)";
+            std::cout << '\n';
+            return;
+        }
+        if (!snapshot) {
+            deadline += interval;
+            if (deadline < Clock::now()-interval) deadline = Clock::now();
+            std::this_thread::sleep_until(deadline);
+        }
+    }
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        run(parse(argc,argv));
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "Fireplace: " << error.what() << '\n';
+        return 1;
+    }
+}

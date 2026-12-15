@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#110f0e">
+  <title>Fireplace · Remote</title>
+  <link rel="stylesheet" href="/remote.css">
+  <script src="/remote.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 32 36" aria-hidden="true"><path fill="currentColor" d="M16 1c2 9-8 12-8 18-2-1-3-4-3-6C-3 28 9 35 16 35c10 0 18-10 12-22-1 4-3 5-4 5C26 11 20 5 16 1Z"/><path fill="#211712" d="M17 17c0 5-6 6-6 11a5 5 0 0 0 11 0c0-4-2-6-5-11Z"/></svg>
+    Fireplace
+  </div>
+  <div class="status" id="online" hidden><i></i><span>Connected</span><button id="logout">Sign out</button></div>
+</header>
+<main>
+  <section id="pair" class="card">
+    <div class="scene"></div>
+    <div class="inside">
+      <h1 id="pairTitle">Connect to your fire</h1>
+      <p id="hint">Request a six-digit PIN, then read it on the fireplace screen.</p>
+      <form id="login" hidden>
+        <label for="pin" class="sr">Six-digit PIN</label>
+        <input id="pin" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" maxlength="6" placeholder="000000" required>
+        <button class="primary" id="connect">Connect</button>
+      </form>
+      <button id="show" class="primary">Show PIN</button>
+      <div id="pairError" class="error" role="alert"></div>
+    </div>
+  </section>
+  <div id="controls" hidden>
+    <section class="card" id="fire">
+      <div class="scene">
+        <div class="row">
+          <button id="expand" aria-expanded="true" aria-controls="sliders">Fire controls
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <button id="pause" class="outline"><span></span><b>Pause</b></button>
+        </div>
+      </div>
+      <div id="sliders">
+        <div id="picture"></div>
+        <button class="row" type="button" role="switch" aria-checked="false" id="fullscreen">
+          <span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>Fullscreen</span>
+          <i aria-hidden="true"></i>
+        </button>
+        <div id="sound">
+          <div class="row">
+            <h2>Fire sounds</h2>
+            <span id="soundStatus" class="muted" role="status"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="card" id="manager" aria-labelledby="heading">
+      <div class="row top">
+        <h1 id="heading">Messages <span id="number">0</span></h1>
+        <button class="primary" id="new">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+          New message
+        </button>
+      </div>
+      <div id="empty">
+        <svg viewBox="0 0 180 112" width="180" height="112" aria-hidden="true">
+          <g fill="none" stroke="#b36735" stroke-width="1.2" stroke-linecap="round">
+            <path d="M19 84c45 16 57-31 31-18s4 33 31-2" stroke-dasharray="3 5"/>
+            <path d="m82 60-22-9 68-28-25 54-16-13m-5-4 46-37-39 43-7 14z" fill="#3b2416" stroke="#fcb777" stroke-width="2" stroke-linejoin="round"/>
+            <path d="m30 48 2-6m106 29 3-7M75 18l1-5m65 26 5-4" stroke="#f48c41" stroke-width="2"/>
+          </g>
+          <g fill="#ffd6a3"><circle cx="56" cy="28" r="1.6"/><circle cx="148" cy="56" r="1.5"/><circle cx="112" cy="92" r="1.3"/></g>
+        </svg>
+        <h2>No messages yet</h2>
+        <p>Hide a note in the flames, let it glow in the embers or watch it drift through the smoke.</p>
+        <button id="first">Write a message <span aria-hidden="true">→</span></button>
+      </div>
+      <ul id="messages"></ul>
+      <div id="summary" class="row" hidden>
+        <span id="summaryText"></span>
+        <button id="clear">Clear all</button>
+      </div>
+    </section>
+  </div>
+  <div class="error" id="error" role="alert"></div>
+</main>
+<dialog id="editor" class="card inside" aria-labelledby="noteTitle">
+      <div class="row">
+        <h1 id="noteTitle">New message</h1>
+        <button class="iconBtn" id="closeEditor" aria-label="Close">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+        </button>
+      </div>
+      <form id="compose">
+        <div class="row">
+          <label for="text">Message</label>
+          <span class="muted" id="count">0 / 40</span>
+        </div>
+        <textarea id="text" rows="2" placeholder="Write something just for them…" required autocomplete="off" spellcheck="false" aria-describedby="count"></textarea>
+        <fieldset>
+          <legend>Reveal in</legend>
+          <div class="styles">
+            <label><input type="radio" name="effect" value="flames" aria-describedby="flameHint" checked><span class="flames" aria-hidden="true">A</span>Flames</label>
+            <label><input type="radio" name="effect" value="embers"><span class="embers" aria-hidden="true">Aa</span>Embers</label>
+            <label><input type="radio" name="effect" value="smoke"><span class="smoke" aria-hidden="true">Aa</span>Smoke</label>
+          </div>
+          <div class="muted" id="flameHint">Look for one faint letter at a time inside the flames.</div>
+        </fieldset>
+        <div class="row timing">
+          <label for="minutes">Duration<span id="limits">1 min to 4 hours</span></label>
+          <div><input type="number" inputmode="numeric" id="minutes" min="1" max="240" step="1" value="5" required aria-describedby="limits"> <span>minutes</span></div>
+        </div>
+        <fieldset class="visibility">
+          <legend>Show message</legend>
+          <div class="styles">
+            <label><input type="radio" name="visibility" value="always" checked>Always</label>
+            <label><input type="radio" name="visibility" value="sometimes">Sometimes</label>
+          </div>
+        </fieldset>
+        <div id="intervals" class="slider" hidden>
+          <div class="row">
+            <label for="frequency">Frequency</label>
+            <output id="frequencyValue" for="frequency">25%</output>
+          </div>
+          <input type="range" id="frequency" min="1" max="99" step="1" value="25" aria-describedby="scheduleHint">
+          <div class="muted" id="scheduleHint"></div>
+        </div>
+        <div class="muted" id="queueHint" hidden>Messages with this effect take turns. Your timer waits while another message is showing.</div>
+        <div class="muted" id="editHint" hidden>Saving restarts this message’s timer.</div>
+        <div id="formError" class="error" role="alert"></div>
+        <button class="primary" id="send">Send to fire</button>
+      </form>
+</dialog>
+<dialog class="card inside" id="confirm" aria-labelledby="confirmTitle">
+  <h1 id="confirmTitle">Remove message?</h1>
+  <p id="confirmBody"></p>
+  <div class="row"><button id="cancel">Cancel</button><button id="remove">Remove</button></div>
+</dialog>
+<template id="noteRow">
+  <li>
+    <div class="row meta">
+      <span class="method"></span>
+      <span class="mode"></span>
+      <span class="state"></span>
+    </div>
+    <h2 dir="auto"></h2>
+    <div class="row details">
+      <div class="time"><span class="left"></span><progress value="0" max="100"></progress></div>
+      <div class="actions">
+        <button class="iconBtn" data-action="pause"></button>
+        <button class="iconBtn" data-action="edit"></button>
+        <button class="iconBtn" data-action="remove"></button>
+      </div>
+    </div>
+  </li>
+</template>
+</body>
+</html>

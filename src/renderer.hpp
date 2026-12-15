@@ -1,0 +1,41 @@
+#pragma once
+#include "fire.hpp"
+#include "remote.hpp"
+
+#include <string>
+
+class Renderer {
+public:
+    explicit Renderer(const std::string& assetPath);
+    ~Renderer();
+    Renderer(const Renderer&) = delete;
+    Renderer& operator=(const Renderer&) = delete;
+    void reload();
+    void draw(Fire& fire, int width, int height, int limit, const DisplayState& state);
+    static void saveFrame(const std::string& path, int width, int height);
+private:
+    void drawSparks(const Fire& fire, float sx, float sy);
+    struct Label {
+        unsigned texture = 0;
+        std::string text;
+        Effect effect = Effect::Plain;
+    };
+    Label note, embers, smoke, pairing;
+    std::string sequence;
+    std::vector<std::string> letters;
+    int lastBeat = -1;
+    float flameX = 0, flameY = 0, lastTime = 0;
+    void bindFlame(const Caption& state,const Fire::Pixels& field,
+                   const hearth::Stack& stack,float sx,float sy);
+    void bindLabel(Label& label,const std::string& text,Effect effect);
+    unsigned labelProgram = 0;
+    void drawLabel(Label& label, const std::string& text, Effect effect,
+                   float position, float time, float fade, int w, int h);
+    void resizeTarget(int w, int h);
+
+    std::string assets;
+    unsigned vao = 0, buffer = 0, program = 0, sparkProgram = 0;
+    unsigned textures[4]{};
+    unsigned target = 0, framebuffer = 0;
+    int targetWidth = 0, targetHeight = 0;
+};

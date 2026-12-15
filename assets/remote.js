@@ -1,0 +1,408 @@
+'use strict';
+const $ = id => document.getElementById(id);
+let token = sessionStorage.getItem('fireplace') || '';
+let pinDeadline = 0;
+let pending = 0, version = 0;
+const ranges = [
+  ['heat', 'Intensity', 50, 140], ['brightness', 'Brightness', 30, 125],
+  ['speed', 'Speed', 50, 150], ['sparks', 'Sparks', 0, 200],
+  ['crackle', 'Crackle intensity', 0, 100], ['volume', 'Volume', 0, 100]
+];
+
+function paired(ready) {
+  $('pair').hidden = ready;
+  $('controls').hidden = $('online').hidden = !ready;
+  if (!ready) {
+    ++version;
+    sessionStorage.removeItem('fireplace');
+    token = '';
+    pinDeadline = 0;
+    $('editor').close();
+    $('confirm').close();
+    updateList([]);
+    updates.clear();
+    $('login').hidden = true;
+    $('show').className = 'primary';
+    $('show').textContent = 'Show PIN';
+    $('pairTitle').textContent = 'Connect to your fire';
+    $('hint').textContent = 'Request a six-digit PIN, then read it on the fireplace screen.';
+    $('compose').reset();
+    updateSchedule();
+    $('count').textContent = '0 / 40';
+    $('pin').value = '';
+  }
+}
+
+async function request(path, data) {
+  const headers = {'X-Fireplace':'1'};
+  if (token) headers.Authorization = 'Bearer ' + token;
+  const options = {headers,signal:AbortSignal.timeout(6000)};
+  if (data) Object.assign(options,{method:'POST',body:new URLSearchParams(data)});
+  let response;
+  try { response = await fetch('/api/'+path,options); }
+  catch { throw Error('Can’t reach the fire. Check your connection and try again.'); }
+  if (response.status === 404) throw Error('That message has expired or was removed.');
+  if (response.status === 409) throw Error('All 32 message slots are in use. Remove a message first.');
+  if (response.status === 429) throw Error('Too many attempts. Wait 30 seconds, then show a new PIN.');
+  if (response.status === 410) {
+    pinDeadline = Date.now();
+    throw Error('This PIN has expired or been used. Show a new PIN.');
+  }
+  if (response.status === 401) {
+    if (path === 'login') throw Error('Incorrect PIN. Check the fireplace and try again.');
+    paired(false);
+    throw Error('Please pair this device again.');
+  }
+  if (!response.ok) throw Error('Couldn’t apply that change. Check the values and try again.');
+  return response.status === 204 ? null : response.json();
+}
+
+function report(error) {
+  $(token ? 'error' : 'pairError').textContent = error.message;
+  if (token) setTimeout(()=>{if ($('error').textContent===error.message) $('error').textContent=''},5000);
+}
+
+function duration(seconds) {
+  const h = Math.floor(seconds/3600);
+  const m = Math.floor(seconds/60)%60;
+  const s = Math.round(seconds%60*10)/10;
+  return [h && h+'h', m && m+'m', s && s+'s'].filter(Boolean).join(' ') || '0s';
+}
+
+function frequency() {
+  return $('compose').elements.visibility.value === 'always' ? 100 : Number($('frequency').value);
+}
+
+function queueHint() {
+  const effect = $('compose').elements.effect.value;
+  $('queueHint').hidden = !Array.from(rows.values()).some(({message:m})=>
+    m.id!==editing && m.status!=='paused' && m.effect===effect);
+}
+
+function updateSchedule() {
+  queueHint();
+  const percent = frequency();
+  paint($('frequency'));
+  $('intervals').hidden = percent === 100;
+  $('frequencyValue').value = percent+'%';
+  $('frequency').setAttribute('aria-valuetext',percent+'%');
+  const total = Number($('minutes').value)*60;
+  if (!$('minutes').validity.valid) {
+    $('scheduleHint').textContent = 'Choose 1 to 240 whole minutes.';
+    return;
+  }
+  const visible = total*percent/100;
+  const flames = $('compose').elements.effect.value === 'flames';
+  const needed = flames ? Array.from($('text').value.trim()).length : 3;
+  let hint = 'Visible for '+duration(visible)+' total over '+duration(total)+'.';
+  if (visible < needed) {
+    const suggested = Math.ceil(needed*100/(percent*60));
+    hint += ' Try '+suggested+' min or a higher frequency for easier reading.';
+  }
+  $('scheduleHint').textContent = hint;
+}
+$('compose').addEventListener('input',updateSchedule);
+
+function updateTimers() {
+  if (pinDeadline && !token) {
+    const seconds = Math.ceil((pinDeadline - Date.now()) / 1000);
+    $('hint').textContent = seconds > 0
+      ? 'Look at the fireplace. The PIN expires in ' + seconds + 's.'
+      : 'The PIN has expired. Show a new one to connect.';
+    $('connect').disabled = seconds <= 0;
+  }
+  for (const {message:m,node,received} of rows.values()) {
+    const running = m.status==='showing' || m.status==='resting';
+    const elapsed = running ? (performance.now()-received)/1000 : 0;
+    const left = Math.max(0,Math.ceil(m.remaining-elapsed));
+    const label = node.querySelector('.left');
+    const value = duration(left)+' left';
+    if (label.textContent!==value) label.textContent = value;
+    node.querySelector('progress').value = 100*left/m.seconds;
+  }
+}
+
+$('show').onclick = async () => {
+  $('pairError').textContent = '';
+  $('show').disabled = true;
+  try {
+    const {seconds} = await request('pin',{});
+    $('pairTitle').textContent = 'Enter the PIN';
+    pinDeadline = Date.now() + seconds*1000;
+    $('login').hidden = false;
+    $('show').className = 'secondary';
+    $('show').textContent = 'Show PIN again';
+    $('pin').value = '';
+    $('pin').focus();
+    updateTimers();
+  } catch (e) { report(e); }
+  finally { $('show').disabled = false; }
+};
+$('login').onsubmit = async event => {
+  event.preventDefault();
+  $('pairError').textContent = '';
+  try {
+    const result = await request('login',{pin:$('pin').value});
+    $('pin').value = '';
+    token = result.token;
+    sessionStorage.setItem('fireplace',token);
+    pinDeadline = 0;
+    await refresh();
+  } catch (e) { report(e); $('pin').select(); }
+};
+$('logout').onclick = async () => {
+  try { await request('logout',{}); }
+  catch (e) { report(e); }
+  finally { paired(false); }
+};
+
+let refreshing = false;
+async function refresh() {
+  if (!token || pending || refreshing) return;
+  refreshing = true;
+  const previous = version;
+  try {
+    const state = await request('messages');
+    if (previous !== version || !token) return;
+    paired(true);
+    $('online').classList.remove('off');
+    $('online').querySelector("span").textContent = 'Connected';
+    for (const [key] of ranges) {
+      $(key).value = state[key];
+      paint($(key));
+      $(key+'Value').value = state[key] + '%';
+    }
+    $('pause').classList.toggle('paused',!!state.paused);
+    $('pause').querySelector('b').textContent = state.paused ? 'Resume' : 'Pause';
+    $('fullscreen').setAttribute('aria-checked',!!state.fullscreen);
+    $('crackle').disabled = $('volume').disabled = !state.audioAvailable;
+    soundStatus();
+    updateList(state.messages);
+  } catch (e) {
+    $('online').classList.add('off');
+    $('online').querySelector('span').textContent = 'Offline';
+    if ($('controls').hidden && token) $('pairError').textContent = e.message;
+    else report(e);
+  } finally { refreshing = false; }
+}
+
+// Serialize slider writes. Keep the latest value during a fast drag.
+const updates = new Map();
+let writing = false;
+async function setValue(name,value) {
+  ++version;
+  updates.set(name,value);
+  if (writing) return;
+  writing = true;
+  ++pending;
+  try {
+    while (updates.size && token) {
+      const [name,value] = updates.entries().next().value;
+      updates.delete(name);
+      await request('settings',{name,value});
+    }
+  } catch (e) { report(e); updates.clear(); }
+  finally { --pending; writing = false; refresh(); }
+}
+
+const icons = {
+  crackle:'M3 12h1m3-4v8m5-13v18m5-15v12m4-8v4',
+  volume:'M3 9h4l5-4v14l-5-4H3ZM16 9a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12',
+  heat:'M12 2c0 5-7 8-7 13a7 7 0 1 0 14 0c0-3-1-6-4-8 1 3-1 4-1 4s1-5-2-9Z',
+  brightness:'M16 12a4 4 0 1 0-8 0 4 4 0 0 0 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
+  speed:'M3 18a10 10 0 1 1 18 0H3Zm9-5 5-5M13 14a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0',
+  sparks:'m10 4 2 6 6 2-6 2-2 6-2-6-6-2 6-2Zm9-2v5m-2.5-2.5h5M19 18v3m-1.5-1.5h3',
+  smoke:'M3 9h12c6 0 6-6 2-6-2 0-3 1-3 2M5 13h14M3 17h9c5 0 4 6 0 4',
+  pause:'M8 5v14M16 5v14', resume:'M6 4v16l13-8Z',
+  edit:'m4 16-1 5 5-1L21 7l-4-4ZM14 6l4 4',
+  remove:'M3 6h18m-15 0 1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7'
+};
+function icon(key) {
+  return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="'+icons[key]+'"/></svg>';
+}
+function paint(slider) {
+  slider.style.setProperty('--fill',100*(slider.value-slider.min)/(slider.max-slider.min)+'%');
+}
+function soundStatus() {
+  const muted = !$('volume').valueAsNumber || !$('crackle').valueAsNumber;
+  $('soundStatus').textContent = $('volume').disabled ? 'Audio unavailable' :
+    muted ? 'Muted' : $('pause').classList.contains('paused') ? 'Paused' : '';
+}
+for (const [key,title,min,max] of ranges) {
+  const div = document.createElement('div');
+  div.className = 'slider';
+  div.innerHTML = '<div class="row"><label for="'+key+'">'+title+'</label>'+
+    '<output for="'+key+'" id="'+key+'Value"></output></div>'+
+    '<input type="range" id="'+key+'" min="'+min+'" max="'+max+'" step="1">';
+  div.querySelector('label').insertAdjacentHTML('afterbegin',icon(key));
+  const sound = key==='crackle' || key==='volume';
+  $(sound?'sound':'picture').append(div);
+  $(key).oninput = e => {
+    paint(e.target);
+    $(key+'Value').value = e.target.value + '%';
+    if (sound) soundStatus();
+    setValue(key,e.target.value);
+  };
+}
+$('pause').onclick = () => setValue('paused',$('pause').classList.contains('paused')?0:1);
+$('fullscreen').onclick = () => {
+  const enabled = $('fullscreen').getAttribute('aria-checked')!=='true';
+  $('fullscreen').setAttribute('aria-checked',enabled);
+  setValue('fullscreen',Number(enabled));
+};
+
+$('text').oninput = () => {
+  const chars = Array.from($('text').value.replace(/[\r\n\t]/g,' ')).slice(0,40);
+  $('text').value = chars.join('');
+  $('count').textContent = chars.length + ' / 40';
+  $('text').setCustomValidity(chars.join('').trim() ? '' : 'Enter a message.');
+};
+
+function expand(open) {
+  $('expand').setAttribute('aria-expanded',open);
+  $('sliders').hidden = !open;
+}
+$('expand').onclick = () => expand($('sliders').hidden);
+expand(!matchMedia('(max-width:790px)').matches);
+
+const effects = {flames:'Flames',embers:'Embers',smoke:'Smoke'};
+const statuses = {showing:'Showing',paused:'Paused',resting:'Resting',queued:'Queued'};
+const rows = new Map();
+let editing = null;
+let changing = false;
+function updateList(messages) {
+  const live = new Set(messages.map(m=>m.id));
+  for (const [id,entry] of rows) {
+    if (live.has(id)) continue;
+    entry.node.remove();
+    rows.delete(id);
+  }
+  for (const m of messages) {
+    let entry = rows.get(m.id);
+    if (!entry) {
+      const node = $('noteRow').content.firstElementChild.cloneNode(true);
+      entry = {node};
+      rows.set(m.id,entry);
+      $('messages').append(node);
+      node.querySelectorAll('button').forEach(button=>{
+        const action = button.dataset.action;
+        button.onclick = () => act(entry.message,action);
+      });
+    }
+    const {node} = entry;
+    entry.message = m;
+    entry.received = performance.now();
+    node.dataset.status = m.status;
+    const method = node.querySelector('.method');
+    method.className = 'method '+m.effect;
+    method.innerHTML = icon({flames:'heat',embers:'sparks',smoke:'smoke'}[m.effect])+effects[m.effect];
+    node.querySelector('.mode').textContent = m.frequency===100 ? 'Always' : m.frequency+'%';
+    node.querySelector('.state').textContent = statuses[m.status];
+    const heading = node.querySelector('h2');
+    heading.classList.toggle('private',!m.text);
+    heading.textContent = m.text || 'Private message #'+m.id;
+    node.querySelector('progress').setAttribute('aria-label','Time remaining for message '+m.id);
+    node.querySelectorAll('button').forEach(button=>{
+      let action = button.dataset.action;
+      button.hidden = action==='edit' && !m.text;
+      if (action==='pause' && m.status==='paused') action='resume';
+      const name = action[0].toUpperCase()+action.slice(1)+' message';
+      button.title = name;
+      button.setAttribute('aria-label',name+' '+m.id);
+      if (button.dataset.icon!==action) {
+        button.dataset.icon = action;
+        button.innerHTML = icon(action);
+      }
+    });
+  }
+  if ($('editor').open) queueHint();
+  $('empty').hidden = messages.length>0;
+  $('number').textContent = messages.length;
+  $('summary').hidden = !messages.length;
+  const showing = messages.filter(m=>m.status==='showing').length;
+  const queued = messages.filter(m=>m.status==='queued').length;
+  $('summaryText').textContent = showing+' showing'+(queued?' · '+queued+' queued':'');
+  updateTimers();
+}
+
+function editor(m) {
+  editing = m ? m.id : null;
+  $('formError').textContent = '';
+  $('noteTitle').textContent = m ? 'Edit message' : 'New message';
+  $('send').textContent = m ? 'Save changes' : 'Send to fire';
+  $('editHint').hidden = !m;
+  $('compose').reset();
+  if (m) {
+    $('text').value = m.text;
+    $('minutes').value = Math.ceil(m.seconds/60);
+    $('compose').elements.effect.value = m.effect;
+    if (m.frequency<100) {
+      $('compose').elements.visibility.value = 'sometimes';
+      $('frequency').value = m.frequency;
+    }
+  }
+  $('text').oninput();
+  updateSchedule();
+  $('editor').showModal();
+  $('editor').scrollTop = 0;
+  $('text').focus();
+}
+$('new').onclick = $('first').onclick = () => editor(null);
+$('closeEditor').onclick = () => $('editor').close();
+$('editor').onclose = () => {
+  $('compose').reset();
+  $('text').setCustomValidity('');
+  editing=null;
+};
+async function change(path,data) {
+  if (changing) return;
+  ++pending;
+  ++version;
+  changing=true;
+  $('error').textContent = $('formError').textContent = '';
+  $('send').disabled = $('remove').disabled = true;
+  try {
+    await request(path,data);
+    $('editor').close();
+    $('confirm').close();
+  } catch (e) {
+    $('confirm').close();
+    if ($('editor').open) $('formError').textContent = e.message;
+    else report(e);
+  } finally {
+    --pending;
+    changing=false;
+    $('send').disabled = $('remove').disabled = false;
+    refresh();
+  }
+}
+function confirmRemoval(m) {
+  $('confirmTitle').textContent = m ? 'Remove message?' : 'Clear all messages?';
+  $('confirmBody').textContent = m ? (m.text || 'Private message #'+m.id)
+    : 'This removes all messages, including paused and queued notes from other devices.';
+  $('remove').textContent = m ? 'Remove' : 'Clear all';
+  $('remove').onclick = () => m ? change('manage',{id:m.id,action:'remove'}) : change('clear',{});
+  $('confirm').showModal();
+}
+function act(m,action) {
+  if (action==='edit') return editor(m);
+  if (action==='remove') return confirmRemoval(m);
+  change('manage',{id:m.id,action:m.status==='paused'?'resume':'pause'});
+}
+$('cancel').onclick = () => $('confirm').close();
+$('confirm').onclose = () => {
+  $('confirmBody').textContent = '';
+  $('remove').onclick = null;
+};
+$('clear').onclick = () => confirmRemoval(null);
+$('compose').onsubmit = e => {
+  e.preventDefault();
+  const data = {text:$('text').value.trim(),effect:$('compose').elements.effect.value,
+                minutes:$('minutes').value,frequency:frequency()};
+  if (editing!==null) data.id = editing;
+  change('message',data);
+};
+setInterval(updateTimers,250);
+setInterval(refresh,1500);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden) refresh()});
+refresh();

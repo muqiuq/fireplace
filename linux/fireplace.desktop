@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Fireplace
+Comment=Watch a wood fire with glowing coals and rising sparks
+Exec=/usr/lib/fireplace/fireplace
+Icon=fireplace
+Terminal=false
+Categories=Graphics;Viewer;

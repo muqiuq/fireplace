@@ -1,0 +1,17 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Build Fireplace (Debug)",
+            "type": "process",
+            "command": "/usr/bin/make",
+            "args": ["-j4", "debug"],
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": { "PATH": "/opt/homebrew/bin:/usr/local/bin:${env:PATH}" }
+            },
+            "problemMatcher": "$gcc",
+            "group": { "kind": "build", "isDefault": true }
+        }
+    ]
+}

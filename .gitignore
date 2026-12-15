@@ -1,0 +1,22 @@
+# Local builds, object files and debugger output
+/build/
+*.o
+*.d
+*.dSYM/
+*.app/
+*.deb
+*.profraw
+*.profdata
+
+# Rendered video previews are not inputs to either build.
+/docs/*.mp4
+
+# OS metadata and per-user editor settings
+.DS_Store
+._*
+/.vscode/*
+!/.vscode/launch.json
+!/.vscode/tasks.json
+/.idea/
+*.swp
+*~
