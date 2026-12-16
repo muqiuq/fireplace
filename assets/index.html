@@ -20,14 +20,14 @@
   <section id="pair" class="card">
     <div class="scene"></div>
     <div class="inside">
-      <h1 id="pairTitle">Connect to your fire</h1>
-      <p id="hint">Request a six-digit PIN, then read it on the fireplace screen.</p>
+      <h1 id="pairTitle">Connecting…</h1>
+      <p id="hint" hidden>Read the six-digit PIN on the fireplace screen. This browser stays connected until you sign out.</p>
       <form id="login" hidden>
         <label for="pin" class="sr">Six-digit PIN</label>
         <input id="pin" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" maxlength="6" placeholder="000000" required>
         <button class="primary" id="connect">Connect</button>
       </form>
-      <button id="show" class="primary">Show PIN</button>
+      <button id="show" class="primary" hidden>Show PIN</button>
       <div id="pairError" class="error" role="alert"></div>
     </div>
   </section>

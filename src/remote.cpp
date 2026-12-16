@@ -1,5 +1,6 @@
 #include "remote.hpp"
 #include "music.hpp"
+#include "pairings.hpp"
 #include "screen.hpp"
 #include "text.hpp"
 #include "vendor/httplib.h"
@@ -80,6 +81,23 @@ int number(const Request& req, const std::string& key, int low, int high) {
     return result;
 }
 
+std::string pairingCookie(const Request& req) {
+    const std::string prefix="fireplace_pairing=";
+    std::istringstream cookies(req.get_header_value("Cookie"));
+    std::string item;
+    while (std::getline(cookies>>std::ws,item,';')) {
+        if (item.compare(0,prefix.size(),prefix)==0) return item.substr(prefix.size());
+    }
+    return {};
+}
+
+void setPairingCookie(Response& res,const std::string& secret) {
+    // Plain HTTP on the LAN requires omitting Secure. Renew on visits so
+    // an active browser stays paired within the browser's cookie lifetime.
+    res.set_header("Set-Cookie","fireplace_pairing="+secret+
+        "; Path=/api/; HttpOnly; SameSite=Strict; Max-Age="+(secret.empty() ? "0" : "34560000"));
+}
+
 void json(Response& res,const std::string& data) {
     res.set_content(data,"application/json");
 }
@@ -96,9 +114,13 @@ struct Remote::Impl {
     int failures=0, nextMessage=1, nextOwner=1;
     struct Session { Clock::time_point expires; int owner; };
     std::map<std::string,Session> sessions;
+    Pairings pairings;
+    std::map<std::string,int> pairedOwners;
     std::string url;
     httplib::Server server;
     std::thread worker;
+
+    explicit Impl(const std::filesystem::path& home) : pairings(home) {}
 
     ~Impl() {
         if (worker.joinable()) {
@@ -112,6 +134,25 @@ struct Remote::Impl {
         double dt=std::chrono::duration<double>(now-last).count();
         messages.advance(display.burn.advance(dt,display.heat,display.speed,display.paused));
         last=now;
+    }
+
+    // Call with lock held. Browser pairings survive app restarts. Existing
+    // API clients can still use their short-lived Authorization header.
+    struct Identity { int owner=0; std::string pairing; };
+    Identity authenticate(const Request& req,Response& res,Clock::time_point now) {
+        if (req.has_header("Authorization")) {
+            auto it=sessions.find(req.get_header_value("Authorization"));
+            if (it==sessions.end() || it->second.expires<=now) return {};
+            return {it->second.owner,{}};
+        }
+        auto secret=pairingCookie(req);
+        auto digest=pairings.identify(secret);
+        if (digest.empty()) return {};
+        auto [it,added]=pairedOwners.try_emplace(digest,nextOwner);
+        if (added) ++nextOwner;
+        if (req.path=="/api/messages" && req.get_header_value("X-Fireplace-Renew")=="1")
+            setPairingCookie(res,secret);
+        return {it->second,std::move(digest)};
     }
 
     void api(const Request& req,Response& res) {
@@ -147,8 +188,15 @@ struct Remote::Impl {
                 return;
             }
             auto token=randomSecret(false);
+            bool remember=req.get_param_value("remember")=="1";
+            if (remember && !pairings.remember(token)) { res.status=500; return; }
             display.pin.clear();
             if (screen) screen->pairing(false);
+            if (remember) {
+                setPairingCookie(res,token);
+                res.status=204;
+                return;
+            }
             if (sessions.size()>=16) sessions.erase(std::min_element(sessions.begin(),sessions.end(),
                 [](const auto& a,const auto& b){return a.second.expires<b.second.expires;}));
             sessions["Bearer "+token]={now+12h,nextOwner++};
@@ -156,13 +204,17 @@ struct Remote::Impl {
             return;
         }
 
-        auto session=sessions.find(req.get_header_value("Authorization"));
-        if (session==sessions.end()) { res.status=401; return; }
-        int owner=session->second.owner;
+        auto [owner,pairing]=authenticate(req,res,now);
+        if (!owner) { res.status=401; return; }
         int id=number(req,"id",1,std::numeric_limits<int>::max());
         auto item=messages.find(id);
         if (req.path=="/api/logout") {
-            sessions.erase(session);
+            if (pairing.empty()) sessions.erase(req.get_header_value("Authorization"));
+            else {
+                if (!pairings.revoke(pairing)) { res.status=500; return; }
+                pairedOwners.erase(pairing);
+                setPairingCookie(res,{});
+            }
         } else if (req.path=="/api/settings") {
             auto name=req.get_param_value("name");
             int v=number(req,"value",0,200);
@@ -340,8 +392,7 @@ struct Remote::Impl {
         server.Post("/api/upload",[this](const Request& req,Response& res,const httplib::ContentReader& read) {
             {
                 std::lock_guard<std::mutex> guard(lock);
-                auto it=sessions.find(req.get_header_value("Authorization"));
-                if (it==sessions.end() || it->second.expires<=Clock::now()) {
+                if (!authenticate(req,res,Clock::now()).owner) {
                     res.status=401;
                     res.set_header("Connection","close");
                     return;
@@ -366,7 +417,8 @@ struct Remote::Impl {
     }
 };
 
-Remote::Remote(const std::string& assets,int port,float heat,bool loopback,Music* music,ScreenPower* screen) : impl(new Impl) {
+Remote::Remote(const std::string& assets,int port,float heat,bool loopback,Music* music,
+               ScreenPower* screen,const std::filesystem::path& home) : impl(new Impl(home)) {
     impl->screen=screen;
     impl->music=music;
     impl->display.heat=int(std::round(heat*100));

@@ -10,6 +10,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <sys/stat.h>
 
 namespace {
 void check(bool ok, const char* what) {
@@ -23,6 +24,66 @@ void waitFor(Test test,const char* message) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     check(false,message);
+}
+
+void checkPairings(const std::string& home) {
+    auto login=[](Remote& remote,httplib::Client& client) {
+        httplib::Headers headers={{"X-Fireplace","1"}};
+        const char* type="application/x-www-form-urlencoded";
+        check(client.Post("/api/pin",headers,"",type)->status==200,"request pairing");
+        auto pin=remote.state().pin;
+        auto result=client.Post("/api/login",headers,"remember=1&pin="+pin,type);
+        check(result && result->status==204 && result->body.empty(),"cookie login");
+        auto cookie=result->get_header_value("Set-Cookie");
+        check(cookie.find("fireplace_pairing=")==0 && cookie.find("HttpOnly")!=std::string::npos &&
+              cookie.find("SameSite=Strict")!=std::string::npos && cookie.find("Path=/api/")!=std::string::npos &&
+              cookie.find("Max-Age=34560000")!=std::string::npos &&
+              cookie.find("Secure")==std::string::npos,"persistent HTTP cookie");
+        return cookie.substr(0,cookie.find(';'));
+    };
+    std::string first,second;
+    {
+        Remote remote("assets/",18081,1,true,nullptr,nullptr,home);
+        httplib::Client client(remote.address());
+        first=login(remote,client);
+        second=login(remote,client);
+        check(first!=second,"distinct pairings");
+        struct stat info{};
+        check(stat((home+"/pairings").c_str(),&info)==0 && (info.st_mode&0777)==0700,"private pairing directory");
+        for (auto& entry:std::filesystem::directory_iterator(home+"/pairings")) {
+            auto key=entry.path().filename().string();
+            check(key.size()==64 && first.find(key)==std::string::npos && second.find(key)==std::string::npos &&
+                  entry.file_size()==0,"no plaintext secrets stored");
+        }
+    }
+    httplib::Headers browser={{"Cookie","other=1; "+first+"; last=1"},{"X-Fireplace","1"}};
+    httplib::Headers other={{"Cookie",second}};
+    {
+        Remote remote("assets/",18081,1,true,nullptr,nullptr,home);
+        httplib::Client client(remote.address());
+        check(client.Get("/api/state",browser)->status==200 && remote.state().pin.empty(),"restore without PIN");
+        check(client.Get("/api/state",httplib::Headers{{"Cookie",first+"0"}})->status==401,"invalid cookie");
+        const char* type="application/x-www-form-urlencoded";
+        check(client.Post("/api/message",browser,"text=Private&effect=embers&minutes=1",type)->status==204,
+              "cookie control");
+        auto renewal=browser;
+        renewal.emplace("X-Fireplace-Renew","1");
+        auto list=client.Get("/api/messages",renewal);
+        check(list->body.find("Private")!=std::string::npos && list->get_header_value("Set-Cookie").find(first)==0,
+              "same browser sees its note and renews its cookie");
+        check(client.Get("/api/messages",other)->body.find("Private")==std::string::npos,"separate browser privacy");
+        auto logout=client.Post("/api/logout",browser,"",type);
+        check(logout->status==204 && logout->get_header_value("Set-Cookie").find("Max-Age=0")!=std::string::npos,
+              "clear cookie");
+        check(client.Get("/api/state",browser)->status==401 &&
+              client.Post("/api/upload",browser,"test","audio/mpeg")->status==401,"reject revoked cookie");
+    }
+    {
+        Remote remote("assets/",18081,1,true,nullptr,nullptr,home);
+        httplib::Client client(remote.address());
+        check(client.Get("/api/state",browser)->status==401 && client.Get("/api/state",other)->status==200,
+              "logout persists and leaves other pairings active");
+    }
 }
 
 void checkScreen(const std::string& file) {
@@ -130,6 +191,7 @@ int main(int argc, char**) {
         std::string path;
         ~Cleanup() { std::filesystem::remove_all(path); }
     } cleanup{dir};
+    checkPairings(dir+"/home");
     checkScreen(dir+"/schedule");
     bool monitor=true;
     ScreenPower screen(dir+"/screen.conf",[&](std::optional<bool> target){

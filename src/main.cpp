@@ -192,7 +192,7 @@ void run(Options options) {
     if (online && desktop::raspberryPi())
         screen=std::make_unique<ScreenPower>(home.empty() ? home : home/"screen.conf",desktop::screenPower);
 #endif
-    Remote remote(assets,snapshot ? 0 : options.port,fire.heat(),options.loopback,music,screen.get());
+    Remote remote(assets,snapshot ? 0 : options.port,fire.heat(),options.loopback,music,screen.get(),home);
     unsigned loads=0;
     SDL_Rect windowed{SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,options.width,options.height};
     // A Pi may start fullscreen on a panel smaller than the default window.

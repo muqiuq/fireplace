@@ -3,7 +3,7 @@ VERSION := $(shell cat VERSION)
 CONFIG ?= release
 OUT := build/$(CONFIG)
 PROGRAM := $(OUT)/fireplace
-SOURCES := src/main.cpp src/screen.cpp src/audio.cpp src/music.cpp src/fire.cpp src/hearth.cpp src/renderer.cpp src/remote.cpp src/messages.cpp src/lettering.cpp
+SOURCES := src/main.cpp src/screen.cpp src/audio.cpp src/music.cpp src/fire.cpp src/hearth.cpp src/renderer.cpp src/remote.cpp src/pairings.cpp src/messages.cpp src/lettering.cpp
 OBJECTS := $(SOURCES:src/%.cpp=$(OUT)/%.o)
 CPPFLAGS += $(shell sdl2-config --cflags) $(shell libpng-config --cflags)
 CXXFLAGS += -std=c++17 -Wall -Wextra -Wpedantic -MMD -MP
@@ -12,8 +12,8 @@ ifeq ($(shell uname -s),Darwin)
     LDLIBS += -framework OpenGL -framework CoreText -framework CoreGraphics -framework CoreFoundation
 else
     OBJECTS += $(OUT)/screen_linux.o $(OUT)/output-power.o
-    CPPFLAGS += -I$(OUT) $(shell pkg-config --cflags pangocairo wayland-client x11 xext) -pthread
-    LDLIBS += -lGLESv2 $(shell pkg-config --libs pangocairo wayland-client x11 xext) -pthread
+    CPPFLAGS += -I$(OUT) $(shell pkg-config --cflags pangocairo glib-2.0 wayland-client x11 xext) -pthread
+    LDLIBS += -lGLESv2 $(shell pkg-config --libs pangocairo glib-2.0 wayland-client x11 xext) -pthread
 endif
 ifeq ($(CONFIG),debug)
     CXXFLAGS += -O0 -g
@@ -60,7 +60,7 @@ $(OUT)/test_fire: $(OUT)/test_fire.o $(OUT)/fire.o $(OUT)/hearth.o
 	$(CXX) $(LDFLAGS) $^ -o $@
 $(OUT)/test_remote.o: tests/test_remote.cpp | $(OUT)
 	$(CXX) -Isrc $(CXXFLAGS) -O0 -c $< -o $@
-$(OUT)/test_remote: $(OUT)/test_remote.o $(OUT)/remote.o $(OUT)/screen.o $(OUT)/messages.o $(OUT)/music.o
+$(OUT)/test_remote: $(OUT)/test_remote.o $(OUT)/remote.o $(OUT)/pairings.o $(OUT)/screen.o $(OUT)/messages.o $(OUT)/music.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/test_lettering.o: tests/test_lettering.cpp | $(OUT)
 	$(CXX) -Isrc $(CXXFLAGS) -c $< -o $@

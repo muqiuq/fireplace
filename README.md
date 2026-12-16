@@ -90,6 +90,9 @@ Launch **Fireplace** from the applications menu. It opens fullscreen on the Pi.
 2. Open that address on a phone on the same network. On the fireplace computer, the default is `http://localhost:8080`.
 3. Tap **Show PIN**, enter the six digits shown on the fire and tap **Connect**.
 
+This browser stays paired when you close the tab or restart Fireplace. Use **Sign out** to disconnect it.
+On a shared device, sign out before leaving.
+
 Try **New message** → **Flames**. Enter a short word, tap **Send to fire** and look for one letter at a time.
 
 **Use a trusted network.** The remote listens on `0.0.0.0:8080` by default and uses unencrypted HTTP.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -24,7 +25,8 @@ struct DisplayState {
 class Remote {
 public:
     Remote(const std::string& assets, int port, float heat, bool loopback = false,
-           Music* music = nullptr, ScreenPower* screen = nullptr);
+           Music* music = nullptr, ScreenPower* screen = nullptr,
+           const std::filesystem::path& home = {});
     ~Remote();
     DisplayState state();
     void changeHeat(int delta);

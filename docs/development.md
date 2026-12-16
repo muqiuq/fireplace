@@ -36,7 +36,7 @@ The workflow does not create a GitHub Release.
 
 ```sh
 sudo apt update
-sudo apt install build-essential libsdl2-dev libgles-dev libpng-dev libpango1.0-dev \
+sudo apt install build-essential libsdl2-dev libgles-dev libpng-dev libpango1.0-dev libglib2.0-dev \
   libwayland-dev libwayland-bin libx11-dev libxext-dev pkg-config fonts-dejavu-core
 ./build.sh
 sudo apt install ./build/fireplace-$(dpkg --print-architecture).deb
@@ -53,7 +53,7 @@ tar -xzf fireplace-linux-aarch64.tar.gz
 ./fireplace/fireplace
 ```
 
-Keep the executable and its `assets` directory together. The binary needs SDL2, libpng16, Pango/Cairo,
+Keep the executable and its `assets` directory together. The binary needs SDL2, libpng16, GLib, Pango/Cairo,
 DejaVu fonts, the GLES runtime, libwayland-client, libX11 and libXext. The build dependencies above also install
 the runtime libraries.
 
@@ -98,7 +98,7 @@ uses a private copy of the assets, so rebuild it with `make app` to pick up chan
 
 ## Verification
 
-- `make test` checks the simulation, fuel consumption, daily and overnight screen schedules, remote API, lettering,
+- `make test` checks the simulation, fuel consumption, daily and overnight screen schedules, remote API, persistent pairing, lettering,
   crackle, MP3 uploads and playback without opening a window or playing through speakers. The remote test uses
   loopback only. Run `build/release/test_remote --expiry` to also test the full 60-second PIN expiration.
 - `make smoke` exercises the graphics path at two aspect ratios and writes PNGs under `build/release/`. It needs a

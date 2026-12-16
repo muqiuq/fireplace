@@ -1,6 +1,8 @@
 'use strict';
 const $ = id => document.getElementById(id);
-let token = sessionStorage.getItem('fireplace') || '';
+// The browser handles the HttpOnly cookie. Probe it on load before asking for a PIN.
+let connection = {renewAt:0};
+const pairingHint = $('hint').textContent;
 let pinDeadline = 0;
 let pending = 0, version = 0;
 const ranges = [
@@ -15,8 +17,9 @@ function paired(ready) {
   $('controls').hidden = $('online').hidden = !ready;
   if (!ready) {
     ++version;
-    sessionStorage.removeItem('fireplace');
-    token = '';
+    connection = null;
+    $('show').hidden = $('hint').hidden = false;
+    $('pairError').textContent = '';
     pinDeadline = 0;
     $('editor').close();
     $('confirm').close();
@@ -31,7 +34,7 @@ function paired(ready) {
     $('show').className = 'primary';
     $('show').textContent = 'Show PIN';
     $('pairTitle').textContent = 'Connect to your fire';
-    $('hint').textContent = 'Request a six-digit PIN, then read it on the fireplace screen.';
+    $('hint').textContent = pairingHint;
     $('compose').reset();
     updateSchedule();
     $('count').textContent = '0 / 40';
@@ -41,8 +44,10 @@ function paired(ready) {
 
 async function request(path, data) {
   const headers = {'X-Fireplace':'1'};
-  if (token) headers.Authorization = 'Bearer ' + token;
-  const options = {headers,signal:AbortSignal.timeout(6000)};
+  const current = connection;
+  const renew = path==='messages' && current && Date.now()>=current.renewAt;
+  if (renew) headers['X-Fireplace-Renew'] = '1';
+  const options = {headers,credentials:'same-origin',signal:AbortSignal.timeout(6000)};
   if (path==='upload') {
     headers['Content-Type'] = 'audio/mpeg';
     headers['X-Filename'] = encodeURIComponent(data.name);
@@ -57,6 +62,8 @@ async function request(path, data) {
     if (response.status===400) throw Error('Check the filename and try again.');
     if (response.status===500) throw Error('Can’t save this file on the fireplace.');
   }
+  if (path==='login' && response.status===500) throw Error('Can’t save the pairing on the fireplace. Check storage permissions.');
+  if (path==='logout' && response.status===500) throw Error('Couldn’t sign out. Check storage permissions on the fireplace.');
   if (path==='screen' && response.status===500) throw Error('Can’t save the schedule on the Pi.');
   if (path==='settings' && response.status===409) throw Error('Add wood to light the fire.');
   if (response.status === 404) throw Error('That message has expired or was removed.');
@@ -68,16 +75,18 @@ async function request(path, data) {
   }
   if (response.status === 401) {
     if (path === 'login') throw Error('Incorrect PIN. Check the fireplace and try again.');
-    paired(false);
+    if (current===connection) paired(false);
+    if (path==='messages' || path==='logout') return null;
     throw Error('Please pair this device again.');
   }
   if (!response.ok) throw Error('Couldn’t apply that change. Check the values and try again.');
+  if (renew) current.renewAt = Date.now()+86400000;
   return response.status === 204 ? null : response.json();
 }
 
 function report(error) {
-  $(token ? 'error' : 'pairError').textContent = error.message;
-  if (token) setTimeout(()=>{if ($('error').textContent===error.message) $('error').textContent=''},5000);
+  $(connection ? 'error' : 'pairError').textContent = error.message;
+  if (connection) setTimeout(()=>{if ($('error').textContent===error.message) $('error').textContent=''},5000);
 }
 
 function duration(seconds) {
@@ -122,7 +131,7 @@ function updateSchedule() {
 $('compose').addEventListener('input',updateSchedule);
 
 function updateTimers() {
-  if (pinDeadline && !token) {
+  if (pinDeadline && !connection) {
     const seconds = Math.ceil((pinDeadline - Date.now()) / 1000);
     $('hint').textContent = seconds > 0
       ? 'Look at the fireplace. The PIN expires in ' + seconds + 's.'
@@ -160,28 +169,31 @@ $('login').onsubmit = async event => {
   event.preventDefault();
   $('pairError').textContent = '';
   try {
-    const result = await request('login',{pin:$('pin').value});
+    await request('login',{pin:$('pin').value,remember:1});
     $('pin').value = '';
-    token = result.token;
-    sessionStorage.setItem('fireplace',token);
+    connection = {renewAt:Date.now()+86400000};
     pinDeadline = 0;
     await refresh();
+    if (!connection) report(Error('Allow cookies for this address to stay connected.'));
   } catch (e) { report(e); $('pin').select(); }
 };
 $('logout').onclick = async () => {
-  try { await request('logout',{}); }
-  catch (e) { report(e); }
-  finally { paired(false); }
+  $('logout').disabled = true;
+  try {
+    await request('logout',{});
+    paired(false);
+  } catch (e) { report(e); }
+  finally { $('logout').disabled = false; }
 };
 
 let refreshing = false;
 async function refresh() {
-  if (!token || pending || refreshing) return;
+  if (!connection || pending || refreshing) return;
   refreshing = true;
   const previous = version;
   try {
     const state = await request('messages');
-    if (previous !== version || !token) return;
+    if (previous !== version || !connection) return;
     paired(true);
     $('online').classList.remove('off');
     $('online').querySelector("span").textContent = 'Connected';
@@ -203,7 +215,7 @@ async function refresh() {
   } catch (e) {
     $('online').classList.add('off');
     $('online').querySelector('span').textContent = 'Offline';
-    if ($('controls').hidden && token) $('pairError').textContent = e.message;
+    if ($('controls').hidden && connection) $('pairError').textContent = e.message;
     else report(e);
   } finally { refreshing = false; }
 }
@@ -218,7 +230,7 @@ async function setValue(name,value) {
   writing = true;
   ++pending;
   try {
-    while (updates.size && token) {
+    while (updates.size && connection) {
       const [name,value] = updates.entries().next().value;
       updates.delete(name);
       await request('settings',{name,value});
@@ -395,13 +407,13 @@ $('files').onchange = async () => {
   const files = Array.from($('files').files);
   $('files').value = '';
   if (!files.length) return;
-  const session = token;
+  const session = connection;
   $('upload').disabled = true;
   const errors = [];
   let count = 0;
   try {
     for (const file of files) {
-      if (!session || session!==token) return;
+      if (!session || session!==connection) return;
       $('uploadStatus').textContent = 'Uploading '+file.name+'…';
       try {
         if (!/^[^.].*\.mp3$/i.test(file.name) || !file.size) throw Error('Choose an MP3 file.');
@@ -409,11 +421,11 @@ $('files').onchange = async () => {
         await request('upload',file);
         count++;
       } catch (e) {
-        if (session!==token) { report(e); return; }
+        if (session!==connection) { report(e); return; }
         errors.push(file.name+' — '+e.message);
       }
     }
-    if (session!==token) return;
+    if (session!==connection) return;
     $('uploadStatus').textContent = [count ? 'Added '+count+' track'+(count===1?'':'s')+'.' : '',...errors].join(' ');
     refresh();
   } finally { $('upload').disabled = false; }
@@ -565,5 +577,10 @@ $('compose').onsubmit = e => {
 };
 setInterval(updateTimers,250);
 setInterval(refresh,1500);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden) refresh()});
+document.addEventListener('visibilitychange',()=>{
+  if (document.hidden) return;
+  // Another tab may have paired since the login page opened.
+  if (!connection && !pinDeadline) connection = {renewAt:0};
+  refresh();
+});
 refresh();

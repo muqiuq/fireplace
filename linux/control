@@ -4,6 +4,6 @@ Section: graphics
 Priority: optional
 Architecture: @ARCH@
 Maintainer: Fireplace Project <fireplace@localhost>
-Depends: libwayland-client0, libx11-6, libxext6, libpangocairo-1.0-0, fonts-dejavu-core, libc6, libstdc++6, libsdl2-2.0-0, libgles2, libpng16-16 | libpng16-16t64
+Depends: libglib2.0-0 | libglib2.0-0t64, libwayland-client0, libx11-6, libxext6, libpangocairo-1.0-0, fonts-dejavu-core, libc6, libstdc++6, libsdl2-2.0-0, libgles2, libpng16-16 | libpng16-16t64
 Description: Real-time wood fire for a large display
  An animated fireplace with glowing coals, sparks and adjustable heat.

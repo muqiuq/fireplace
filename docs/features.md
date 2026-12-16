@@ -115,7 +115,7 @@ Use the pencil to edit a note you sent. Saving restarts its timer and preserves 
 The trash button removes one note. **Clear all** removes every note, including those from other devices.
 Both actions ask for confirmation.
 
-Only the sending browser session can read or edit the text through the remote. Other paired devices see a numbered
+Only the paired browser that sent a note can read or edit its text through the remote. Other paired devices see a numbered
 private message and can pause, resume or remove it. Signing out leaves active messages on the fire. The app keeps
 no message history. The shared status endpoint omits message text and the PIN.
 
@@ -127,8 +127,16 @@ Press **W** to show the address on the fire. You can also find it in the window 
 Open the address on the same network, select **Show PIN**, enter the six digits on the display and tap **Connect**.
 
 The PIN expires after 60 seconds or one successful login. Five failed attempts cancel it and start a 30-second cooldown.
-The browser keeps its session in that tab for up to 12 hours. Signing out revokes the session. Quitting Fireplace
-ends all sessions.
+After pairing, reopen the same address in the same browser profile to go straight to the controls. The pairing
+survives closing tabs, restarting the browser and restarting Fireplace. **Sign out** revokes access for all tabs
+in that browser. Other paired browsers stay connected.
+
+The browser stores an `HttpOnly` cookie. Fireplace renews it for 400 days when you return and daily while the remote is open.
+There is no server-side timeout. If the browser clears or expires the cookie, or you switch to a different host
+address, pair again. Private browsing can discard the cookie when you close the last private window.
+
+Fireplace stores pairing hashes in `~/.fireplace/pairings/` on the fireplace computer. To disconnect every browser,
+quit Fireplace, remove that directory and relaunch the app.
 
 ### Raspberry Pi screen
 
@@ -157,7 +165,7 @@ The remote listens on all IPv4 interfaces at `0.0.0.0:8080` by default. It accep
 loopback clients. Use the numeric address shown on the display or `http://localhost:8080` on the same computer.
 If the preferred port is busy, the app chooses an available port and shows it in the address.
 
-**Use a trusted network.** HTTP traffic includes the PIN, messages and MP3 uploads in clear text. Anyone on the
+**Use a trusted network.** HTTP traffic includes the PIN, pairing cookie, messages and MP3 uploads in clear text. Anyone on the
 local network can request a PIN on the display. Keep the port off the public internet.
 
 | Option | Effect |
