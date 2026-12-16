@@ -6,10 +6,13 @@
 
 #include <SDL.h>
 #include <algorithm>
+#include <cmath>
+#include <array>
 #include <fstream>
 #include <iostream>
 #include <set>
 #include <stdexcept>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace fs=std::filesystem;
@@ -70,7 +73,13 @@ void checkTags() {
     check(parseTags(v22,"").title=="Old","ID3v2.2");
     std::string v1="TAG"+std::string("Title\0",6)+std::string(24,'\0')+"Artist"+std::string(24,' ')+std::string(65,'\0');
     tags=parseTags("",v1);
-    check(v1.size()==128 && tags.title=="Title" && tags.artist=="Artist" && tags.album.empty(),"ID3v1");
+    check(v1.size()==128 && tags.title=="Title" && tags.artist=="Artist" && tags.album.empty() && !tags.number,"ID3v1");
+    v1[125]=0;
+    v1[126]=7;
+    check(parseTags("",v1).number==7,"ID3v1.1 track number");
+    check(parseTags(tag(3,frame3("TRCK",std::string(1,'\0')+"3/12")),"").number==3 &&
+          parseTags(tag(4,frame4("TRCK",std::string("\3")+"11")),"").number==11 &&
+          parseTags(tag(3,frame3("TRCK",std::string(1,'\0')+"x")),"").number==0,"track numbers");
     tags=parseTags(tag(3,frame3("TIT2","\x03"+std::string(300,'a')+"\n\x1b[1m")),"");
     check(tags.title==std::string(200,'a'),"limit and clean fields");
     auto broken=tag(3,frame3("TIT2","\x03" "Fine")+"TPE1"+be32(9999));
@@ -173,6 +182,100 @@ void checkLibrary(const fs::path& dir) {
     check(fresh.order("library")->size()==5,"rebuild without an index");
 }
 
+void checkGroups(const fs::path& dir) {
+    auto audio=read("tests/tone.mp3").substr(45);
+    auto song=[&](const std::string& title,const std::string& artist,const std::string& album,const std::string& number) {
+        return tag(3,frame3("TIT2","\x03"+title)+frame3("TPE1","\x03"+artist)+frame3("TALB","\x03"+album)+
+                     frame3("TRCK","\x03"+number))+audio;
+    };
+    auto music=dir/"groups";
+    fs::create_directories(music);
+    write(music/"1.mp3",song("Zeta","Band","Second","1"));
+    write(music/"2.mp3",song("Alpha","Band","Second","2/9"));
+    write(music/"3.mp3",song("Mid","Band","First","10"));
+    write(music/"4.mp3",song("Other","Solo","Second","3"));
+    write(music/"5.mp3",song("Loose","Band","First",""));
+    Library library(music,dir/"groupshome");
+    int f[6];
+    for (int i=1;i<=5;++i) f[i]=library.findFile(std::to_string(i)+".mp3");
+    check(library.track(f[2])->number==2 && library.track(f[5])->number==0 &&
+          library.json().find("\"number\":10")!=std::string::npos,"track numbers in the index");
+    check(*library.order("artist:Band")==std::vector<int>({f[3],f[5],f[1],f[2]}),"artist order by album and number");
+    check(*library.order("album:Second")==std::vector<int>({f[1],f[2],f[4]}),"album order by number");
+    check(!library.order("artist:Nobody") && !library.order("album:"),"empty groups");
+    {
+        Music player(library,3);
+        auto has=[&](const std::string& value){ return player.status().find(value)!=std::string::npos; };
+        auto list=[](std::initializer_list<int> ids) {
+            std::string text="\"next\":[";
+            for (int id:ids) text+=(text.back()=='[' ? "" : ",")+std::to_string(id);
+            return text+"]";
+        };
+        check(player.control("source","artist:Band") && has(R"("source":"artist:Band")") && has(R"("count":4)") &&
+              has("\"current\":"+std::to_string(f[3])),"play an artist");
+        check(has(list({f[5],f[1],f[2]})),"up next");
+        check(player.control("select",std::to_string(f[2])) && has(list({})),"nothing after the last track");
+        check(player.control("repeat","all") && has(list({f[3],f[5],f[1]})),"up next wraps with repeat all");
+        check(player.control("source","album:Second") && has(R"("source":"album:Second")") && has(R"("count":3)"),
+              "play an album");
+        check(!player.control("source","artist:Nobody") && !player.control("source","genre:x"),"reject unknown groups");
+        check(library.remove(std::vector<int>{f[4],f[5],999})==204 && !library.track(f[4]) && !library.track(f[5]) &&
+              !fs::exists(music/"4.mp3") && has(R"("count":2)"),"bulk delete");
+        check(library.remove(std::vector<int>{999})==404,"bulk delete of missing tracks");
+    }
+    // Indexes from 1.1.11 have no track numbers. Read them once and keep edited details.
+    auto old=dir/"migrate";
+    fs::create_directories(old);
+    write(old/"m.mp3",song("Tagged","A","B","7"));
+    struct stat info{};
+    stat((old/"m.mp3").c_str(),&info);
+    write(dir/"migratehome/library.tsv","");
+    fs::create_directories(dir/"migratehome");
+    write(dir/"migratehome/library.tsv","fireplace-library\t1\t5\n3\tm.mp3\tEdited\t\t\t-1\t"+
+          std::to_string(info.st_size)+"\t"+std::to_string(info.st_mtime)+"\t100\t\t\t1\n");
+    {
+        Library migrated(old,dir/"migratehome");
+        auto t=migrated.track(3);
+        check(t && t->number==7 && t->title=="Edited" && t->added==100,"migrate a version 1 index");
+    }
+    check(read(dir/"migratehome/library.tsv").rfind("fireplace-library\t2\t5\n",0)==0,"save version 2");
+}
+
+void checkSeek(const fs::path& dir) {
+    auto music=dir/"seek";
+    fs::create_directories(music);
+    fs::copy_file("tests/tone.mp3",music/"tone.mp3");
+    Library library(music,{});
+    Music player(library,1);
+    auto has=[&](const std::string& value){ return player.status().find(value)!=std::string::npos; };
+    // Count audible frames until playback stops. The fixture is 350 ms of sine.
+    auto heard=[&] {
+        size_t frames=0;
+        for (int i=0; i<3000 && has(R"("playing":1)"); ++i) {
+            std::array<float,1024> buffer{};
+            player.mix(buffer.data(),512);
+            for (size_t f=0; f<512; ++f) if (std::abs(buffer[2*f])>1e-4f) ++frames;
+            SDL_Delay(1);
+        }
+        return frames;
+    };
+    check(player.control("play",""),"play the whole track");
+    auto full=heard();
+    check(!player.control("seek","x") && !player.control("seek","-1") && !player.control("seek","1.5") &&
+          !player.control("seek",""),"seek validation");
+    check(player.control("seek","200") && has(R"("paused":1)") && has(R"("elapsed":0.2)"),
+          "seeking while stopped pauses at the position");
+    check(player.control("play","") && has(R"("playing":1)"),"resume after seeking");
+    auto rest=heard();
+    check(full>12000 && rest>3000 && rest*10<full*6,"seeking skips the start of the track");
+    check(player.control("play","") && player.control("seek","100") && has(R"("playing":1)"),"seeking keeps playing");
+    auto later=heard();
+    check(later>rest && later<full,"seek while playing");
+    check(player.control("seek","5000") && player.control("play",""),"seek past the end");
+    for (int i=0; i<500 && has(R"("playing":1)"); ++i) SDL_Delay(2);
+    check(has(R"("playing":0)") && has(R"("failed":0)"),"a position past the end finishes the track");
+}
+
 void checkPlayback(const fs::path& dir) {
     auto music=dir/"play";
     fs::create_directories(music);
@@ -227,6 +330,8 @@ int main() {
         checkLibrary(dir);
         check(SDL_Init(0)==0,"SDL startup");
         checkPlayback(dir);
+        checkGroups(dir);
+        checkSeek(dir);
         SDL_Quit();
     } catch (const std::exception& e) {
         std::cerr<<"Library test failed: "<<e.what()<<'\n';

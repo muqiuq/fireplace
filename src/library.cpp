@@ -19,6 +19,7 @@
 #include <sstream>
 #include <sys/stat.h>
 #include <thread>
+#include <tuple>
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/resource.h>
@@ -111,6 +112,7 @@ int measure(const fs::path& file) {
 }
 
 void describe(Track& track,const Tags& tags) {
+    track.number=tags.number;
     track.title=tags.title.empty() ? field(stem(track.file),200) : tags.title;
     if (track.title.empty()) track.title=stem(track.file);
     track.artist=tags.artist;
@@ -127,6 +129,9 @@ struct Library::Impl {
     int nextTrack=1, nextList=1;
     std::atomic<unsigned> changes{1};
     bool quit=false, busy=false, unsaved=false;
+    // Version 1 indexes have no track numbers. Read the tags again once.
+    bool retag=false;
+    int measuredSinceChange=0;
     std::thread worker;
 
     Impl(fs::path music,const fs::path& home) : folder(std::move(music)) {
@@ -153,7 +158,8 @@ struct Library::Impl {
         std::string line;
         if (!std::getline(input,line)) return false;
         auto head=split(line,'\t');
-        if (head.size()<3 || head[0]!="fireplace-library" || head[1]!="1") return false;
+        if (head.size()<3 || head[0]!="fireplace-library" || (head[1]!="1" && head[1]!="2")) return false;
+        retag=head[1]=="1";
         nextTrack=std::max(1,int(store::number(head[2],1)));
         while (std::getline(input,line)) {
             auto f=split(line,'\t');
@@ -173,6 +179,7 @@ struct Library::Impl {
             t.source=cleanText(decode(f[9]));
             t.url=cleanText(decode(f[10]));
             t.edited=f[11]=="1";
+            if (f.size()>12) t.number=int(store::number(f[12]));
             tracks[t.id]=t;
             nextTrack=std::max(nextTrack,t.id+1);
         }
@@ -208,11 +215,11 @@ struct Library::Impl {
         {
             std::lock_guard<std::mutex> guard(mutex);
             unsaved=false;
-            a<<"fireplace-library\t1\t"<<nextTrack<<'\n';
+            a<<"fireplace-library\t2\t"<<nextTrack<<'\n';
             for (const auto& [id,t]:tracks) {
                 a<<id<<'\t'<<encode(t.file)<<'\t'<<encode(t.title)<<'\t'<<encode(t.artist)<<'\t'
                  <<encode(t.album)<<'\t'<<t.duration<<'\t'<<t.size<<'\t'<<t.mtime<<'\t'<<t.added<<'\t'
-                 <<encode(t.source)<<'\t'<<encode(t.url)<<'\t'<<(t.edited ? 1 : 0)<<'\n';
+                 <<encode(t.source)<<'\t'<<encode(t.url)<<'\t'<<(t.edited ? 1 : 0)<<'\t'<<t.number<<'\n';
             }
             b<<"fireplace-playlists\t1\t"<<nextList<<'\n';
             for (const auto& [id,p]:playlists) {
@@ -245,7 +252,7 @@ struct Library::Impl {
             }
             for (const auto& e:found) {
                 auto it=byFile.find(e.name);
-                if (it==byFile.end() || (!it->second->edited &&
+                if (it==byFile.end() || retag || (!it->second->edited &&
                     (it->second->size!=e.size || it->second->mtime!=e.mtime))) fresh.push_back(e.name);
             }
         }
@@ -264,11 +271,16 @@ struct Library::Impl {
                 auto it=byFile.find(e.name);
                 if (it!=byFile.end()) {
                     auto& t=tracks[it->second];
-                    if (t.size==e.size && t.mtime==e.mtime) continue;
+                    bool same=t.size==e.size && t.mtime==e.mtime;
+                    if (same && !retag) continue;
+                    if (!same) t.duration=-1;
                     t.size=e.size;
                     t.mtime=e.mtime;
-                    t.duration=-1;
-                    if (!t.edited && tag!=tags.end()) describe(t,tag->second);
+                    if (tag!=tags.end()) {
+                        // Edited details stay. The track number always comes from the file.
+                        if (t.edited) t.number=tag->second.number;
+                        else describe(t,tag->second);
+                    }
                 } else {
                     Track t;
                     t.id=nextTrack++;
@@ -296,6 +308,8 @@ struct Library::Impl {
                     [&](int id){ return !tracks.count(id); }),p.tracks.end());
                 dirty|=size!=p.tracks.size();
             }
+            dirty|=retag;
+            retag=false;
             if (dirty) ++changes;
         }
         if (dirty) save();
@@ -343,6 +357,10 @@ struct Library::Impl {
             auto next=std::find_if(tracks.begin(),tracks.end(),[](const auto& item){ return item.second.duration==-1; });
             if (next==tracks.end()) {
                 busy=false;
+                if (measuredSinceChange) {
+                    measuredSinceChange=0;
+                    ++changes;
+                }
                 if (unsaved) {
                     guard.unlock();
                     save();
@@ -363,7 +381,12 @@ struct Library::Impl {
                 it->second.size==copy.size && it->second.mtime==copy.mtime) {
                 it->second.duration=seconds;
                 unsaved=true;
-                ++changes;
+                // Remotes download the whole library after each change. Report
+                // durations in batches while a large folder is measured.
+                if (++measuredSinceChange>=100) {
+                    measuredSinceChange=0;
+                    ++changes;
+                }
             }
         }
     }
@@ -456,7 +479,7 @@ std::string Library::json() {
     for (const auto& [id,t]:impl->tracks) {
         out<<(first ? "" : ",")<<"{\"id\":"<<id<<",\"file\":"<<jsonString(t.file)<<",\"title\":"<<jsonString(t.title)
            <<",\"artist\":"<<jsonString(t.artist)<<",\"album\":"<<jsonString(t.album)
-           <<",\"duration\":"<<t.duration<<",\"size\":"<<t.size<<",\"added\":"<<t.added
+           <<",\"number\":"<<t.number<<",\"duration\":"<<t.duration<<",\"size\":"<<t.size<<",\"added\":"<<t.added
            <<",\"source\":"<<jsonString(t.source)<<",\"url\":"<<jsonString(t.url)<<'}';
         bytes+=t.size;
         first=false;
@@ -495,16 +518,6 @@ int Library::findFile(const std::string& name) {
     return 0;
 }
 
-std::vector<std::string> Library::files(const std::vector<int>& ids) {
-    std::lock_guard<std::mutex> guard(impl->mutex);
-    std::vector<std::string> names;
-    for (int id:ids) {
-        auto it=impl->tracks.find(id);
-        if (it!=impl->tracks.end()) names.push_back(it->second.file);
-    }
-    return names;
-}
-
 std::vector<std::string> Library::sources() {
     std::lock_guard<std::mutex> guard(impl->mutex);
     std::vector<std::string> keys;
@@ -522,6 +535,24 @@ std::optional<std::vector<int>> Library::order(const std::string& source) {
             return a.first!=b.first ? a.first<b.first : a.second->file<b.second->file;
         });
         for (const auto& item:sorted) ids.push_back(item.second->id);
+        return ids;
+    }
+    auto collect=[&](const std::string& prefix,std::string Track::*field) {
+        auto name=source.substr(prefix.size());
+        std::vector<const Track*> matches;
+        for (const auto& [id,t]:impl->tracks) if (t.*field==name) matches.push_back(&t);
+        std::sort(matches.begin(),matches.end(),[](const Track* a,const Track* b){
+            auto key=[](const Track* t){
+                return std::make_tuple(lower(t->album),t->number ? t->number : 1<<30,lower(t->title),t->file);
+            };
+            return key(a)<key(b);
+        });
+        for (const auto* t:matches) ids.push_back(t->id);
+    };
+    if (source.rfind("artist:",0)==0) collect("artist:",&Track::artist);
+    else if (source.rfind("album:",0)==0) collect("album:",&Track::album);
+    if (source.rfind("artist:",0)==0 || source.rfind("album:",0)==0) {
+        if (ids.empty()) return std::nullopt;
         return ids;
     }
     auto it=impl->playlists.find(int(store::number(source)));
@@ -553,22 +584,30 @@ int Library::edit(int id,const std::string& title,const std::string& artist,cons
     return 204;
 }
 
-int Library::remove(int id) {
-    std::string file;
+int Library::remove(int id) { return remove(std::vector<int>{id}); }
+
+int Library::remove(const std::vector<int>& ids) {
+    std::vector<std::pair<int,std::string>> files;
     {
         std::lock_guard<std::mutex> guard(impl->mutex);
-        auto it=impl->tracks.find(id);
-        if (it==impl->tracks.end()) return 404;
-        file=it->second.file;
+        for (int id:ids) {
+            auto it=impl->tracks.find(id);
+            if (it!=impl->tracks.end()) files.emplace_back(id,it->second.file);
+        }
     }
-    if (unlink((impl->folder/file).c_str())!=0 && errno!=ENOENT) return 500;
-    {
-        std::lock_guard<std::mutex> guard(impl->mutex);
-        impl->forget(id);
-        ++impl->changes;
+    if (files.empty()) return 404;
+    std::vector<int> gone;
+    for (const auto& [id,file]:files)
+        if (unlink((impl->folder/file).c_str())==0 || errno==ENOENT) gone.push_back(id);
+    if (!gone.empty()) {
+        {
+            std::lock_guard<std::mutex> guard(impl->mutex);
+            for (int id:gone) impl->forget(id);
+            ++impl->changes;
+        }
+        impl->save();
     }
-    impl->save();
-    return 204;
+    return gone.size()==files.size() ? 204 : 500;
 }
 
 void Library::rescan() { impl->reconcile(false); }

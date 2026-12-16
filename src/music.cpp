@@ -55,6 +55,13 @@ struct Music::Impl {
     int level=35;
     unsigned seen=0;
     size_t played=0;
+    // Seconds into the current track where the next decode starts.
+    double startAt=0;
+    // Built on the first seek within a track and kept for later seeks.
+    // Only the decoder thread touches it.
+    std::vector<drmp3_seek_point> seekPoints;
+    int seekTrack=0;
+    uintmax_t seekSize=0;
     std::mt19937 random;
     std::mutex mutex;
     std::condition_variable changed;
@@ -83,6 +90,7 @@ struct Music::Impl {
         ++revision;
         head=count=0;
         played=0;
+        startAt=0;
         changed.notify_all();
     }
     std::vector<int> shuffled(std::vector<int> list,int first) {
@@ -161,7 +169,23 @@ struct Music::Impl {
             return;
         }
     }
-    bool decode(const fs::path& path,unsigned id) {
+    // Jump without decoding everything before the target. The seek table
+    // comes from a scan of the frame headers, which needs no audio decoding.
+    bool seek(drmp3& mp3,int track,const fs::path& path,double seconds) {
+        std::error_code error;
+        auto size=fs::file_size(path,error);
+        if (seekTrack!=track || seekSize!=size) {
+            drmp3_uint32 points=1024;
+            seekPoints.resize(points);
+            if (drmp3_calculate_seek_points(&mp3,&points,seekPoints.data())) seekPoints.resize(points);
+            else seekPoints.clear();
+            seekTrack=track;
+            seekSize=size;
+        }
+        if (!seekPoints.empty()) drmp3_bind_seek_table(&mp3,drmp3_uint32(seekPoints.size()),seekPoints.data());
+        return drmp3_seek_to_pcm_frame(&mp3,drmp3_uint64(seconds*mp3.sampleRate));
+    }
+    bool decode(const fs::path& path,unsigned id,int track,double from) {
         Decoder decoder;
         if (!decoder.open(path)) return false;
         auto& mp3=decoder.source;
@@ -170,6 +194,11 @@ struct Music::Impl {
                                AUDIO_F32SYS,2,Crackle::sampleRate),SDL_FreeAudioStream);
         if (!stream) return false;
         bool decoded=false;
+        if (from>0) {
+            // A position past the end finishes the track.
+            if (!seek(mp3,track,path,from)) return true;
+            decoded=true;
+        }
         for (;;) {
             float pcm[1152*2];
             auto frames=drmp3_read_pcm_frames_f32(&mp3,1152,pcm);
@@ -221,10 +250,12 @@ struct Music::Impl {
             if (!active) continue;
             auto id=revision;
             int track=current;
-            played=0;
+            double from=startAt;
+            startAt=0;
+            played=size_t(from*Crackle::sampleRate)*2;
             guard.unlock();
             auto path=library.path(track);
-            bool ok=!path.empty() && decode(path,id);
+            bool ok=!path.empty() && decode(path,id,track,from);
             guard.lock();
             // Drain the last samples before changing the title or looping.
             changed.wait(guard,[&]{return quit || revision!=id || !count;});
@@ -265,7 +296,9 @@ bool Music::control(const std::string& action,const std::string& value) {
     auto& p=*impl;
     p.sync();
     if (action=="source") {
-        auto from=value=="library" ? value : std::to_string(parseId(value));
+        // The whole library, a playlist ID, or every track of an artist or album.
+        bool group=(value.rfind("artist:",0)==0 || value.rfind("album:",0)==0) && value.size()<=420;
+        auto from=value=="library" || group ? value : std::to_string(parseId(value));
         if (from=="0") return false;
         auto version=p.library.revision();
         auto list=p.library.order(from);
@@ -277,6 +310,31 @@ bool Music::control(const std::string& action,const std::string& value) {
         p.position=0;
         p.current=p.order.empty() ? 0 : p.order[0];
         p.reset(p.active && !p.paused && p.current);
+        return true;
+    }
+    if (action=="seek") {
+        // Milliseconds into the current track. Playing continues, a paused
+        // track stays paused, and a stopped track pauses at the new position.
+        long long ms=-1;
+        auto end=value.data()+value.size();
+        auto parsed=std::from_chars(value.data(),end,ms);
+        if (parsed.ec!=std::errc{} || parsed.ptr!=end || ms<0 || ms>86400000) return false;
+        int id;
+        {
+            std::lock_guard<std::mutex> guard(p.mutex);
+            id=p.current;
+        }
+        auto track=p.library.track(id);
+        if (!track) return false;
+        double seconds=ms/1000.0;
+        if (track->duration>0) seconds=std::min(seconds,double(track->duration));
+        std::lock_guard<std::mutex> guard(p.mutex);
+        if (p.current!=id || p.order.empty()) return false;
+        bool hold=!p.active || p.paused;
+        p.reset(true);
+        p.paused=hold;
+        p.startAt=seconds;
+        p.played=size_t(seconds*Crackle::sampleRate)*2;
         return true;
     }
     if (action=="shuffle") {
@@ -349,15 +407,20 @@ std::string Music::status() {
     auto& p=*impl;
     p.sync();
     int id;
-    std::vector<int> ids;
+    std::vector<int> upcoming;
     {
         std::lock_guard<std::mutex> guard(p.mutex);
         id=p.current;
-        ids=p.order;
+        // A preview of what follows. A shuffled order is reshuffled when it
+        // wraps, so stop at its end.
+        auto n=p.order.size();
+        for (size_t i=1; i<=5 && i<n; ++i) {
+            size_t k=p.position+i;
+            if (k>=n && (p.repeat!="all" || p.shuffle)) break;
+            upcoming.push_back(p.order[k%n]);
+        }
     }
     auto track=p.library.track(id);
-    // Remotes from before the library manager list filenames.
-    auto names=p.library.files(ids);
     auto version=p.library.revision();
     std::ostringstream out;
     std::lock_guard<std::mutex> guard(p.mutex);
@@ -371,8 +434,8 @@ std::string Music::status() {
        <<",\"duration\":"<<(track ? track->duration : -1)
        <<",\"elapsed\":"<<std::fixed<<std::setprecision(1)<<elapsed
        <<",\"libraryRevision\":"<<version
-       <<",\"track\":"<<jsonString(track ? track->file : "")<<",\"tracks\":[";
-    for (size_t i=0; i<names.size(); ++i) out<<(i ? "," : "")<<jsonString(names[i]);
+       <<",\"track\":"<<jsonString(track ? track->file : "")<<",\"next\":[";
+    for (size_t i=0; i<upcoming.size(); ++i) out<<(i ? "," : "")<<upcoming[i];
     out<<"]}";
     return out.str();
 }

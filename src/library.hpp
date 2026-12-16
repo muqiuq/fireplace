@@ -13,6 +13,7 @@ struct Track {
     std::string file, title, artist, album;
     std::string source, url;      // Download archive key and original URL for yt-dlp imports
     long long size=0, mtime=0, added=0;
+    int number=0;                 // Track number on the album from ID3, 0 if unknown
     int duration=-1;              // Seconds. -1 until measured, -2 if unreadable
     bool edited=false;            // Details changed in the remote. Never overwritten from tags
 };
@@ -49,13 +50,16 @@ public:
     std::optional<Track> track(int id);
     std::filesystem::path path(int id);
     int findFile(const std::string& name);
-    std::vector<std::string> files(const std::vector<int>& ids);
     std::vector<std::string> sources();
-    // Track IDs for "library" (title order) or a playlist ID. Empty for an unknown playlist.
+    // Track IDs for "library" (title order), a playlist ID, "artist:<name>"
+    // (album and track order) or "album:<name>" (track number order). Empty
+    // for an unknown playlist or an artist or album without tracks.
     std::optional<std::vector<int>> order(const std::string& source);
 
     int edit(int id,const std::string& title,const std::string& artist,const std::string& album);
     int remove(int id);
+    // Delete several tracks with one index update. 404 if none exist.
+    int remove(const std::vector<int>& ids);
     void rescan();
 
     std::pair<int,int> createPlaylist(const std::string& name);

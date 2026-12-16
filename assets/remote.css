@@ -224,7 +224,6 @@ select { font:inherit; font-size:14px; color:#ffebd6; background:#191411; border
 #music { padding:22px 26px }
 #music .now,#noMusic,#uploadStatus:not(:empty) { margin-top:16px }
 #uploadStatus { overflow-wrap:anywhere; color:var(--gold) }
-#track,#source { font-size:15px; padding:9px 10px; text-overflow:ellipsis }
 #upload { color:var(--gold); border-color:#916039; background:#362518 }
 .player { margin-top:16px; flex-wrap:wrap; gap:8px }
 .transport { gap:6px }
@@ -283,13 +282,14 @@ select { font:inherit; font-size:14px; color:#ffebd6; background:#191411; border
 #nowTitle { font:normal 22px/1.3 Georgia,serif; letter-spacing:-.3px; overflow-wrap:anywhere }
 #nowArtist { margin-top:2px; font-size:14px; overflow-wrap:anywhere }
 #nowArtist:empty { display:none }
-#trackProgress { margin-top:12px }
+#trackPosition { margin-top:10px; height:24px }
+#trackPosition:disabled { cursor:default }
+#trackPosition:disabled::-webkit-slider-thumb { visibility:hidden }
+#trackPosition:disabled::-moz-range-thumb { visibility:hidden }
 .times { font-size:13px; margin-top:6px; font-variant-numeric:tabular-nums }
 .modes { gap:8px }
 #shuffle { border-radius:10px }
 #shuffle[aria-pressed=true] { color:#ffc18a; border-color:#bf875a; background:#3a2518 }
-.choose { margin-top:12px; gap:8px }
-.choose select { flex:1 1 0; width:0 }
 #openLibrary { color:var(--gold); border-color:#916039; background:#362518 }
 #ytdlp { padding:22px 26px }
 #ytdlpVersion { font-variant-numeric:tabular-nums }
@@ -319,12 +319,7 @@ button.subtle { color:var(--muted) }
 #tools button { margin-top:2px }
 .list { list-style:none; margin:12px 0 0; padding:0 }
 .list li { display:flex; align-items:center; gap:12px; padding:10px 0; border-top:1px solid var(--line) }
-.list .info { flex:1; min-width:0; display:flex; flex-direction:column; align-items:stretch; text-align:left; gap:1px }
-.list button.info { color:inherit; font-weight:inherit; padding:4px 0 }
-.list strong { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.list .sub { font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .list .sub.failure { color:#ffab91; white-space:normal; overflow-wrap:anywhere }
-.list li.current strong { color:var(--gold) }
 .list .actions { flex-shrink:0; gap:4px }
 .list .iconBtn { width:36px; height:36px }
 .list .iconBtn:disabled { opacity:.35; cursor:default }
@@ -333,18 +328,8 @@ button.subtle { color:var(--muted) }
 #jobSummary { margin-top:6px; font-size:14px }
 a.iconBtn { display:flex; align-items:center; justify-content:center; text-decoration:none }
 dialog.wide { width:min(760px,96vw) }
-.tabs { display:flex; gap:4px; margin-top:12px; border-bottom:1px solid var(--line) }
-.tabs button { padding:10px 12px; color:var(--muted); border-bottom:2px solid transparent; font-size:15px; margin-bottom:-1px; border-radius:0 }
-.tabs button[aria-selected=true] { color:var(--gold); border-bottom-color:var(--gold) }
-.tabs span { font-size:13px; font-weight:400; opacity:.8 }
-.tools { gap:10px; margin-top:12px }
-#search,#playlistName { flex:1; min-width:0; padding:9px 12px; min-height:42px }
-#usage { margin-left:auto; font-size:13px }
 #uploadStatus:not(:empty) { margin-top:10px }
 .empty { padding:28px 0; text-align:center }
-#playlistTitle { flex:1; min-width:0; overflow-wrap:anywhere; font:normal 22px Georgia,serif }
-#playlistInfo { font-size:13px }
-#libraryDialog .list { max-height:min(56dvh,560px); overflow-y:auto }
 #output { margin:16px 0; max-height:60dvh; overflow:auto; background:#0d0b0a; border:1px solid #3a302a; border-radius:10px; padding:12px; font:12px/1.5 ui-monospace,Menlo,monospace; white-space:pre-wrap; overflow-wrap:anywhere; color:#eadfd6 }
 #outputTitle { font-size:24px; overflow-wrap:anywhere }
 #trackForm label,#pickerForm label { display:block; font-size:14px; color:var(--muted); margin:14px 0 6px }
@@ -362,8 +347,89 @@ dialog.wide { width:min(760px,96vw) }
   .list .actions { gap:2px }
   .list .iconBtn { width:34px; height:34px }
   dialog.wide { width:100vw; max-width:100vw; max-height:100dvh; height:100dvh; border-radius:0 }
-  #libraryDialog .list { max-height:none }
 }
 @media(max-width:420px) {
   #nowTitle { font-size:20px }
+}
+
+/* The music card shows what plays and where it comes from instead of long menus. */
+.from { width:100%; justify-content:flex-start; gap:8px; margin-top:12px; padding:10px 12px; border:1px solid #4a3b31; border-radius:12px; background:#1a1411; color:#f2e7dd; font-weight:500; font-size:14px; text-align:left }
+.from:hover { border-color:#916039 }
+.from strong { font-weight:600; color:var(--gold); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
+.from .muted { flex-shrink:0 }
+.from .icon { margin-left:auto; width:16px; height:16px; flex-shrink:0 }
+#upNext { margin-top:10px; font-size:13px }
+#upNext .label { margin-bottom:2px }
+#nextList { list-style:none; margin:0; padding:0 }
+#nextList button { width:100%; justify-content:flex-start; gap:8px; padding:5px 0; color:#e8dcd2; font-weight:400; font-size:14px; text-align:left; min-width:0 }
+#nextList button span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#nextList button span:first-child { flex-shrink:0; max-width:65% }
+#nextList button .muted { font-size:13px }
+
+/* Library: a fixed header, one scrolling list and a selection bar */
+#libraryDialog[open] { display:flex; flex-direction:column; padding:0; height:min(820px,92dvh); overflow:hidden }
+#libraryDialog .pane { padding-inline:26px }
+#libraryDialog .head { padding-top:22px; flex-shrink:0; border-bottom:1px solid var(--line) }
+#libraryDialog .body { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding-bottom:24px }
+#libraryDialog .foot { flex-shrink:0; display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding-block:12px; border-top:1px solid var(--line); background:#211b17 }
+#libraryDialog .foot[hidden] { display:none }
+#selectionCount { margin-right:auto; font-size:14px; color:#f2e7dd }
+#bulkAdd { height:38px }
+#libraryError:not(:empty) { margin:0; padding:0 26px 14px }
+.tabs { display:flex; gap:2px; margin-top:10px; overflow-x:auto; scrollbar-width:none }
+.tabs button { padding:10px 12px; color:var(--muted); border-bottom:2px solid transparent; font-size:15px; border-radius:0; white-space:nowrap; flex-shrink:0 }
+.tabs button[aria-selected=true] { color:var(--gold); border-bottom-color:var(--gold) }
+.tabs span { font-size:13px; font-weight:400; opacity:.8 }
+#detail { padding-top:14px }
+#back { min-height:32px; padding:0 }
+#detailTitle { font:normal 26px/1.2 Georgia,serif; margin-top:4px; overflow-wrap:anywhere }
+#detailInfo { font-size:14px; margin-top:4px; overflow-wrap:anywhere }
+#detailActions { margin-top:14px }
+#detailActions .outline { height:38px }
+.banner { margin-top:16px; padding:10px 12px; border-radius:10px; background:#3a2518; color:#ffd3ad; font-size:14px; overflow-wrap:anywhere }
+.tools { gap:10px; margin-top:14px }
+#search,#playlistName { flex:1; min-width:0; padding:9px 12px; min-height:42px }
+#sort { flex-shrink:0 }
+#selectMode { flex-shrink:0 }
+#selectMode[aria-pressed=true] { color:var(--gold) }
+#usage { margin-left:auto; font-size:13px }
+#dragHint { font-size:13px; margin-top:12px }
+.list .info { flex:1; min-width:0; display:flex; align-items:center; gap:12px; text-align:left }
+.list button.info { color:inherit; font-weight:inherit; padding:5px 0; justify-content:flex-start }
+.list .text { display:flex; flex-direction:column; min-width:0; flex:1; gap:1px }
+.list strong { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.list .sub { font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.list .sub:empty { display:none }
+.list li.current strong { color:var(--gold) }
+.list li.current strong::before { content:"▶ "; font-size:11px; vertical-align:1px }
+.list li.selected { background:#ffad6610 }
+.check { width:20px; height:20px; border:1.5px solid #7d6a5d; border-radius:6px; flex-shrink:0; display:grid; place-items:center }
+.selected .check { background:var(--gold); border-color:var(--gold) }
+.selected .check::after { content:""; width:10px; height:5px; border:2.5px solid #321b0e; border-top:0; border-right:0; transform:translateY(-1px) rotate(-45deg) }
+.handle { cursor:grab; touch-action:none; color:var(--muted); border-color:transparent; background:none }
+.dragging { opacity:.45 }
+.list li.dropMarker { padding:0; border:0; border-top:2px solid var(--gold) }
+.list li.sentinel { height:1px; padding:0; border:0 }
+#trackMenu { width:min(400px,94vw) }
+#menuTitle { font-size:22px; overflow-wrap:anywhere }
+#menuInfo { margin:6px 0 10px; max-width:none; font-size:14px; overflow-wrap:anywhere }
+#menuInfo:empty { display:none }
+.menu { display:grid }
+.menu button,.menu a { display:flex; justify-content:flex-start; padding:12px 2px; border-top:1px solid var(--line); color:#f2e7dd; font-weight:500; text-decoration:none; font-size:16px; text-align:left }
+.menu .danger { color:#ff9f86 }
+#closeMenu { margin-top:8px; width:100%; min-height:44px }
+@media(max-width:790px) {
+  #libraryDialog[open] { width:100vw; max-width:100vw; height:100dvh; max-height:100dvh; border-radius:0; border:0 }
+  #libraryDialog .pane { padding-inline:16px }
+  #libraryError:not(:empty) { padding-inline:16px }
+  #detailTitle { font-size:23px }
+}
+#libraryDialog .list li { padding:5px 0; gap:10px }
+#libraryDialog .list button.info { padding:4px 0 }
+#libraryDialog .list .iconBtn { width:34px; height:34px }
+#filterRow { flex-wrap:wrap }
+@media(max-width:560px) {
+  #search { flex:1 1 100% }
+  #sort { flex:1 1 auto }
+  #usage { flex-basis:100%; margin-left:0 }
 }

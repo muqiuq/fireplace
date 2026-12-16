@@ -146,6 +146,20 @@ void json(Response& res,const std::string& data) {
     res.set_content(data,"application/json");
 }
 
+// "1,2,3" into IDs. An empty list is valid.
+bool parseIds(const std::string& text,std::vector<int>& ids) {
+    std::istringstream list(text);
+    std::string item;
+    while (std::getline(list,item,',')) {
+        int id=0;
+        auto end=item.data()+item.size();
+        auto parsed=std::from_chars(item.data(),end,id);
+        if (parsed.ec!=std::errc{} || parsed.ptr!=end || id<=0) return false;
+        ids.push_back(id);
+    }
+    return true;
+}
+
 // An attachment name with an ASCII fallback for older browsers.
 std::string disposition(const std::string& title) {
     auto name=cleanText(title);
@@ -483,7 +497,13 @@ struct Remote::Impl {
             else if (action=="edit")
                 res.status=library->edit(id,req.get_param_value("title"),req.get_param_value("artist"),
                                          req.get_param_value("album"));
-            else if (action=="delete") res.status=library->remove(id);
+            else if (action=="delete") {
+                // One ID, or a comma-separated list for bulk deletion.
+                std::vector<int> ids;
+                if (!parseIds(req.get_param_value("ids"),ids)) { res.status=400; return; }
+                if (ids.empty()) ids.push_back(id);
+                res.status=library->remove(ids);
+            }
             else if (action=="rescan") {
                 library->rescan();
                 res.status=204;
@@ -498,15 +518,7 @@ struct Remote::Impl {
             else if (action=="delete") res.status=library->deletePlaylist(id);
             else if (action=="add") {
                 std::vector<int> tracks;
-                std::istringstream list(req.get_param_value("tracks"));
-                std::string item;
-                while (std::getline(list,item,',')) {
-                    int track=0;
-                    auto end=item.data()+item.size();
-                    auto parsed=std::from_chars(item.data(),end,track);
-                    if (parsed.ec!=std::errc{} || parsed.ptr!=end || track<=0) { res.status=400; return; }
-                    tracks.push_back(track);
-                }
+                if (!parseIds(req.get_param_value("tracks"),tracks)) { res.status=400; return; }
                 res.status=library->addToPlaylist(id,tracks);
             } else if (action=="remove") {
                 int index=number(req,"index",0,std::numeric_limits<int>::max());

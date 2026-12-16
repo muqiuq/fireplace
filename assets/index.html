@@ -149,7 +149,7 @@
         <div class="now">
           <div id="nowTitle" dir="auto"></div>
           <div id="nowArtist" class="muted" dir="auto"></div>
-          <progress id="trackProgress" aria-label="Track position" max="1" value="0"></progress>
+          <input type="range" id="trackPosition" aria-label="Track position" min="0" max="1" step="1" value="0" disabled>
           <div class="row muted times"><span id="elapsed">0:00</span><span id="musicStatus"></span><span id="total"></span></div>
         </div>
         <div class="row player">
@@ -168,9 +168,14 @@
             </select>
           </div>
         </div>
-        <div class="row choose">
-          <select id="source" aria-label="Play from"></select>
-          <select id="track" aria-label="Choose track"></select>
+        <button id="playingFrom" class="from">
+          <span class="muted">Playing from</span>
+          <strong id="sourceName" dir="auto">Whole library</strong>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
+        <div id="upNext" hidden>
+          <div class="muted label">Up next</div>
+          <ol id="nextList"></ol>
         </div>
       </div>
       <div id="noMusic" class="muted">Your library is empty. Upload MP3s in the library or download them with yt-dlp.</div>
@@ -307,26 +312,47 @@
   <p id="confirmBody"></p>
   <div class="row"><button id="cancel">Cancel</button><button id="remove">Remove</button></div>
 </dialog>
-<dialog id="libraryDialog" class="card inside wide" aria-labelledby="libraryTitle">
-  <div class="row">
-    <h1 id="libraryTitle">Library</h1>
-    <button class="iconBtn" id="closeLibrary" aria-label="Close">
-      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
-    </button>
+<dialog id="libraryDialog" class="card wide" aria-labelledby="libraryTitle">
+  <div class="pane head">
+    <div class="row">
+      <h1 id="libraryTitle">Library</h1>
+      <button class="iconBtn" id="closeLibrary" aria-label="Close">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+      </button>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Browse">
+      <button role="tab" data-tab="tracks" aria-selected="true" aria-controls="libraryBody">Tracks <span id="trackTotal"></span></button>
+      <button role="tab" data-tab="artists" aria-selected="false" aria-controls="libraryBody">Artists</button>
+      <button role="tab" data-tab="albums" aria-selected="false" aria-controls="libraryBody">Albums</button>
+      <button role="tab" data-tab="playlists" aria-selected="false" aria-controls="libraryBody">Playlists <span id="playlistTotal"></span></button>
+    </div>
   </div>
-  <div class="tabs" role="tablist">
-    <button role="tab" id="tracksTab" aria-selected="true" aria-controls="tracksPanel">Tracks <span id="trackTotal"></span></button>
-    <button role="tab" id="playlistsTab" aria-selected="false" aria-controls="playlistsPanel">Playlists <span id="playlistTotal"></span></button>
-  </div>
-  <div id="tracksPanel" role="tabpanel" aria-labelledby="tracksTab">
-    <div class="row tools">
-      <input type="search" id="search" placeholder="Search title, artist or album" aria-label="Search the library" autocomplete="off">
+  <div class="pane body" id="libraryBody" role="tabpanel">
+    <div id="detail" hidden>
+      <button id="back" class="small"></button>
+      <h2 id="detailTitle" dir="auto"></h2>
+      <div id="detailInfo" class="muted" dir="auto"></div>
+    </div>
+    <div class="row wrap" id="detailActions">
+        <button id="playAll" class="outline">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16l13-8Z"/></svg>
+          Play
+        </button>
+        <button id="shuffleAll" class="small">Shuffle</button>
+        <button id="addTracks" class="small">Add tracks</button>
+        <button id="renamePlaylist" class="small">Rename</button>
+        <button id="deletePlaylist" class="small subtle">Delete playlist</button>
+    </div>
+    <div id="addingTo" class="banner" hidden></div>
+    <div class="row tools" id="filterRow">
+      <input type="search" id="search" placeholder="Search" aria-label="Search" autocomplete="off">
       <select id="sort" aria-label="Sort">
         <option value="title">Title</option><option value="artist">Artist</option>
         <option value="added">Recently added</option><option value="duration">Duration</option>
       </select>
+      <button id="selectMode" class="small" aria-pressed="false">Select</button>
     </div>
-    <div class="row tools wrap">
+    <div class="row tools wrap" id="trackTools">
       <input type="file" id="files" multiple accept=".mp3,audio/mpeg" hidden>
       <button id="upload" class="outline">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>
@@ -335,35 +361,29 @@
       <button id="rescan" class="small">Rescan folder</button>
       <span id="usage" class="muted"></span>
     </div>
+    <form id="newPlaylist" class="row tools" hidden>
+      <input id="playlistName" maxlength="60" placeholder="New playlist name" required aria-label="New playlist name" autocomplete="off">
+      <button class="outline">Create</button>
+    </form>
     <div id="uploadStatus" class="muted" role="status"></div>
-    <ul id="trackList" class="list"></ul>
-    <div id="noTracks" class="muted empty"></div>
+    <div id="dragHint" class="muted" hidden>Drag ≡ to reorder. Clear the search to reorder.</div>
+    <ul id="items" class="list"></ul>
+    <div id="emptyItems" class="muted empty" hidden></div>
   </div>
-  <div id="playlistsPanel" role="tabpanel" aria-labelledby="playlistsTab" hidden>
-    <div id="playlistIndex">
-      <form id="newPlaylist" class="row tools">
-        <input id="playlistName" maxlength="60" placeholder="New playlist name" required aria-label="New playlist name" autocomplete="off">
-        <button class="outline">Create</button>
-      </form>
-      <ul id="playlistList" class="list"></ul>
-      <div id="noPlaylists" class="muted empty">No playlists yet. Create one, then add tracks from the Tracks tab.</div>
-    </div>
-    <div id="playlistView" hidden>
-      <div class="row tools">
-        <button id="backToPlaylists" class="small">← All playlists</button>
-        <h2 id="playlistTitle" dir="auto"></h2>
-      </div>
-      <div class="row tools wrap">
-        <button id="playPlaylist" class="outline">Play</button>
-        <button id="renamePlaylist" class="small">Rename</button>
-        <button id="deletePlaylist" class="small subtle">Delete</button>
-        <span id="playlistInfo" class="muted"></span>
-      </div>
-      <ol id="entryList" class="list"></ol>
-      <div id="noEntries" class="muted empty">This playlist is empty. Add tracks from the Tracks tab.</div>
-    </div>
+  <div class="pane foot" id="selectionBar" hidden>
+    <span id="selectionCount" role="status"></span>
+    <button id="selectAll" class="small">Select all</button>
+    <button id="bulkDelete" class="small subtle">Delete</button>
+    <button id="bulkAdd" class="outline">Add to playlist</button>
+    <button id="selectDone" class="small">Done</button>
   </div>
   <div id="libraryError" class="error" role="alert"></div>
+</dialog>
+<dialog id="trackMenu" class="card inside" aria-labelledby="menuTitle">
+  <h1 id="menuTitle" dir="auto"></h1>
+  <p id="menuInfo" class="muted" dir="auto"></p>
+  <div class="menu" id="menuItems"></div>
+  <button id="closeMenu" class="small">Cancel</button>
 </dialog>
 <dialog id="trackEditor" class="card inside" aria-labelledby="trackEditorTitle">
   <h1 id="trackEditorTitle">Edit details</h1>
@@ -400,18 +420,6 @@
   <pre id="output" tabindex="0" aria-label="Command output"></pre>
   <div class="row"><span id="outputInfo" class="muted" role="status"></span><button id="copyOutput" class="outline">Copy output</button></div>
 </dialog>
-<template id="trackRow">
-  <li>
-    <div class="info"><strong dir="auto"></strong><span class="muted sub" dir="auto"></span></div>
-    <div class="actions">
-      <button class="iconBtn" data-action="play"></button>
-      <button class="iconBtn" data-action="add"></button>
-      <a class="iconBtn" data-action="download" download></a>
-      <button class="iconBtn" data-action="edit"></button>
-      <button class="iconBtn" data-action="remove"></button>
-    </div>
-  </li>
-</template>
 <template id="noteRow">
   <li>
     <div class="row meta">

@@ -2,6 +2,7 @@
 #include "text.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstdint>
 #include <fstream>
 
@@ -135,6 +136,12 @@ void frames(const std::string& head,Tags& tags) {
         if (id=="TIT2" || id=="TT2") field=&tags.title;
         else if (id=="TPE1" || id=="TP1") field=&tags.artist;
         else if (id=="TALB" || id=="TAL") field=&tags.album;
+        else if ((id=="TRCK" || id=="TRK") && !tags.number) {
+            // "3" or "3/12"
+            auto value=tidy(text(data));
+            tags.number=std::atoi(value.c_str());
+            if (tags.number<0 || tags.number>9999) tags.number=0;
+        }
         if (field && field->empty()) *field=tidy(text(data));
     }
 }
@@ -148,6 +155,8 @@ Tags parseTags(const std::string& head,const std::string& tail) {
         if (tags.title.empty()) tags.title=tidy(latin1(t+3,30));
         if (tags.artist.empty()) tags.artist=tidy(latin1(t+33,30));
         if (tags.album.empty()) tags.album=tidy(latin1(t+63,30));
+        // ID3v1.1 stores the track number after a zero byte in the comment.
+        if (!tags.number && !t[125] && t[126]) tags.number=t[126];
     }
     return tags;
 }

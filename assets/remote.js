@@ -9,7 +9,9 @@ let pending = 0, version = 0;
 let library = {revision:-1,tracks:[],playlists:[]}, tracksById = new Map();
 let music = null, musicAt = 0, audioAvailable = false;
 let yt = {revision:-1}, editingSource = false, codeDeadline = 0;
-let openPlaylist = null, lastPlaylist = null, picking = null, editingTrack = null;
+// The library dialog shows a tab or one artist, album or playlist inside it.
+let view = {tab:'tracks',detail:null}, selecting = false, selection = new Set(), addingTo = null;
+let lastPlaylist = null, picking = [], editingTrack = null;
 let outputJob = null, outputTimer = 0;
 const ranges = [
   ['heat', 'Intensity', 50, 140], ['brightness', 'Brightness', 30, 125],
@@ -34,16 +36,18 @@ function paired(ready) {
     screenState = null;
     $('screenPanel').hidden = true;
     $('startupPanel').hidden = true;
-    for (const id of ['libraryDialog','trackEditor','playlistPicker','outputDialog']) $(id).close();
+    for (const id of ['libraryDialog','trackMenu','trackEditor','playlistPicker','outputDialog']) $(id).close();
     library = {revision:-1,tracks:[],playlists:[]};
     tracksById = new Map();
     music = null;
     yt = {revision:-1};
     editingSource = false;
-    openPlaylist = null;
+    view = {tab:'tracks',detail:null};
+    selecting = false;
+    selection.clear();
+    addingTo = null;
     resetSource();
-    for (const id of ['track','source','jobs','trackList','playlistList','entryList','tools']) $(id).replaceChildren();
-    $('track').dataset.key = $('source').dataset.key = '';
+    for (const id of ['nextList','jobs','items','tools']) $(id).replaceChildren();
     $('uploadStatus').textContent = $('ytdlpMessage').textContent = $('videoUrl').value = '';
     $('buttonSetup').open = false;
     $('buttonUrl').value = '';
@@ -292,6 +296,8 @@ const icons = {
   add:'M12 5v14M5 12h14', download:'M12 3v12m-5-5 5 5 5-5M4 20h16',
   up:'m6 15 6-6 6 6', down:'m6 9 6 6 6-6', cancel:'m6 6 12 12M6 18 18 6',
   retry:'M4 12a8 8 0 1 0 3-6.2M4 4v4h4', output:'M3 5h18v14H3ZM7 10l3 2-3 2m5 0h4',
+  more:'M5 11.2a.8.8 0 1 0 0 1.6.8.8 0 1 0 0-1.6Zm7 0a.8.8 0 1 0 0 1.6.8.8 0 1 0 0-1.6Zm7 0a.8.8 0 1 0 0 1.6.8.8 0 1 0 0-1.6Z',
+  grip:'M5 8h14M5 12h14M5 16h14',
   edit:'m4 16-1 5 5-1L21 7l-4-4ZM14 6l4 4',
   remove:'M3 6h18m-15 0 1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7'
 };
@@ -500,43 +506,91 @@ function updateMusic(m,available) {
   $('stop').disabled = !m.playing && !m.paused;
   $('shuffle').setAttribute('aria-pressed',!!m.shuffle);
   $('repeat').value = m.repeat;
-  updateSources();
+  updateQueue();
   updateElapsed();
 }
+// The position slider follows playback unless someone is dragging it.
+let seeking = false;
 function updateElapsed() {
   if (!music) return;
   let elapsed = music.elapsed || 0;
   if (music.playing) elapsed += (performance.now()-musicAt)/1000;
   const total = music.duration>0 ? music.duration : 0;
   if (total) elapsed = Math.min(elapsed,total);
+  const slider = $('trackPosition');
+  // Seeking needs the length, which the fireplace measures after a track is added.
+  slider.disabled = !total || !music.current;
+  slider.max = total || 1;
+  $('total').textContent = total ? clock(total) : '';
+  if (seeking) return;
+  slider.value = elapsed;
+  paint(slider);
   const text = clock(elapsed);
   if ($('elapsed').textContent!==text) $('elapsed').textContent = text;
-  $('total').textContent = total ? clock(total) : '';
-  $('trackProgress').value = total ? elapsed/total : 0;
+  slider.setAttribute('aria-valuetext',text+(total ? ' of '+clock(total) : ''));
 }
-function sourceTracks() {
-  if (!music || music.source==='library') return sortedTracks('title');
-  const playlist = library.playlists.find(p=>String(p.id)===music.source);
-  return playlist ? playlist.tracks.map(id=>tracksById.get(id)).filter(Boolean) : [];
+{
+  const slider = $('trackPosition');
+  let committing = false;
+  // A click on the current position fires no change event. Let go after it.
+  const release = () => setTimeout(() => { if (!committing) seeking = false; },0);
+  slider.addEventListener('pointerdown',() => { seeking = true; });
+  slider.addEventListener('pointerup',release);
+  slider.addEventListener('pointercancel',release);
+  slider.addEventListener('blur',release);
+  slider.oninput = () => {
+    seeking = true;
+    paint(slider);
+    $('elapsed').textContent = clock(slider.valueAsNumber);
+  };
+  slider.onchange = async () => {
+    const position = slider.valueAsNumber;
+    seeking = committing = true;
+    if (await musicCommand('seek',Math.round(position*1000)) && music) {
+      // Show the new position at once instead of waiting for the next status.
+      music.elapsed = position;
+      musicAt = performance.now();
+    }
+    seeking = committing = false;
+    updateElapsed();
+  };
 }
-function updateSources() {
-  const select = $('source');
-  const options = [['library','Whole library'],...library.playlists.map(p=>[String(p.id),p.name])];
-  const key = JSON.stringify(options);
-  if (select.dataset.key!==key) {
-    select.replaceChildren(...options.map(([value,text])=>new Option(text,value)));
-    select.dataset.key = key;
+function sourceLabel(source) {
+  if (!source || source==='library') return 'Whole library';
+  if (source.startsWith('artist:')) return 'Artist · '+(source.slice(7) || 'Unknown artist');
+  if (source.startsWith('album:')) return 'Album · '+source.slice(6);
+  const playlist = library.playlists.find(p=>String(p.id)===source);
+  return playlist ? 'Playlist · '+playlist.name : 'Playlist';
+}
+// The source and a short preview of what plays next.
+function updateQueue() {
+  if (!music) return;
+  $('sourceName').textContent = sourceLabel(music.source);
+  const next = (music.next || []).map(id=>tracksById.get(id)).filter(Boolean).slice(0,3);
+  const key = next.map(t=>t.id+t.title+t.artist).join('|');
+  const list = $('nextList');
+  if (list.dataset.key!==key) {
+    list.replaceChildren(...next.map(t=>{
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.append(text('span',t.title),text('span',t.artist,'muted'));
+      button.title = 'Play now';
+      button.onclick = () => musicCommand('play',t.id);
+      item.append(button);
+      return item;
+    }));
+    list.dataset.key = key;
   }
-  if (music && document.activeElement!==select) select.value = music.source;
-  const tracks = sourceTracks();
-  const list = $('track');
-  const names = JSON.stringify(tracks.map(t=>[t.id,t.title,t.artist]));
-  if (list.dataset.key!==names) {
-    list.replaceChildren(...tracks.map(t=>new Option(t.artist ? t.title+' — '+t.artist : t.title,t.id)));
-    list.dataset.key = names;
-  }
-  if (music && music.current && document.activeElement!==list) list.value = music.current;
-  list.hidden = !tracks.length;
+  $('upNext').hidden = !next.length;
+  for (const row of $('items').querySelectorAll('li.track'))
+    row.classList.toggle('current',Number(row.dataset.id)===music.current);
+}
+function text(tag,value,className) {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  node.dir = 'auto';
+  if (className) node.className = className;
+  return node;
 }
 async function musicCommand(action,value='') {
   ++pending;
@@ -553,8 +607,13 @@ for (const action of ['previous','next','stop']) {
   $(action).onclick = () => musicCommand(action);
 }
 $('repeat').onchange = () => musicCommand('repeat',$('repeat').value);
-$('track').onchange = () => musicCommand('select',$('track').value);
-$('source').onchange = () => musicCommand('source',$('source').value);
+$('playingFrom').onclick = () => {
+  const source = music?.source || 'library';
+  if (source.startsWith('artist:')) openLibrary({tab:'artists',detail:{kind:'artist',key:source.slice(7)}});
+  else if (source.startsWith('album:')) openLibrary({tab:'albums',detail:{kind:'album',key:source.slice(6)}});
+  else if (source!=='library') openLibrary({tab:'playlists',detail:{kind:'playlist',key:Number(source)}});
+  else openLibrary({tab:'tracks',detail:null});
+};
 $('shuffle').onclick = () => musicCommand('shuffle',$('shuffle').getAttribute('aria-pressed')==='true' ? 0 : 1);
 $('upload').onclick = () => $('files').click();
 $('files').onchange = async () => {
@@ -729,39 +788,79 @@ $('compose').onsubmit = e => {
   if (editing!==null) data.id = editing;
   change('message',data);
 };
-// Library: tracks, playlists, uploads and downloads to this device.
-let loadingLibrary = false, libraryAgain = false;
-async function loadLibrary() {
-  if (loadingLibrary) { libraryAgain = true; return; }
-  loadingLibrary = true;
-  const session = connection;
-  try {
-    do {
-      libraryAgain = false;
-      const data = await request('library');
-      if (session!==connection || !data) return;
-      library = data;
-      tracksById = new Map(data.tracks.map(t=>[t.id,t]));
-      renderLibrary();
-      if (music) updateMusic(music,audioAvailable);
-    } while (libraryAgain);
-  } catch (e) { if (session===connection) report(e); }
-  finally { loadingLibrary = false; }
+// Library: browse by track, artist, album or playlist. Lists render in chunks
+// while they scroll, so a large library stays quick on a phone.
+let libraryLoad = null, libraryAgain = false, dragging = false;
+let currentTracks = [], detailSource = 'library';
+// Resolves once the newest library has loaded, including a reload requested
+// while one was already in flight.
+function loadLibrary() {
+  if (libraryLoad) {
+    libraryAgain = true;
+    return libraryLoad;
+  }
+  libraryLoad = (async () => {
+    const session = connection;
+    try {
+      do {
+        libraryAgain = false;
+        const data = await request('library');
+        if (session!==connection || !data) return;
+        library = data;
+        tracksById = new Map(data.tracks.map(t=>[t.id,t]));
+        renderLibrary(true);
+        if (music) updateMusic(music,audioAvailable);
+      } while (libraryAgain);
+    } catch (e) { if (session===connection) report(e); }
+    finally { libraryLoad = null; }
+  })();
+  return libraryLoad;
+}
+const lower = value => (value||'').toLocaleLowerCase();
+const plural = (n,word) => n+' '+word+(n===1 ? '' : 's');
+function byTitle(a,b) { return lower(a.title).localeCompare(lower(b.title)) || a.file.localeCompare(b.file); }
+// The order the fireplace plays an artist or album in.
+function albumOrder(a,b) {
+  return lower(a.album).localeCompare(lower(b.album)) || (a.number||1e9)-(b.number||1e9) || byTitle(a,b);
 }
 function sortedTracks(order) {
-  const text = (t,key) => (t[key]||'').toLocaleLowerCase();
-  const byTitle = (a,b) => text(a,'title').localeCompare(text(b,'title')) || a.file.localeCompare(b.file);
   const compare = {
-    title:byTitle,
-    artist:(a,b) => text(a,'artist').localeCompare(text(b,'artist')) || byTitle(a,b),
+    artist:(a,b) => lower(a.artist).localeCompare(lower(b.artist)) || albumOrder(a,b),
     added:(a,b) => b.added-a.added || b.id-a.id,
     duration:(a,b) => b.duration-a.duration || byTitle(a,b)
   }[order] || byTitle;
   return [...library.tracks].sort(compare);
 }
-function describeTrack(t) {
-  return [t.artist,t.album,t.duration>=0 ? clock(t.duration) : '',t.source||t.url ? 'yt-dlp' : 'Upload']
-    .filter(Boolean).join(' · ');
+function matches(t,query) {
+  return !query || [t.title,t.artist,t.album,t.file].some(value=>lower(value).includes(query));
+}
+function totalTime(tracks) {
+  const seconds = tracks.reduce((sum,t)=>sum+Math.max(0,t.duration||0),0);
+  return seconds ? clock(seconds) : '';
+}
+function describeTrack(t,omit) {
+  return [omit==='artist' ? '' : t.artist,omit==='album' ? '' : t.album,t.duration>=0 ? clock(t.duration) : '',
+          t.source||t.url ? 'yt-dlp' : ''].filter(Boolean).join(' · ');
+}
+function groups(key) {
+  const found = new Map();
+  for (const t of library.tracks) {
+    if (key==='album' && !t.album) continue;
+    let group = found.get(t[key]);
+    if (!group) found.set(t[key],group = {name:t[key],tracks:[],artists:new Set(),albums:new Set()});
+    group.tracks.push(t);
+    group.artists.add(t.artist);
+    if (t.album) group.albums.add(t.album);
+  }
+  // Tracks without an artist come last.
+  return [...found.values()].sort((a,b)=>!a.name-!b.name || lower(a.name).localeCompare(lower(b.name)));
+}
+// The title and detail line of a list row.
+function labels(title,line) {
+  const box = document.createElement('span');
+  box.className = 'text';
+  box.append(text('strong',title),text('span',line,'muted sub'));
+  return box;
 }
 function iconButton(node,action,label,onclick) {
   node.title = label;
@@ -770,37 +869,263 @@ function iconButton(node,action,label,onclick) {
   if (onclick) node.onclick = onclick;
   return node;
 }
-function renderLibrary() {
+
+// Rows are added as the sentinel at the end of the list comes into view.
+const chunk = 120;
+let listItems = [], listMake = null, listShown = 0;
+const sentinel = document.createElement('li');
+sentinel.className = 'sentinel';
+sentinel.setAttribute('aria-hidden','true');
+const listObserver = new IntersectionObserver(entries=>{
+  if (entries.some(e=>e.isIntersecting)) appendRows(chunk);
+},{root:$('libraryBody'),rootMargin:'0px 0px 800px 0px'});
+function appendRows(count) {
+  sentinel.remove();
+  const end = Math.min(listItems.length,listShown+count);
+  const fragment = document.createDocumentFragment();
+  for (let i=listShown; i<end; i++) fragment.append(listMake(listItems[i]));
+  listShown = end;
+  $('items').append(fragment);
+  if (listShown<listItems.length) {
+    $('items').append(sentinel);
+    // A fresh observation reports at once if the sentinel is still near the view.
+    listObserver.unobserve(sentinel);
+    listObserver.observe(sentinel);
+  }
+}
+function fillList(items,make,keep,reveal) {
+  const body = $('libraryBody');
+  const top = body.scrollTop;
+  let count = keep ? Math.max(listShown,chunk) : chunk;
+  const playing = item => (item.id ?? item.t?.id)===music?.current;
+  // Jump to the playing track, unless that would render a huge list at once.
+  const at = reveal && music ? items.findIndex(playing) : -1;
+  if (at>=0 && at<600) count = Math.max(count,at+chunk/2);
+  listItems = items;
+  listMake = make;
+  listShown = 0;
+  $('items').replaceChildren();
+  appendRows(count);
+  if (keep) body.scrollTop = top;
+  if (at>=0 && at<600) $('items').querySelector('li.current')?.scrollIntoView({block:'center'});
+}
+
+function renderLibrary(keep=false,reveal=false) {
   $('trackTotal').textContent = library.tracks.length;
   $('playlistTotal').textContent = library.playlists.length || '';
   $('usage').textContent = size(library.bytes)+' of music'+(library.free!=null ? ' · '+size(library.free)+' free' : '');
-  if (!$('libraryDialog').open) return;
-  renderTracks();
-  renderPlaylists();
+  if (!$('libraryDialog').open || dragging) return;
+  for (const tab of document.querySelectorAll('[data-tab]'))
+    tab.setAttribute('aria-selected',tab.dataset.tab===view.tab ? 'true' : 'false');
+  const query = lower($('search').value.trim());
+  let playlist = null, members = null;
+  if (view.detail?.kind==='playlist') {
+    playlist = library.playlists.find(p=>p.id===view.detail.key);
+    if (!playlist) view.detail = null;
+  } else if (view.detail) {
+    members = library.tracks.filter(t=>t[view.detail.kind]===view.detail.key).sort(albumOrder);
+    if (!members.length) view.detail = null;
+  }
+  const detail = view.detail;
+  const trackTab = view.tab==='tracks' && !detail;
+  const trackList = trackTab || (detail && detail.kind!=='playlist');
+  if (!trackList && selecting) { selecting = false; selection.clear(); addingTo = null; }
+  $('detail').hidden = !detail;
+  $('detailActions').hidden = !(trackTab || detail) || !!addingTo;
+  for (const id of ['addTracks','renamePlaylist','deletePlaylist']) $(id).hidden = detail?.kind!=='playlist';
+  $('sort').hidden = !trackTab;
+  $('trackTools').hidden = !trackTab || !!addingTo;
+  $('newPlaylist').hidden = view.tab!=='playlists' || !!detail;
+  $('selectMode').hidden = !trackList || !!addingTo;
+  $('selectMode').setAttribute('aria-pressed',selecting);
+  $('selectMode').textContent = selecting ? 'Cancel' : 'Select';
+  $('dragHint').hidden = detail?.kind!=='playlist' || playlist.tracks.length<2;
+  $('dragHint').textContent = query ? 'Clear the search to reorder by dragging.' : 'Drag ≡ to reorder, or use ⋯ to move a track.';
+  const target = addingTo && library.playlists.find(p=>p.id===addingTo);
+  $('addingTo').hidden = !target;
+  if (target) $('addingTo').textContent = 'Choose tracks to add to “'+target.name+'”.';
+  $('search').placeholder = detail ? 'Search in this '+detail.kind :
+    {tracks:'Search title, artist or album',artists:'Search artists',albums:'Search albums or artists',
+     playlists:'Search playlists'}[view.tab];
+  let empty = '';
+  currentTracks = [];
+  if (detail?.kind==='playlist') {
+    detailSource = String(playlist.id);
+    const entries = playlist.tracks.map((id,index)=>({t:tracksById.get(id),index})).filter(e=>e.t);
+    $('back').textContent = '← Playlists';
+    $('detailTitle').textContent = playlist.name;
+    $('detailInfo').textContent = [plural(entries.length,'track'),totalTime(entries.map(e=>e.t))].filter(Boolean).join(' · ');
+    const shown = entries.filter(e=>matches(e.t,query));
+    const draggable = !query && entries.length>1;
+    fillList(shown,e=>entryRow(e.t,e.index,playlist,draggable),keep,reveal);
+    empty = entries.length ? 'No tracks match your search.' : 'This playlist is empty. Tap Add tracks to fill it.';
+    $('playAll').disabled = $('shuffleAll').disabled = !entries.length;
+  } else if (detail) {
+    detailSource = detail.kind+':'+detail.key;
+    const artists = new Set(members.map(t=>t.artist));
+    const albums = new Set(members.map(t=>t.album).filter(Boolean));
+    $('back').textContent = detail.kind==='artist' ? '← Artists' : '← Albums';
+    $('detailTitle').textContent = detail.key || 'Unknown artist';
+    $('detailInfo').textContent = [detail.kind==='album' ? (artists.size===1 ? [...artists][0] : 'Various artists') : '',
+      plural(members.length,'track'),detail.kind==='artist' && albums.size ? plural(albums.size,'album') : '',
+      totalTime(members)].filter(Boolean).join(' · ');
+    currentTracks = members.filter(t=>matches(t,query));
+    fillList(currentTracks,t=>trackRow(t,{source:detailSource,omit:detail.kind}),keep,reveal);
+    empty = 'No tracks match your search.';
+    $('playAll').disabled = $('shuffleAll').disabled = false;
+  } else if (view.tab==='tracks') {
+    detailSource = 'library';
+    currentTracks = sortedTracks($('sort').value).filter(t=>matches(t,query));
+    fillList(currentTracks,t=>trackRow(t,{source:'library'}),keep,reveal);
+    empty = library.tracks.length ? 'No tracks match your search.' : 'No tracks yet. Upload MP3s or download them with yt-dlp.';
+    $('playAll').disabled = $('shuffleAll').disabled = !library.tracks.length;
+  } else if (view.tab==='playlists') {
+    const shown = library.playlists.filter(p=>lower(p.name).includes(query));
+    fillList(shown,playlistRow,keep);
+    empty = library.playlists.length ? 'No playlists match your search.' :
+      'No playlists yet. Create one, then add tracks to it.';
+  } else {
+    const kind = view.tab==='artists' ? 'artist' : 'album';
+    const shown = groups(kind).filter(g=>lower(g.name || 'Unknown artist').includes(query) ||
+      (kind==='album' && [...g.artists].some(a=>lower(a).includes(query))));
+    fillList(shown,g=>groupRow(g,kind),keep);
+    empty = library.tracks.length ? 'Nothing matches your search.' :
+      kind==='artist' ? 'No artists yet.' : 'No albums yet. Albums come from the MP3 tags.';
+  }
+  $('emptyItems').hidden = listItems.length>0;
+  $('emptyItems').textContent = empty;
+  updateSelection();
 }
-function renderTracks() {
-  const query = $('search').value.trim().toLocaleLowerCase();
-  const list = sortedTracks($('sort').value).filter(t=>!query ||
-    [t.title,t.artist,t.album,t.file].some(value=>value.toLocaleLowerCase().includes(query)));
-  $('trackList').replaceChildren(...list.map(t=>{
-    const node = $('trackRow').content.firstElementChild.cloneNode(true);
-    node.querySelector('strong').textContent = t.title;
-    node.querySelector('.sub').textContent = describeTrack(t);
-    node.classList.toggle('current',music?.current===t.id);
-    const labels = {play:'Play',add:'Add to playlist',download:'Download MP3',edit:'Edit details',remove:'Delete'};
-    for (const control of node.querySelectorAll('[data-action]')) {
-      const action = control.dataset.action;
-      iconButton(control,action==='play' ? 'resume' : action,labels[action]+': '+t.title,
-                 action==='download' ? null : () => trackAction(t,action));
-      control.title = labels[action];
-      if (action==='download') control.href = '/api/download?id='+t.id;
-    }
-    return node;
-  }));
-  $('noTracks').hidden = list.length>0;
-  $('noTracks').textContent = library.tracks.length ? 'No tracks match your search.' :
-    'No tracks yet. Upload MP3s or download them with yt-dlp.';
+
+function trackRow(t,context) {
+  const item = document.createElement('li');
+  item.className = 'track';
+  item.dataset.id = t.id;
+  item.classList.toggle('current',music?.current===t.id);
+  const main = document.createElement('button');
+  main.className = 'info';
+  main.append(labels(t.title,describeTrack(t,context.omit)));
+  item.append(main);
+  if (selecting) {
+    const mark = document.createElement('span');
+    mark.className = 'check';
+    mark.setAttribute('aria-hidden','true');
+    main.prepend(mark);
+    main.setAttribute('role','checkbox');
+    const update = () => {
+      main.setAttribute('aria-checked',selection.has(t.id));
+      item.classList.toggle('selected',selection.has(t.id));
+    };
+    update();
+    main.onclick = () => {
+      if (selection.has(t.id)) selection.delete(t.id);
+      else selection.add(t.id);
+      update();
+      updateSelection();
+    };
+    return item;
+  }
+  main.title = 'Play';
+  main.onclick = () => playIn(context.source,t.id);
+  const more = iconButton(document.createElement('button'),'more','More for '+t.title,() => openMenu(t,context));
+  more.className = 'iconBtn';
+  item.append(more);
+  return item;
 }
+function entryRow(t,index,playlist,draggable) {
+  const item = trackRow(t,{source:String(playlist.id),index,playlist:playlist.id});
+  item.classList.add('entry');
+  if (draggable) {
+    const handle = iconButton(document.createElement('button'),'grip','Drag to reorder '+t.title);
+    handle.className = 'iconBtn handle';
+    handle.onpointerdown = event => startDrag(event,item,index,playlist.id);
+    item.prepend(handle);
+  }
+  return item;
+}
+function groupRow(group,kind) {
+  const item = document.createElement('li');
+  const source = kind+':'+group.name;
+  item.classList.toggle('current',music?.source===source);
+  const main = document.createElement('button');
+  main.className = 'info';
+  const name = group.name || 'Unknown artist';
+  const line = kind==='artist' ?
+    [plural(group.tracks.length,'track'),group.albums.size ? plural(group.albums.size,'album') : ''] :
+    [group.artists.size===1 ? [...group.artists][0] || 'Unknown artist' : 'Various artists',plural(group.tracks.length,'track')];
+  main.append(labels(name,line.filter(Boolean).join(' · ')));
+  main.onclick = () => openDetail(kind,group.name);
+  const play = iconButton(document.createElement('button'),'resume','Play '+name,() => playAll(source,false));
+  play.className = 'iconBtn';
+  item.append(main,play);
+  return item;
+}
+function playlistRow(p) {
+  const item = document.createElement('li');
+  item.classList.toggle('current',music?.source===String(p.id));
+  const main = document.createElement('button');
+  main.className = 'info';
+  const members = p.tracks.map(id=>tracksById.get(id)).filter(Boolean);
+  main.append(labels(p.name,[plural(members.length,'track'),totalTime(members)].filter(Boolean).join(' · ')));
+  main.onclick = () => openDetail('playlist',p.id);
+  const play = iconButton(document.createElement('button'),'resume','Play '+p.name,() => playAll(String(p.id),false));
+  play.className = 'iconBtn';
+  play.disabled = !members.length;
+  item.append(main,play);
+  return item;
+}
+
+function showView(next) {
+  view = next;
+  selecting = false;
+  selection.clear();
+  addingTo = null;
+  $('search').value = '';
+  renderLibrary();
+  $('libraryBody').scrollTop = 0;
+}
+function openDetail(kind,key) {
+  showView({tab:{artist:'artists',album:'albums',playlist:'playlists'}[kind],detail:{kind,key}});
+}
+function openLibrary(target) {
+  if (target) {
+    view = target;
+    selecting = false;
+    selection.clear();
+    addingTo = null;
+    $('search').value = '';
+  }
+  $('libraryError').textContent = '';
+  if (!$('libraryDialog').open) $('libraryDialog').showModal();
+  renderLibrary(false,!!target);
+  loadLibrary();
+}
+for (const tab of document.querySelectorAll('[data-tab]'))
+  tab.onclick = () => showView({tab:tab.dataset.tab,detail:null});
+$('back').onclick = () => showView({tab:view.tab,detail:null});
+$('search').oninput = () => renderLibrary();
+$('sort').onchange = () => renderLibrary();
+$('openLibrary').onclick = () => openLibrary();
+$('closeLibrary').onclick = () => $('libraryDialog').close();
+$('rescan').onclick = async () => {
+  $('rescan').disabled = true;
+  await libraryCommand('library',{action:'rescan'});
+  $('rescan').disabled = false;
+};
+
+// Playback from the library. The source decides what plays after the track.
+async function playIn(source,id) {
+  if (music?.source!==source && !await musicCommand('source',source)) return;
+  musicCommand('play',id ?? '');
+}
+async function playAll(source,shuffle) {
+  if (!!music?.shuffle!==shuffle && !await musicCommand('shuffle',shuffle ? 1 : 0)) return;
+  if (!await musicCommand('source',source)) return;
+  musicCommand('play');
+}
+$('playAll').onclick = () => playAll(detailSource,false);
+$('shuffleAll').onclick = () => playAll(detailSource,true);
+
 function confirmAction(title,body,label,action) {
   $('confirmTitle').textContent = title;
   $('confirmBody').textContent = body;
@@ -815,7 +1140,7 @@ async function libraryCommand(path,data,errors={},target='libraryError') {
   $(target).textContent = '';
   try {
     const result = await request(path,data,errors);
-    loadLibrary();
+    await loadLibrary();
     return result;
   } catch (e) {
     if ($(target).closest('dialog')?.open) $(target).textContent = e.message;
@@ -823,14 +1148,178 @@ async function libraryCommand(path,data,errors={},target='libraryError') {
     return undefined;
   } finally { --pending; refresh(); }
 }
-function trackAction(t,action) {
-  if (action==='play') return musicCommand('play',t.id);
-  if (action==='add') return pickPlaylist(t);
-  if (action==='edit') return editTrack(t);
-  confirmAction('Delete track?','“'+t.title+'” will be deleted from the fireplace and removed from every playlist.',
-    'Delete',() => libraryCommand('library',{action:'delete',id:t.id},{404:'This track was already deleted.',
-                                    500:'Fireplace can’t delete the file. Check the music folder’s permissions.'}));
+// Keep each request below the remote's 2048-byte limit.
+function chunks(ids,count=150) {
+  const parts = [];
+  for (let i=0; i<ids.length; i+=count) parts.push(ids.slice(i,i+count));
+  return parts;
 }
+function confirmDelete(ids) {
+  const one = ids.length===1 && tracksById.get(ids[0]);
+  confirmAction(one ? 'Delete track?' : 'Delete '+ids.length+' tracks?',
+    (one ? '“'+one.title+'” will be' : 'These tracks will be')+' deleted from the fireplace and removed from every playlist.',
+    'Delete',async () => {
+      for (const part of chunks(ids)) {
+        const done = await libraryCommand('library',{action:'delete',ids:part.join(',')},
+          {404:'These tracks were already deleted.',500:'Fireplace can’t delete some files. Check the music folder’s permissions.'});
+        if (done===undefined) return;
+      }
+      if (selecting) endSelection();
+    });
+}
+
+function openMenu(t,context) {
+  $('menuTitle').textContent = t.title;
+  $('menuInfo').textContent = describeTrack(t);
+  const items = [];
+  const add = (label,run,className) => {
+    const button = document.createElement('button');
+    button.textContent = label;
+    if (className) button.className = className;
+    button.onclick = () => { $('trackMenu').close(); run(); };
+    items.push(button);
+  };
+  add('Play',() => playIn(context.source,t.id));
+  add('Add to playlist…',() => pickPlaylist([t.id],t.title));
+  if (context.omit!=='artist') add('Go to artist',() => openDetail('artist',t.artist));
+  if (t.album && context.omit!=='album') add('Go to album',() => openDetail('album',t.album));
+  const link = document.createElement('a');
+  link.href = '/api/download?id='+t.id;
+  link.setAttribute('download','');
+  link.textContent = 'Download MP3';
+  link.onclick = () => $('trackMenu').close();
+  items.push(link);
+  add('Edit details',() => editTrack(t));
+  const playlist = context.playlist!==undefined && library.playlists.find(p=>p.id===context.playlist);
+  if (playlist) {
+    const i = context.index, last = playlist.tracks.length-1;
+    const move = to => libraryCommand('playlist',{action:'move',id:playlist.id,from:i,to},playlistErrors);
+    if (i>0) {
+      add('Move to top',() => move(0));
+      add('Move up',() => move(i-1));
+    }
+    if (i<last) {
+      add('Move down',() => move(i+1));
+      add('Move to bottom',() => move(last));
+    }
+    add('Remove from playlist',() => libraryCommand('playlist',{action:'remove',id:playlist.id,index:i},playlistErrors));
+  }
+  add('Delete from library…',() => confirmDelete([t.id]),'danger');
+  $('menuItems').replaceChildren(...items);
+  $('trackMenu').showModal();
+}
+$('closeMenu').onclick = () => $('trackMenu').close();
+
+// Drag a playlist entry by its handle. Works with a mouse and on touch screens.
+function startDrag(event,item,from,playlist) {
+  if (event.button>0) return;
+  event.preventDefault();
+  const handle = event.currentTarget;
+  handle.setPointerCapture(event.pointerId);
+  const body = $('libraryBody');
+  const marker = document.createElement('li');
+  marker.className = 'dropMarker';
+  marker.setAttribute('aria-hidden','true');
+  let target = from, y = event.clientY, frame = 0;
+  dragging = true;
+  item.classList.add('dragging');
+  const place = () => {
+    const others = [...$('items').querySelectorAll('li.entry')].filter(row=>row!==item);
+    let position = others.length;
+    for (let i=0; i<others.length; i++) {
+      const box = others[i].getBoundingClientRect();
+      if (y<box.top+box.height/2) { position = i; break; }
+    }
+    target = position;
+    if (position<others.length) others[position].before(marker);
+    else (others.at(-1) || item).after(marker);
+  };
+  // Scroll while the pointer rests near the top or bottom edge.
+  const scroll = () => {
+    const box = body.getBoundingClientRect();
+    const edge = 56;
+    const speed = y<box.top+edge ? -(box.top+edge-y)/4 : y>box.bottom-edge ? (y-box.bottom+edge)/4 : 0;
+    if (speed) {
+      body.scrollTop += speed;
+      place();
+    }
+    frame = requestAnimationFrame(scroll);
+  };
+  const move = e => { y = e.clientY; place(); };
+  const finish = commit => {
+    cancelAnimationFrame(frame);
+    handle.removeEventListener('pointermove',move);
+    handle.onpointerup = handle.onpointercancel = null;
+    marker.remove();
+    item.classList.remove('dragging');
+    dragging = false;
+    if (commit && target!==from)
+      libraryCommand('playlist',{action:'move',id:playlist,from,to:target},playlistErrors);
+    else renderLibrary(true);
+  };
+  handle.addEventListener('pointermove',move);
+  handle.onpointerup = () => finish(true);
+  handle.onpointercancel = () => finish(false);
+  place();
+  frame = requestAnimationFrame(scroll);
+}
+
+// Select several tracks to add them to a playlist or delete them together.
+function updateSelection() {
+  $('selectionBar').hidden = !selecting;
+  if (!selecting) return;
+  const count = selection.size;
+  $('selectionCount').textContent = count ? plural(count,'track')+' selected' : 'Tap tracks to select them';
+  $('bulkAdd').disabled = $('bulkDelete').disabled = !count;
+  const target = addingTo && library.playlists.find(p=>p.id===addingTo);
+  $('bulkAdd').textContent = target ? 'Add to “'+target.name+'”' : 'Add to playlist';
+  $('bulkDelete').hidden = !!target;
+  const all = currentTracks.length>0 && currentTracks.every(t=>selection.has(t.id));
+  $('selectAll').textContent = all ? 'Select none' : 'Select all';
+  $('selectAll').disabled = !currentTracks.length;
+}
+function endSelection() {
+  const back = addingTo;
+  selecting = false;
+  selection.clear();
+  addingTo = null;
+  if (back!==null) {
+    view = {tab:'playlists',detail:{kind:'playlist',key:back}};
+    $('search').value = '';
+  }
+  renderLibrary(back===null);
+}
+$('selectMode').onclick = () => {
+  if (selecting) return endSelection();
+  selecting = true;
+  selection.clear();
+  renderLibrary(true);
+};
+$('selectAll').onclick = () => {
+  const all = currentTracks.every(t=>selection.has(t.id));
+  for (const t of currentTracks) {
+    if (all) selection.delete(t.id);
+    else selection.add(t.id);
+  }
+  renderLibrary(true);
+};
+$('selectDone').onclick = endSelection;
+$('bulkDelete').onclick = () => confirmDelete([...selection]);
+$('bulkAdd').onclick = async () => {
+  const ids = [...selection];
+  if (addingTo===null) return pickPlaylist(ids);
+  $('bulkAdd').disabled = true;
+  if (await addTo(addingTo,ids,'libraryError')) endSelection();
+  else updateSelection();
+};
+$('addTracks').onclick = () => {
+  const playlist = view.detail.key;
+  showView({tab:'tracks',detail:null});
+  addingTo = playlist;
+  selecting = true;
+  renderLibrary();
+};
+
 function editTrack(t) {
   editingTrack = t;
   $('trackTitle').value = t.title;
@@ -853,9 +1342,21 @@ $('trackForm').onsubmit = async event => {
 };
 $('cancelTrack').onclick = () => $('trackEditor').close();
 
-function pickPlaylist(t) {
-  picking = t;
-  $('pickerTrack').textContent = t.title;
+const playlistErrors = {400:'Enter a name with up to 60 characters.',404:'This playlist no longer exists.',
+                        409:'You can have up to 100 playlists.'};
+async function addTo(id,ids,target) {
+  for (const part of chunks(ids)) {
+    const added = await libraryCommand('playlist',{action:'add',id,tracks:part.join(',')},
+      {400:'Some tracks are no longer in the library.',404:'This playlist no longer exists.',
+       409:'A playlist can hold up to 1000 tracks.'},target);
+    if (added===undefined) return false;
+  }
+  lastPlaylist = Number(id);
+  return true;
+}
+function pickPlaylist(ids,label) {
+  picking = ids;
+  $('pickerTrack').textContent = label || plural(ids.length,'track');
   const select = $('pickerList');
   select.replaceChildren(...library.playlists.map(p=>new Option(p.name+' ('+p.tracks.length+')',p.id)),
                          new Option('New playlist…','new'));
@@ -871,8 +1372,6 @@ $('pickerList').onchange = () => {
   $('pickerName').hidden = $('pickerList').value!=='new';
   if (!$('pickerName').hidden) $('pickerName').focus();
 };
-const playlistErrors = {400:'Enter a name with up to 60 characters.',404:'This playlist no longer exists.',
-                        409:'You can have up to 100 playlists.'};
 $('pickerForm').onsubmit = async event => {
   event.preventDefault();
   let id = $('pickerList').value;
@@ -884,122 +1383,29 @@ $('pickerForm').onsubmit = async event => {
       if (!created) return;
       id = created.id;
     }
-    const added = await libraryCommand('playlist',{action:'add',id,tracks:picking.id},
-      {400:'This track is no longer in the library.',404:'This playlist no longer exists.',
-       409:'A playlist can hold up to 1000 tracks.'},'pickerError');
-    if (added===undefined) return;
-    lastPlaylist = Number(id);
+    if (!await addTo(id,picking,'pickerError')) return;
     $('playlistPicker').close();
+    if (selecting) endSelection();
   } finally { $('addToPlaylist').disabled = false; }
 };
 $('cancelPicker').onclick = () => $('playlistPicker').close();
 
-function renderPlaylists() {
-  const view = library.playlists.find(p=>p.id===openPlaylist);
-  if (!view) openPlaylist = null;
-  $('playlistIndex').hidden = !!view;
-  $('playlistView').hidden = !view;
-  if (!view) {
-    $('playlistList').replaceChildren(...library.playlists.map(p=>{
-      const item = document.createElement('li');
-      const button = document.createElement('button');
-      button.className = 'info open';
-      const name = document.createElement('strong');
-      name.textContent = p.name;
-      name.dir = 'auto';
-      const count = document.createElement('span');
-      count.className = 'muted sub';
-      count.textContent = p.tracks.length+' track'+(p.tracks.length===1 ? '' : 's');
-      button.append(name,count);
-      button.onclick = () => { openPlaylist = p.id; renderPlaylists(); };
-      const play = iconButton(document.createElement('button'),'resume','Play '+p.name,() => playPlaylist(p.id));
-      play.className = 'iconBtn';
-      play.disabled = !p.tracks.length;
-      item.append(button,play);
-      return item;
-    }));
-    $('noPlaylists').hidden = library.playlists.length>0;
-    return;
-  }
-  $('playlistTitle').textContent = view.name;
-  const total = view.tracks.reduce((sum,id)=>sum+Math.max(0,tracksById.get(id)?.duration||0),0);
-  $('playlistInfo').textContent = view.tracks.length+' track'+(view.tracks.length===1 ? '' : 's')+
-    (total ? ' · '+clock(total) : '');
-  $('playPlaylist').disabled = !view.tracks.length;
-  $('entryList').replaceChildren(...view.tracks.map((id,index)=>{
-    const t = tracksById.get(id);
-    const item = document.createElement('li');
-    const info = document.createElement('div');
-    info.className = 'info';
-    const title = document.createElement('strong');
-    title.dir = 'auto';
-    title.textContent = t ? t.title : 'Missing track';
-    const line = document.createElement('span');
-    line.className = 'muted sub';
-    line.textContent = t ? describeTrack(t) : '';
-    info.append(title,line);
-    const actions = document.createElement('div');
-    actions.className = 'actions';
-    const move = to => libraryCommand('playlist',{action:'move',id:view.id,from:index,to},playlistErrors);
-    const up = iconButton(document.createElement('button'),'up','Move up',() => move(index-1));
-    const down = iconButton(document.createElement('button'),'down','Move down',() => move(index+1));
-    const drop = iconButton(document.createElement('button'),'cancel','Remove from playlist',
-      () => libraryCommand('playlist',{action:'remove',id:view.id,index},playlistErrors));
-    up.disabled = index===0;
-    down.disabled = index===view.tracks.length-1;
-    for (const button of [up,down,drop]) {
-      button.className = 'iconBtn';
-      button.setAttribute('aria-label',button.title+': '+title.textContent);
-    }
-    actions.append(up,down,drop);
-    item.append(info,actions);
-    return item;
-  }));
-  $('noEntries').hidden = view.tracks.length>0;
-}
-async function playPlaylist(id) {
-  if (await musicCommand('source',id)) musicCommand('play');
-}
-$('playPlaylist').onclick = () => playPlaylist(openPlaylist);
-$('backToPlaylists').onclick = () => { openPlaylist = null; renderPlaylists(); };
 $('renamePlaylist').onclick = () => {
-  const view = library.playlists.find(p=>p.id===openPlaylist);
-  const name = view && window.prompt('Rename playlist',view.name);
-  if (name) libraryCommand('playlist',{action:'rename',id:view.id,name},playlistErrors);
+  const playlist = library.playlists.find(p=>p.id===view.detail?.key);
+  const name = playlist && window.prompt('Rename playlist',playlist.name);
+  if (name) libraryCommand('playlist',{action:'rename',id:playlist.id,name},playlistErrors);
 };
 $('deletePlaylist').onclick = () => {
-  const view = library.playlists.find(p=>p.id===openPlaylist);
-  if (view) confirmAction('Delete playlist?','“'+view.name+'” will be deleted. Its tracks stay in your library.',
-    'Delete',() => libraryCommand('playlist',{action:'delete',id:view.id},playlistErrors));
+  const playlist = library.playlists.find(p=>p.id===view.detail?.key);
+  if (playlist) confirmAction('Delete playlist?','“'+playlist.name+'” will be deleted. Its tracks stay in your library.',
+    'Delete',() => libraryCommand('playlist',{action:'delete',id:playlist.id},playlistErrors));
 };
 $('newPlaylist').onsubmit = async event => {
   event.preventDefault();
   const created = await libraryCommand('playlist',{action:'create',name:$('playlistName').value},playlistErrors);
-  if (created) {
-    $('playlistName').value = '';
-    openPlaylist = created.id;
-  }
-};
-function showTab(playlists) {
-  $('tracksTab').setAttribute('aria-selected',!playlists);
-  $('playlistsTab').setAttribute('aria-selected',playlists);
-  $('tracksPanel').hidden = playlists;
-  $('playlistsPanel').hidden = !playlists;
-}
-$('tracksTab').onclick = () => showTab(false);
-$('playlistsTab').onclick = () => showTab(true);
-$('search').oninput = $('sort').onchange = renderTracks;
-$('openLibrary').onclick = () => {
-  $('libraryError').textContent = '';
-  $('libraryDialog').showModal();
-  renderLibrary();
-  loadLibrary();
-};
-$('closeLibrary').onclick = () => $('libraryDialog').close();
-$('rescan').onclick = async () => {
-  $('rescan').disabled = true;
-  await libraryCommand('library',{action:'rescan'});
-  $('rescan').disabled = false;
+  if (!created) return;
+  $('playlistName').value = '';
+  openDetail('playlist',created.id);
 };
 
 // yt-dlp downloads: a confirmed source, its installed release and the queue.

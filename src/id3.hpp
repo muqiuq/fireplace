@@ -5,6 +5,7 @@
 
 struct Tags {
     std::string title, artist, album;
+    int number=0;   // Track number on the album, 0 if unknown
 };
 
 // `head` is the start of the file, `tail` its last 128 bytes. Returned text is

@@ -156,10 +156,16 @@ void checkMedia(Remote& remote,Ytdlp& ytdlp,const std::string& tone,Get get,Post
     check(post("music","action=source&value="+playlist)->status==204 &&
           list()->body.find("\"source\":\""+playlist+"\"")!=std::string::npos,"play from playlist");
     check(post("music","action=shuffle&value=1")->status==204 && post("music","action=shuffle&value=2")->status==400 &&
-          post("music","action=source&value=999")->status==400,"playback options");
+          post("music","action=source&value=999")->status==400 &&
+          post("music","action=seek&value=1.5")->status==400 && post("music","action=seek&value=0")->status==204,
+          "playback options");
     check(post("playlist","action=delete&id="+playlist)->status==204 &&
           list()->body.find(R"("source":"library")")!=std::string::npos,"deleted playlist falls back to the library");
     check(post("library","action=rescan")->status==204,"rescan");
+    check(post("library","action=delete&ids=1,x")->status==400 && post("library","action=delete&ids=998,999")->status==404,
+          "bulk delete validation");
+    check(list()->body.find(R"("tracks":[)")==std::string::npos && list()->body.find(R"("next":[)")!=std::string::npos,
+          "the poll sends a preview instead of every filename");
 
     auto status=get("ytdlp");
     check(status->status==200 && status->body.find(R"("release":null)")!=std::string::npos &&
@@ -420,7 +426,7 @@ int main(int argc, char**) {
     {
         Library reloaded(dir+"/music",dir+"/media");
         Music reopened(reloaded);
-        check(reopened.status().find("B & café.MP3")!=std::string::npos &&
+        check(reloaded.json().find("B & café.MP3")!=std::string::npos &&
               reopened.status().find(R"("playing":0)")!=std::string::npos,"saved music starts stopped");
     }
     checkMedia(remote,ytdlp,tone,get,post,list);

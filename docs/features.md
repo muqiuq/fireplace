@@ -102,30 +102,54 @@ the remote shows **Audio unavailable**.
 
 1. Tap **Library**, then **Upload MP3** and select one or more tracks. Each file can be up to 64 MiB. The app keeps
    existing files if names collide.
-2. Tap the play button next to a track, or choose it in the music card and press **Play**. Music starts stopped on
-   every launch.
+2. Tap a track to play it. Music starts stopped on every launch.
 3. Use **Music volume** to adjust playback independently of the crackle. Use the previous and next buttons to skip
    tracks, **Pause** to hold your place or **Stop** to return to the beginning of the track.
+4. Tap or drag the position bar to jump within the track. Playing music continues from there. A paused or stopped
+   track waits at the new position until you press **Play**. The bar works once Fireplace knows the track's length,
+   which it measures shortly after you add the file.
 
-The first menu below the controls chooses what plays: **Whole library** in title order or one of your playlists.
-**Shuffle** mixes that order and keeps the current track first. **Repeat off** plays to the end and stops.
-**Repeat all** loops. **Repeat one** loops the current track.
+The music card shows the current track, where it plays from and the next three tracks. Tap **Playing from** to open
+that list in the library, or tap a track under **Up next** to play it now. **Shuffle** mixes the order and keeps the
+current track first. **Repeat off** plays to the end and stops. **Repeat all** loops. **Repeat one** loops the
+current track.
 
-In the library, search by title, artist or album and sort by title, artist, date added or duration.
+The library has four tabs. Search filters the open list.
 
-- **Edit details** changes the title, artist and album that the remote shows. The MP3 file stays unchanged.
+| Tab | Shows | Plays |
+| --- | --- | --- |
+| **Tracks** | Every track, sorted by title, artist, date added or duration | The whole library in title order |
+| **Artists** | Each artist with their tracks and albums | The artist's albums in track order |
+| **Albums** | Albums from the MP3 tags | The album in track number order |
+| **Playlists** | Your playlists | The playlist in your order |
+
+A tapped track keeps playing through the list you picked it from. **Play** and **Shuffle** above a list play all of
+it. Long lists load more tracks as you scroll.
+
+Tap **⋯** next to a track for more:
+
+- **Add to playlist**, **Go to artist** and **Go to album**.
 - **Download MP3** saves a copy on the device you're using, named after the artist and title.
-- **Delete** removes the file from the fireplace computer and from every playlist.
+- **Edit details** changes the title, artist and album that the remote shows. The MP3 file stays unchanged.
+- **Delete from library** removes the file from the fireplace computer and from every playlist.
+
+To change many tracks at once, tap **Select**, then tap tracks or **Select all**. **Select all** picks every track
+the search shows. Then tap **Add to playlist** or **Delete**.
 
 All paired devices share the library, playlists and playback controls. Files stay in `~/.fireplace/music` on the
-fireplace computer. You can also copy MP3s there and tap **Rescan folder**. Titles and artists come from the files'
-ID3 tags, or from the filename if a file has none. Fireplace keeps its index in `~/.fireplace/library.tsv`.
+fireplace computer. You can also copy MP3s there and tap **Rescan folder**. Titles, artists, albums and track numbers
+come from the files' ID3 tags. A file without tags appears under its filename and **Unknown artist**. Fireplace
+keeps its index in `~/.fireplace/library.tsv`.
 
 ### Playlists
 
-Open **Library → Playlists** and create a playlist. Then add tracks with the **+** button next to each track. Open a
-playlist to play it, change the order, remove entries, rename it or delete it. Deleting a playlist keeps its tracks in
-the library. A track can appear more than once. You can keep up to 100 playlists with up to 1000 tracks each.
+1. Open **Library → Playlists**, enter a name and tap **Create**.
+2. Tap **Add tracks**. Search, select the tracks and tap **Add to “…”**.
+3. Drag **≡** to change the order. For long moves, tap **⋯** and choose **Move to top** or **Move to bottom**.
+
+Search inside a playlist to find an entry. Dragging works when the search is empty. Deleting a playlist keeps its
+tracks in the library. A track can appear more than once. You can keep up to 100 playlists with up to 1000 tracks
+each.
 
 ### yt-dlp downloads
 
