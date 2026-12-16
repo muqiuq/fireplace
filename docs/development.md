@@ -21,6 +21,17 @@ The first Docker build downloads an ARM64 Debian toolchain. The resulting files 
   [Install the package](../README.md#raspberry-pi-4) to add Fireplace to the applications menu.
 - **fireplace-linux-aarch64.tar.gz** runs on a 64-bit Pi desktop with the runtime libraries installed.
 
+### GitHub Actions
+
+Pushing a new tag such as `v1.1.6` builds two packages from the tagged commit. In **Actions → Build tagged packages**,
+open the run for the tag and download the files under **Artifacts**.
+
+- `Fireplace-macOS-arm64.zip` contains the locally signed app for Apple silicon. Unzip it before opening.
+- `fireplace-arm64.deb` installs on 64-bit Raspberry Pi OS. The workflow builds it in Debian Bookworm.
+
+The builds use the tagged commit’s `VERSION` file. Branch pushes and changes to existing tags skip both builds.
+The workflow does not create a GitHub Release.
+
 ### Build on the Pi
 
 ```sh

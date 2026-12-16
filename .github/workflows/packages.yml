@@ -1,0 +1,57 @@
+name: Build tagged packages
+run-name: Build Fireplace for ${{ github.ref_name }}
+
+on:
+  push:
+    tags:
+      - '**'
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS app (Apple silicon)
+    if: github.event.created
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: brew install sdl2 libpng
+
+      - name: Build and archive the app
+        run: |
+          ./build.sh native
+          ditto -c -k --sequesterRsrc --keepParent build/Fireplace.app build/Fireplace-macOS-arm64.zip
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: build/Fireplace-macOS-arm64.zip
+          archive: false
+          if-no-files-found: error
+
+  raspberry-pi:
+    name: Raspberry Pi Debian package (ARM64)
+    if: github.event.created
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build in Debian Bookworm
+        run: |
+          docker build --tag fireplace-pi-builder:bookworm - < linux/Dockerfile
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --volume "$GITHUB_WORKSPACE:/work" --workdir /work \
+            fireplace-pi-builder:bookworm make -j4 deb
+          test "$(dpkg-deb --field build/fireplace-arm64.deb Architecture)" = arm64
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: build/fireplace-arm64.deb
+          archive: false
+          if-no-files-found: error
