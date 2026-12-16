@@ -121,7 +121,102 @@ void checkFlare() {
     check(advance(150)<peak*0.8 && burn.count()==5 && fire.heat()==1,"flare persisted");
 }
 
+void checkChemistry() {
+    check(Chemistry::find("copper")==3 && Chemistry::find("gold")<0,"chemical names");
+    Chemistry c;
+    check(c.empty() && c.room()==5 && !c.add(3,0) && !c.add(7,1),"invalid throws");
+    check(c.add(3,3)==3 && c.add(0,4)==2 && !c.add(1,1) && c.used()==5,"shared capacity");
+    check(std::abs(c.charges[0].x-c.charges[3].x)>200 && c.strength(3)==1,"separate landing spots");
+    c.advance(60,100);
+    check(std::abs(c.charges[3].scoops-2.5)<1e-9 && c.room()==1,"partly spent scoops keep their place");
+    check(std::abs(c.secondsLeft(3,100,100)-300)<1e-6 && std::abs(c.secondsLeft(3,125,120)-200)<1e-6,
+          "time left follows heat and speed");
+    c.advance(165,100);
+    check(c.strength(0)>0.2f && c.strength(0)<0.8f && c.strength(3)==1,"color fades at the end");
+    c.advance(15,100);
+    check(c.strength(0)==0 && c.charges[0].scoops==0 && c.used()==1,"charge burned off");
+    float spot=c.charges[3].x;
+    unsigned serial=c.charges[3].serial;
+    check(c.add(3,1)==1 && c.charges[3].x==spot && c.charges[3].serial==serial+1,"another throw keeps the spot");
+    c.clear();
+    check(c.empty() && c.room()==5,"clean up");
+
+    Chemistry full;
+    full.add(2,5);
+    full.advance(599,100);
+    check(full.strength(2)>0,"ten minutes of color");
+    full.advance(1,100);
+    check(full.empty(),"five scoops last ten minutes");
+    Chemistry hot;
+    hot.add(2,5);
+    hot.advance(430,140);
+    check(hot.empty(),"heat burns chemicals faster");
+    Chemistry spread;
+    for (int k=0;k<Chemistry::kinds;++k) spread.add(k,1);
+    for (int a=0;a<Chemistry::kinds;++a)
+        for (int b=a+1;b<Chemistry::kinds;++b)
+            check(std::abs(spread.charges[a].x-spread.charges[b].x)>100,"colors spread across the bed");
+}
+
+void checkPassiveDye() {
+    Fire plain, colored;
+    Chemistry chemistry;
+    for (int k=0;k<Chemistry::kinds;++k) chemistry.add(k,1);
+    colored.setChemistry(chemistry);
+    bool sparked=false;
+    for (int i=0;i<600;++i) {
+        plain.advance();
+        colored.advance();
+        sparked|=!colored.colorSparks().empty();
+        check(colored.colorSparks().size()<=48,"colored spark limit");
+    }
+    auto same=[&] {
+        const auto& a=plain.sparks();
+        const auto& b=colored.sparks();
+        if (a.size()!=b.size() || plain.texture()!=colored.texture()) return false;
+        for (size_t i=0;i<a.size();++i)
+            if (a[i].x!=b[i].x || a[i].y!=b[i].y || a[i].life!=b[i].life || a[i].cinder!=b[i].cinder)
+                return false;
+        return true;
+    };
+    check(same(),"chemicals changed the flames or sparks");
+    check(!plain.tinted() && colored.tinted() && sparked,"colored flames");
+    const auto* tint=colored.tint();
+    const auto& gas=colored.texture();
+    int burning=0, covered=0, red=0, blue=0;
+    for (int i=0;i<Fire::width*Fire::height;++i) {
+        if (gas[4*i]+gas[4*i+1]+gas[4*i+2]>150) {
+            ++burning;
+            if (tint[4*i+3]>40) ++covered;
+        }
+        if (tint[4*i+3]>60 && tint[4*i]>2*tint[4*i+2]) ++red;
+        if (tint[4*i+3]>60 && tint[4*i+2]>2*tint[4*i]) ++blue;
+    }
+    check(burning>500 && covered>burning/2,"color follows the flames");
+    check(red>200 && blue>200,"separate colors instead of a blend");
+    chemistry.clear();
+    colored.setChemistry(chemistry);
+    for (int i=0;i<300;++i) {
+        plain.advance();
+        colored.advance();
+    }
+    check(!colored.tinted() && same(),"clean up restores the natural fire");
+
+    Fire still;
+    still.setSparks(0);
+    Chemistry one;
+    one.add(3,2);
+    still.setChemistry(one);
+    for (int i=0;i<120;++i) {
+        still.advance();
+        check(still.colorSparks().empty(),"colored sparks follow the slider");
+    }
+    check(still.tinted(),"color without sparks");
+}
+
 int main() {
+    checkChemistry();
+    checkPassiveDye();
     checkBurn();
     checkFlare();
     checkWood();

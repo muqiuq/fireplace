@@ -8,6 +8,7 @@
 
 #include "messages.hpp"
 #include "burn.hpp"
+#include "chemistry.hpp"
 
 class Music;
 class ScreenPower;
@@ -17,6 +18,7 @@ class Ytdlp;
 
 struct DisplayState {
     Burn burn;
+    Chemistry chemistry;
     int heat = 100, speed = 100, brightness = 100, sparks = 100;
     int crackle = 16, volume = 22;
     bool fullscreen = false, audioAvailable = false;
@@ -44,6 +46,9 @@ public:
     void changeHeat(int delta);
     void togglePause();
     void toggleFullscreen();
+    // Returns the scoops that fit. Zero when the fire is off or the coals are full.
+    int addChemical(int kind,int scoops=1);
+    void clearChemicals();
     bool syncWindow(bool fullscreen,bool audioAvailable,int quietMs=0,unsigned recoveries=0);
     std::string address() const;
 private:

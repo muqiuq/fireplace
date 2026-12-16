@@ -219,6 +219,33 @@ select { font:inherit; font-size:14px; color:#ffebd6; background:#191411; border
 #addWood { min-height:40px; color:var(--gold); background:#362518; border-color:#916039; flex-shrink:0 }
 #wood .time { flex:1 }
 #logCount { font-size:15px; font-weight:500; color:#f2e7dd }
+/* Flame colors. Swatches use classes because the page allows no inline styles. */
+#chemistry { margin-top:14px; padding-top:12px; border-top:1px solid var(--line) }
+#chemTitle { font-size:15px; font-weight:500; color:#f2e7dd }
+#chemistry fieldset { margin-top:10px }
+.chems { display:grid; grid-template-columns:repeat(auto-fill,minmax(100px,1fr)); gap:8px }
+.chems label { position:relative; display:flex; align-items:center; gap:7px; padding:8px 10px; cursor:pointer; border:1px solid #473830; border-radius:10px; background:linear-gradient(#110e0b,#291e18); font-size:13px; color:#e3d6cf }
+.chems label:has(:checked) { border-color:var(--gold); color:var(--gold); box-shadow:inset 0 0 0 1px var(--gold) }
+.chems label:has(:focus-visible) { outline:2px solid var(--gold); outline-offset:3px }
+.chems input { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer }
+.chems i,#chemList i { flex-shrink:0; width:11px; height:11px; border-radius:50%; background:var(--hue); box-shadow:0 0 8px var(--hue) }
+.chem-strontium { --hue:#ff3a4f }
+.chem-sodium { --hue:#ffd23a }
+.chem-boron { --hue:#62f24a }
+.chem-copper { --hue:#3f93ff }
+.chem-potassium { --hue:#a977ff }
+#chemAdd { margin-top:10px }
+#scoops { flex:1 }
+#throwChemical,#cleanUp { min-height:40px; color:var(--gold); background:#362518; border-color:#916039; flex-shrink:0 }
+#chemHint:not(:empty) { margin-top:8px }
+#chemList { list-style:none; margin:0; padding:0 }
+#chemList li { display:flex; align-items:center; gap:10px; margin-top:10px }
+#chemList .time { flex:1; width:auto }
+#chemList .row span:first-child { color:#f2e7dd }
+#chemList progress { filter:none; opacity:1 }
+#chemList progress::-webkit-progress-value { background:var(--hue) }
+#chemList progress::-moz-progress-bar { background:var(--hue) }
+#cleanUp { width:100%; margin-top:12px }
 #openEndpoints { margin-top:10px; width:100%; min-height:42px; font-size:15px; color:#ffe2c9 }
 #openEndpoints .icon { color:var(--gold); width:18px }
 #openEndpoints .icon:last-child { margin-left:auto; color:var(--muted) }

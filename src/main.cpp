@@ -23,6 +23,8 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace {
 #if defined(__linux__) && (defined(__aarch64__) || defined(__arm__))
@@ -41,6 +43,7 @@ struct Options {
     int frames = 0;
     float heat = 1.0f;
     std::string output;
+    std::vector<std::pair<int,int>> chemicals;
 };
 
 void help() {
@@ -54,11 +57,14 @@ void help() {
   --local-only          Accept browser connections on this machine only
   --no-web              Disable the HTTP remote
   --heat X              Initial fire intensity (0.5-1.4)
+  --chemical NAME[:N]   Start with N scoops (1-5) of strontium, sodium, boron,
+                        copper or potassium in the fire. Repeat for more
   --frames N            Exit after N frames and print performance
   --snapshot FILE.png   Render offscreen at window size and save the last frame
   --version             Print the app version and exit
   --help                Show this text
-Keys: W show remote URL, F fullscreen, Space pause, Up/Down heat, R reload shader, Q/Esc quit
+Keys: W show remote URL, F fullscreen, Space pause, Up/Down heat, 1-5 flame colors,
+      C clean up colors, R reload shader, Q/Esc quit
 )";
 }
 
@@ -100,6 +106,18 @@ Options parse(int argc, char** argv) {
             o.heat = std::stof(value,&end);
             if (end!=value.size() || !(o.heat>=0.5f && o.heat<=1.4f))
                 throw std::runtime_error("Expected --heat between 0.5 and 1.4");
+        } else if (key=="--chemical") {
+            auto value = argument();
+            auto colon = value.find(':');
+            int kind = Chemistry::find(value.substr(0,colon));
+            int scoops = 1;
+            if (colon!=std::string::npos) {
+                auto amount = value.substr(colon+1);
+                scoops = amount.size()==1 && amount[0]>='1' && amount[0]<='5' ? amount[0]-'0' : 0;
+            }
+            if (kind<0 || !scoops)
+                throw std::runtime_error("Expected --chemical strontium|sodium|boron|copper|potassium[:1-5]");
+            o.chemicals.emplace_back(kind,scoops);
         } else if (key=="--version") {
             std::cout << "Fireplace " << FIREPLACE_VERSION << '\n';
             std::exit(0);
@@ -246,6 +264,7 @@ void run(Options options) {
         }
     };
     syncWindow();
+    for (auto [kind,scoops] : options.chemicals) remote.addChemical(kind,scoops);
     auto url=remote.address();
     if (!url.empty()) SDL_SetWindowTitle(window,("Fireplace  —  "+url).c_str());
     using Clock = std::chrono::steady_clock;
@@ -274,6 +293,10 @@ void run(Options options) {
             case SDLK_SPACE: remote.togglePause(); break;
             case SDLK_UP: remote.changeHeat(10); break;
             case SDLK_DOWN: remote.changeHeat(-10); break;
+            case SDLK_1: case SDLK_2: case SDLK_3: case SDLK_4: case SDLK_5:
+                remote.addChemical(int(event.key.keysym.sym-SDLK_1));
+                break;
+            case SDLK_c: remote.clearChemicals(); break;
             case SDLK_r:
                 try { renderer.reload(); }
                 catch (const std::exception& e) { std::cerr << e.what() << '\n'; }
@@ -299,6 +322,7 @@ void run(Options options) {
         if (!state.pin.empty() && state.pin.size()==6) state.pin.insert(3," ");
         fire.setHeat(state.heat*0.01f);
         fire.setBurn(state.burn);
+        fire.setChemistry(state.chemistry);
         fire.setSparks(state.sparks*0.01f*state.burn.level());
         if (state.burn.power && !state.paused) {
             if (snapshot) accumulator += frames ? 1.0/options.fps : 0.0;

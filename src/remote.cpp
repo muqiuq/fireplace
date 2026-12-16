@@ -81,7 +81,8 @@ std::string randomSecret(bool digits) {
 
 // Each URL grants one action. Keep the original add-log file for existing buttons.
 constexpr const char* controls[]={"add-log","fire-on","fire-off","music-on","music-off",
-                                 "music-next","music-volume","screen-on","screen-off"};
+                                 "music-next","music-volume","screen-on","screen-off",
+                                 "chemicals-clear"};
 
 std::filesystem::path buttonFile(const std::filesystem::path& home,const std::string& control) {
     if (home.empty() || std::find(std::begin(controls),std::end(controls),control)==std::end(controls))
@@ -234,7 +235,13 @@ struct Remote::Impl {
         if (now>=pinUntil) display.pin.clear();
         if (now>=codeUntil) code.clear();
         double dt=std::chrono::duration<double>(now-last).count();
-        messages.advance(display.burn.advance(dt,display.heat,display.speed,display.paused));
+        // Chemicals burn only while the fire does. Message timers continue during a pause.
+        bool burning=display.burn.power && !display.paused;
+        double active=display.burn.advance(dt,display.heat,display.speed,display.paused);
+        messages.advance(active);
+        if (burning) display.chemistry.advance(active*display.speed*0.01,display.heat);
+        // They burn away with the last of the wood.
+        if (!display.burn.power && display.burn.fuel<=0) display.chemistry.clear();
         last=now;
     }
 
@@ -262,6 +269,30 @@ struct Remote::Impl {
         display.paused=false;
         if (res) json(*res,std::string("{\"effect\":\"")+(added ? "log" : "sawdust")+
                       "\",\"logs\":"+std::to_string(display.burn.count())+"}");
+    }
+
+    int addChemical(int kind,int scoops) {
+        if (!display.burn.power || display.burn.fuel<=0) return 0;
+        int added=display.chemistry.add(kind,scoops);
+        if (added) display.paused=false;
+        return added;
+    }
+
+    void chemicals(const Request& req,Response& res) {
+        auto action=req.get_param_value("action");
+        if (action=="clear") {
+            display.chemistry.clear();
+            res.status=204;
+            return;
+        }
+        int kind=Chemistry::find(req.get_param_value("chemical"));
+        int scoops=number(req,"scoops",1,int(Chemistry::capacity));
+        if (action!="add" || kind<0 || scoops<0) { res.status=400; return; }
+        int added=addChemical(kind,scoops);
+        if (!added) { res.status=409; return; }
+        json(res,std::string("{\"chemical\":\"")+Chemistry::table[kind].key+"\",\"added\":"+
+                 std::to_string(added)+",\"load\":"+std::to_string(display.chemistry.used())+
+                 ",\"capacity\":"+std::to_string(int(Chemistry::capacity))+"}");
     }
 
     void firePower(bool on,Response& res) {
@@ -338,6 +369,11 @@ struct Remote::Impl {
         expire(Clock::now());
         if (control=="add-log") { addLog(&res); return; }
         if (control=="fire-on" || control=="fire-off") { firePower(control=="fire-on",res); return; }
+        if (control=="chemicals-clear") {
+            display.chemistry.clear();
+            res.status=204;
+            return;
+        }
         if (control=="screen-on" || control=="screen-off") {
             screen->power(control=="screen-on");
             res.status=202;
@@ -420,6 +456,9 @@ struct Remote::Impl {
             return;
         } else if (req.path=="/api/add-log") {
             addLog(&res);
+            return;
+        } else if (req.path=="/api/chemicals") {
+            chemicals(req,res);
             return;
         } else if (req.path=="/api/logout") {
             if (pairing.empty()) sessions.erase(req.get_header_value("Authorization"));
@@ -514,6 +553,19 @@ struct Remote::Impl {
                <<",\"logs\":"<<burn.count()<<",\"logLimit\":"<<Burn::capacity
                <<",\"burnMinutes\":"<<burn.minutes<<",\"fuel\":"<<burn.fuel*100
                <<",\"woodRemaining\":"<<std::ceil(burn.fuel*burn.fullSeconds(display.heat,display.speed));
+            const auto& chemistry=display.chemistry;
+            out<<",\"chemicals\":{\"capacity\":"<<int(Chemistry::capacity)<<",\"load\":"<<chemistry.used()
+               <<",\"items\":[";
+            bool listed=false;
+            for (int k=0; k<Chemistry::kinds; ++k) {
+                double scoops=chemistry.charges[k].scoops;
+                if (scoops<=0) continue;
+                if (listed) out<<',';
+                listed=true;
+                out<<"{\"name\":\""<<Chemistry::table[k].key<<"\",\"scoops\":"<<std::ceil(scoops*100)/100
+                   <<",\"seconds\":"<<std::ceil(chemistry.secondsLeft(k,display.heat,display.speed))<<'}';
+            }
+            out<<"]}";
             if (screen) out<<",\"screen\":"<<screen->status();
             if (autostart) {
                 auto enabled=autostart->enabled();
@@ -771,7 +823,7 @@ struct Remote::Impl {
         auto handle=[this](const Request& req,Response& res){api(req,res);};
         server.Get("/api/state",handle);
         server.Get("/api/messages",handle);
-        server.Post("/api/(pin|login|logout|settings|message|manage|clear|screen|button|add-log)",handle);
+        server.Post("/api/(pin|login|logout|settings|message|manage|clear|screen|button|add-log|chemicals)",handle);
         auto media=[this](const Request& req,Response& res){this->media(req,res);};
         server.Get("/api/(library|download|ytdlp|ytdlp/log)",media);
         server.Post("/api/(library|playlist|music|ytdlp)",media);
@@ -840,6 +892,15 @@ void Remote::changeHeat(int delta) {
 void Remote::togglePause() {
     std::lock_guard<std::mutex> guard(impl->lock);
     impl->display.paused=!impl->display.paused;
+}
+int Remote::addChemical(int kind,int scoops) {
+    std::lock_guard<std::mutex> guard(impl->lock);
+    impl->expire(Clock::now());
+    return impl->addChemical(kind,scoops);
+}
+void Remote::clearChemicals() {
+    std::lock_guard<std::mutex> guard(impl->lock);
+    impl->display.chemistry.clear();
 }
 void Remote::toggleFullscreen() {
     std::lock_guard<std::mutex> guard(impl->lock);

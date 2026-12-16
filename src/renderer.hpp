@@ -15,6 +15,7 @@ public:
     static void saveFrame(const std::string& path, int width, int height);
 private:
     void drawSparks(const Fire& fire, float sx, float sy);
+    void drawColorSparks(const Fire& fire, float sx, float sy);
     struct Label {
         unsigned texture = 0;
         std::string text;
@@ -35,7 +36,9 @@ private:
 
     std::string assets;
     unsigned vao = 0, buffer = 0, program = 0, sparkProgram = 0;
-    unsigned textures[4]{};
+    // The chemistry variant renders only while colored dye remains.
+    unsigned chemistryProgram = 0, colorSparkProgram = 0, active = 0;
+    unsigned textures[4]{}, tintTexture = 0;
     unsigned target = 0, framebuffer = 0;
     int targetWidth = 0, targetHeight = 0;
 };

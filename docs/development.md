@@ -98,13 +98,13 @@ uses a private copy of the assets, so rebuild it with `make app` to pick up chan
 
 ## Verification
 
-- `make test` checks the simulation, fuel consumption, daily and overnight screen schedules, remote API, persistent pairing, lettering,
+- `make test` checks the simulation, fuel consumption, flame colors, daily and overnight screen schedules, remote API, persistent pairing, lettering,
   crackle, MP3 uploads and playback, ID3 tags, the library index, playlists and the yt-dlp installer and download queue
   without opening a window or playing through speakers. The yt-dlp tests use a fake `curl` and a fake yt-dlp script
   and never touch the network. The remote test uses
   loopback only. Run `build/release/test_remote --expiry` to also test the full 60-second PIN expiration.
-- `make smoke` exercises the graphics path at two aspect ratios and writes PNGs under `build/release/`. It needs a
-  display session.
+- `make smoke` exercises the graphics path at two aspect ratios and with flame colors, and writes PNGs under
+  `build/release/`. It needs a display session.
 - `make sanitize` runs both checks with AddressSanitizer and UndefinedBehaviorSanitizer.
 
 For a repeatable frame at a chosen size, use
@@ -121,6 +121,12 @@ It uses a hidden SDL window and still needs a graphics context.
 `src/fire.cpp` moves three layers of burning gas through a 288 × 120 velocity field at 60 simulation steps per
 second. The solver applies buoyancy, pressure correction and vorticity confinement. Sparks sample the same flow. A
 blurred copy of the gas field drives reflected light on the hearth.
+
+Flame colors from `src/chemistry.hpp` travel in a separate dye field that follows the same air but never changes it.
+The gas, sparks and wood stay identical with or without chemicals. `src/renderer.cpp` compiles `assets/fire.frag`
+twice. The variant with `#define CHEMISTRY` recolors the flames and runs only while dye remains. Without chemicals
+the preprocessor removes every color change. Before changing the flames, save snapshots with the commands under
+[Verification](#verification) and compare them byte for byte afterwards. Snapshot mode is deterministic.
 
 `src/hearth.cpp` tracks the position, angle, grain and age of each piece of wood. Each log pivots about its lower
 end as its supports crumble. The front piece also settles with the wood under it. Hot fragments fall through the

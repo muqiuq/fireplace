@@ -229,6 +229,7 @@ async function refresh() {
     $('online').classList.remove('off');
     $('online').querySelector("span").textContent = 'Connected';
     updateBurn(state);
+    updateChemistry(state);
     updateScreen(state.screen);
     $('startupPanel').hidden = state.autostart===undefined;
     $('autostart').disabled = state.autostart===null;
@@ -430,13 +431,70 @@ $('addWood').onclick = async () => {
   finally { --pending; $('addWood').disabled = false; refresh(); }
 };
 
+// Flame colors. The coals hold a few scoops of all chemicals together.
+const chemicalNames = {
+  strontium:'Strontium chloride · crimson', sodium:'Table salt · yellow', boron:'Boric acid · green',
+  copper:'Copper chloride · blue', potassium:'Potassium chloride · lilac'
+};
+const chemicalErrors = {409:'The coals can’t take more right now. Switch on the fire, or wait for a color to burn off.'};
+function chemicalRow(item) {
+  const row = document.createElement('li');
+  row.className = 'chem-'+item.name;
+  const dot = document.createElement('i');
+  dot.setAttribute('aria-hidden','true');
+  const info = document.createElement('div');
+  info.className = 'time';
+  const line = document.createElement('div');
+  line.className = 'row';
+  line.append(text('span',chemicalNames[item.name] ?? item.name),text('span',duration(item.seconds)+' left'));
+  const bar = document.createElement('progress');
+  bar.max = 5;
+  bar.value = item.scoops;
+  bar.setAttribute('aria-label',(chemicalNames[item.name] ?? item.name)+' remaining');
+  info.append(line,bar);
+  row.append(dot,info);
+  return row;
+}
+function updateChemistry(state) {
+  const c = state.chemicals;
+  $('chemistry').hidden = !c;
+  if (!c) return;
+  const room = c.capacity-c.load;
+  const lit = !!state.power && state.fuel>0;
+  $('chemLoad').textContent = c.load+' of '+c.capacity+' scoops';
+  for (const option of $('scoops').options) {
+    const n = Number(option.value);
+    const minutes = Math.max(1,Math.round(n*120*100/state.heat*100/state.speed/60));
+    option.textContent = n+(n===1 ? ' scoop' : ' scoops')+' · '+minutes+' min';
+    option.disabled = n>Math.max(room,1);
+  }
+  if (room>0 && Number($('scoops').value)>room) $('scoops').value = String(room);
+  $('scoops').disabled = $('throwChemical').disabled = !lit || room<=0;
+  $('chemHint').textContent = !lit ? 'Switch on the fire to add colors.' : room<=0 ?
+    'The coals hold up to '+c.capacity+' scoops. Wait for a color to burn off, or clean up.' : '';
+  $('chemList').replaceChildren(...c.items.map(chemicalRow));
+  $('cleanUp').hidden = !c.items.length;
+}
+async function chemicalCommand(button,data) {
+  button.disabled = true;
+  ++version;
+  ++pending;
+  try { await request('chemicals',data,chemicalErrors); }
+  catch (e) { report(e); }
+  finally { --pending; button.disabled = false; refresh(); }
+}
+$('throwChemical').onclick = () => chemicalCommand($('throwChemical'),{action:'add',
+  chemical:document.querySelector('input[name=chemical]:checked').value,scoops:$('scoops').value});
+$('cleanUp').onclick = () => chemicalCommand($('cleanUp'),{action:'clear'});
+
 // The list contains only availability and enabled flags. Fetch a private URL
 // only when requested and discard it when the row or window closes.
 const endpointGroups = [
   ['Fire','heat',[
     ['add-log','Add log','At five logs, another press adds sawdust.'],
     ['fire-on','Fire on','Resume the fire. If the hearth is empty, add a log first.'],
-    ['fire-off','Fire off','Keep the remaining wood for later. Music continues.']
+    ['fire-off','Fire off','Keep the remaining wood for later. Music continues.'],
+    ['chemicals-clear','Clean up colors','Remove all chemicals. The flames return to their natural color within seconds.']
   ]],
   ['Music','volume',[
     ['music-on','Music on','Play or resume the current selection.'],
@@ -479,7 +537,7 @@ function homeAssistantPackage(urls) {
   ];
   const command=key=>'fireplace_'+(key==='add-log' ? 'fire_add_log' : key.replaceAll('-','_'));
   for (const key of ['screen-on','screen-off','music-on','music-off','music-next','music-volume',
-                     'fire-on','fire-off','add-log']) {
+                     'fire-on','fire-off','add-log','chemicals-clear']) {
     if (!urls[key]) continue;
     const url=key==='music-volume'
       ? urls[key].replace(/\d+$/, '{{ [[volume | int, 0] | max, 100] | min }}') : urls[key];
@@ -506,7 +564,8 @@ function homeAssistantPackage(urls) {
     action('turn_on',key+'-on');
     action('turn_off',key+'-off');
   }
-  for (const [key,name,icon] of [['music-next','Next Track','skip-next'],['add-log','Add Log','tree']]) {
+  for (const [key,name,icon] of [['music-next','Next Track','skip-next'],['add-log','Add Log','tree'],
+                                 ['chemicals-clear','Clean Up Colors','broom']]) {
     if (!urls[key]) continue;
     entity('button',key,name,icon);
     action('press',key);

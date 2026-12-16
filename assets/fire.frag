@@ -13,6 +13,20 @@ uniform float heat;
 uniform float burnPhase;
 uniform float brightness;
 uniform float texelScale;
+#ifdef CHEMISTRY
+uniform sampler2D tint;  // premultiplied flame color and coverage from the chemicals
+uniform vec4 tintLight;  // average color and strength for light on the hearth
+
+// Keep the luminance of the regular flame and swap only its hue, so shape,
+// flicker and core stay the same. The hottest part of the core stays pale.
+vec3 recolor(vec3 c, vec3 hue, float amount) {
+    float l = dot(c, vec3(0.30,0.55,0.15));
+    float h = dot(hue, vec3(0.30,0.55,0.15));
+    vec3 colored = hue * l / (0.35 + 0.65*h);
+    colored = mix(colored, vec3(l), 0.35*smoothstep(0.75,1.6,l));
+    return mix(c, colored, amount);
+}
+#endif
 
 // Thin luminous reaction sheets wrap a brighter, optically thicker core.
 vec3 flame(float gas, float detail) {
@@ -103,6 +117,12 @@ void main() {
     offset *= 0.36 + smoothstep(0.13,0.82,uv.y);
     vec4 fire = texture(field, uv + offset);
     vec4 unwarped = texture(field,uv);
+#ifdef CHEMISTRY
+    vec4 dye = texture(tint, uv + offset);
+    vec3 hue = dye.rgb / max(dye.a, 0.004);
+    float stain = smoothstep(0.02,0.45,dye.a);
+    float flash = smoothstep(0.55,1.0,dye.a);
+#endif
     float light = unwarped.a;
     float haze = (light+fire.r) * smoothstep(0.4,0.7,uv.y);
     vec3 scene = texture(hearth, uv + haze * fold.xy * vec2(0.003,0.008)).rgb;
@@ -130,7 +150,11 @@ void main() {
     vec3 gas = fire.rgb * visible;
     gas.gb *= 1.0-smoothstep(0.30,0.409,abs(uv.x-0.5));
     gas *= 1.0 - 0.55*smoothstep(0.64,1.0,uv.y);
+#ifdef CHEMISTRY
+    base += recolor(vec3(0.37,0.145,0.036), tintLight.rgb, 0.45*tintLight.a) * light;
+#else
     base += vec3(0.37,0.145,0.036) * light;
+#endif
 
     float grain = 0.50 + 0.68*fold.z + 0.41*fine.z + 0.91*swirl.z;
     vec3 behind = flame(gas.r,grain);
@@ -142,9 +166,18 @@ void main() {
     front = mix(front*0.74,blue*violet,1.0-smoothstep(0.045,0.16,uv.y));
     float height = uv.y + 0.09*swirl.x;
     between = mix(blue*smoothstep(0.06,0.44,gas.g),between,0.43+0.57*smoothstep(0.14,0.31,height));
+#ifdef CHEMISTRY
+    behind = recolor(behind, hue, stain) * (1.0 + 0.6*flash);
+    between = recolor(between, hue, stain) * (1.0 + 0.6*flash);
+    front = recolor(front, hue, 0.5*stain);
+#endif
     vec3 firelight = behind + between*0.97 + front*0.68;
     float scatter = dot(unwarped.rgb*visible,vec3(0.53,0.33,0.12));
+#ifdef CHEMISTRY
+    firelight += scatter*recolor(vec3(1.31,0.51,0.097), hue, 0.7*stain);
+#else
     firelight += scatter*vec3(1.31,0.51,0.097);
+#endif
     vec3 radiance = base + firelight * (1.0 - 0.68*base);
     // Gentle highlight rolloff retains detail in overlapping yellow cores.
     vec3 excess = max(radiance - 0.83, 0.0);
@@ -157,7 +190,12 @@ void main() {
             local += (swirl.xy + 0.38*fold.xy + 0.12*fine.xy)*vec2(0.21,0.14);
             vec2 st = 0.5 + local*vec2(1.12,-1.0)*(176.0/512.0);
             float stroke = textureLod(letter,st,2.55).r;
+#ifdef CHEMISTRY
+            // Blue and green flames have little red. Follow the brightest channel.
+            float burning = smoothstep(0.08,0.68,max(firelight.r,max(firelight.g,firelight.b)));
+#else
             float burning = smoothstep(0.08,0.68,firelight.r);
+#endif
             float trace = hidden.w*stroke*burning*(1.0+0.64*flicker);
             lightOut *= 1.0 - vec3(0.04,0.20,0.34)*trace;
         }

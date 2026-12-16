@@ -275,6 +275,183 @@ void Fire::advance() {
     project();
     driftSparks();
     shedCinders(previous);
+    if (!chemistry.empty() || dyeLeft || roomTint[3]>0 || !colored.empty()) advanceColors();
+}
+
+void Fire::setChemistry(const Chemistry& value) {
+    chemistry=value;
+    for (int k=0; k<Chemistry::kinds; ++k) {
+        if (chemistry.charges[k].serial==seen[k]) continue;
+        seen[k]=chemistry.charges[k].serial;
+        burst[k]=0;
+        handful[k]=true;
+    }
+}
+
+float Fire::colorRandom() { return float(colorRng() >> 8) * (1.0f / 16777216.0f); }
+
+void Fire::advanceColors() {
+    if (dye.empty()) {
+        dye.assign(count,{});
+        dyeNext.assign(count,{});
+    }
+    for (auto& b : burst) b+=float(step);
+    advectDye();
+    injectDye();
+    driftColors();
+    // The hearth reflects the average color on the coals. Ease it in and out.
+    float target[3]{}, weight=0, cover=0;
+    for (int k=0; k<Chemistry::kinds; ++k) {
+        float s=chemistry.strength(k);
+        const auto& kind=Chemistry::table[k];
+        for (int j=0; j<3; ++j) target[j]+=s*kind.weight*kind.hue[j];
+        weight+=s*kind.weight;
+        cover+=s;
+    }
+    cover=std::min(1.0f,cover);
+    for (int j=0; j<3 && weight>0; ++j) {
+        target[j]/=weight;
+        roomTint[j]=roomTint[3]<0.01f ? target[j] : mix(roomTint[j],target[j],0.03f);
+    }
+    roomTint[3]=mix(roomTint[3],cover,0.03f);
+    if (cover==0 && roomTint[3]<0.002f) roomTint[3]=0;
+}
+
+void Fire::advectDye() {
+    // Follow the same air as the gas. Without fresh chemicals, clear quickly.
+    const float keep=chemistry.empty() ? 0.94f : 0.996f;
+    float peak=0;
+    for (int y=0; y<height; ++y) {
+        for (int x=0; x<width; ++x) {
+            int i=y*width+x;
+            float sx=std::clamp(x-air[i].u,0.0f,width-1.001f);
+            float sy=std::clamp(y-air[i].v,0.0f,height-1.001f);
+            int j=int(sy)*width+int(sx);
+            float tx=sx-int(sx), ty=sy-int(sy);
+            auto lerp=[](const Dye& a,const Dye& b,float t) {
+                return Dye{mix(a.r,b.r,t),mix(a.g,b.g,t),mix(a.b,b.b,t),mix(a.a,b.a,t)};
+            };
+            Dye d=lerp(lerp(dye[j],dye[j+1],tx),lerp(dye[j+width],dye[j+width+1],tx),ty);
+            d={d.r*keep,d.g*keep,d.b*keep,d.a*keep};
+            peak=std::max(peak,d.a);
+            dyeNext[i]=d;
+        }
+    }
+    dye.swap(dyeNext);
+    dyeLeft=peak>0.004f;
+}
+
+void Fire::injectDye() {
+    // Each charge colors the gas rising from its part of the bed. More scoops
+    // cover more of the coals. A fresh throw flashes as the crystals catch.
+    struct Patch { float x, half, weight, flash; const float* hue; };
+    std::array<Patch,Chemistry::kinds> patches{};
+    int n=0;
+    for (int k=0; k<Chemistry::kinds; ++k) {
+        const auto& c=chemistry.charges[k];
+        if (c.scoops<=0) continue;
+        float s=chemistry.strength(k);
+        patches[n++]={c.x,float(240+180*c.scoops),s*Chemistry::table[k].weight,
+                      s*flare(burst[k]),Chemistry::table[k].hue};
+    }
+    float t=float(seconds());
+    for (int x=0; x<width; ++x) {
+        float px=(x+0.5f)*hearth::width/width;
+        float total=0, flash=0, share=0, color[3]{};
+        for (int k=0; k<n; ++k) {
+            const auto& p=patches[k];
+            float reach=1-ramp(0.55f,1.0f,std::abs(px-p.x)/p.half);
+            float w=p.weight*reach;
+            total+=w;
+            flash+=p.flash*reach;
+            // Where colors overlap, separate tongues alternate along the bed.
+            // The strongest color wins instead of blending into gray.
+            if (n>1) w*=0.55f+0.45f*std::sin(px*0.03f+2.4f*k+0.5f*t);
+            float d=w*w*w*w;
+            share+=d;
+            for (int j=0; j<3; ++j) color[j]+=d*p.hue[j];
+        }
+        float cover=0.5f*std::min(1.0f,total)+0.5f*std::min(1.0f,flash);
+        if (share>0) for (auto& v : color) v*=cover/share;
+        float source=std::max(stack.sourceHeight(0,px),stack.sourceHeight(1,px));
+        int top=std::min(height,int(source*height/hearth::height)+4);
+        for (int y=0; y<top; ++y) {
+            Dye& d=dye[y*width+x];
+            d={mix(d.r,color[0],0.08f),mix(d.g,color[1],0.08f),mix(d.b,color[2],0.08f),
+               mix(d.a,cover,0.08f)};
+        }
+    }
+}
+
+void Fire::driftColors() {
+    for (auto& c : colored) {
+        auto& s=c.spark;
+        if (s.cinder) {
+            // Crystals fall through the updraft like the sawdust.
+            s.vy-=0.12f;
+            s.x+=s.vx;
+            s.y+=s.vy;
+            if (s.y<=8) {
+                s.y=8;
+                s.vx*=0.35f;
+                s.vy=0;
+            }
+        } else {
+            Cell cell=sample(s.x,s.y);
+            s.vx=mix(s.vx,cell.u,0.075f)+0.065f*(colorRandom()-0.5f);
+            s.vy=mix(s.vy,cell.v*0.75f,0.045f)-0.015f;
+            s.x+=s.vx;
+            s.y+=s.vy;
+        }
+        s.life-=step;
+    }
+    colored.erase(std::remove_if(colored.begin(),colored.end(),[](const ColorSpark& c) {
+        return c.spark.life<=0 || c.spark.y>=height || c.spark.y<0;
+    }),colored.end());
+
+    constexpr size_t limit=48;
+    for (int k=0; k<Chemistry::kinds; ++k) {
+        const auto& charge=chemistry.charges[k];
+        float lx=charge.x*width/hearth::width;
+        if (handful[k]) {
+            handful[k]=false;
+            // A handful of crystals arcs into the coals before catching.
+            int count=int(6*sparkRate+colorRandom());
+            for (int i=0; i<count && colored.size()<limit; ++i) {
+                float life=0.2f+0.18f*colorRandom();
+                colored.push_back({{lx-26+12*colorRandom(),height*(0.5f+0.12f*colorRandom()),
+                    0.5f+1.6f*colorRandom(),-0.3f-0.9f*colorRandom(),life,life,
+                    0.75f+colorRandom(),true},k});
+            }
+        }
+        if (charge.scoops<=0) continue;
+        int count=burst[k]<1.6f ? int(2.6f*flare(burst[k])*sparkRate+colorRandom())
+                                : int(colorRandom()<0.03f*chemistry.strength(k)*sparkRate);
+        float spread=float(240+180*charge.scoops)*width/hearth::width;
+        for (int i=0; i<count && colored.size()<limit; ++i) {
+            float x=std::clamp(lx+(colorRandom()-0.5f)*spread,1.0f,width-2.0f);
+            float life=0.26f+0.65f*colorRandom();
+            float y=stack.sourceHeight(1,x*hearth::width/width)*height/hearth::height;
+            colored.push_back({{x,y,colorRandom()-0.5f,1.1f+1.9f*colorRandom(),life,life,
+                0.6f+1.4f*colorRandom()},k});
+        }
+    }
+}
+
+const std::uint8_t* Fire::tint() {
+    tintPixels.resize(count*4);
+    if (dye.empty()) {
+        std::fill(tintPixels.begin(),tintPixels.end(),0);
+        return tintPixels.data();
+    }
+    for (int i=0; i<count; ++i) {
+        const auto& d=dye[i];
+        tintPixels[4*i]=byte(d.r);
+        tintPixels[4*i+1]=byte(d.g);
+        tintPixels[4*i+2]=byte(d.b);
+        tintPixels[4*i+3]=byte(d.a);
+    }
+    return tintPixels.data();
 }
 
 const Fire::Pixels& Fire::texture() {

@@ -90,6 +90,8 @@ test: $(OUT)/test_fire $(OUT)/test_remote $(OUT)/test_lettering $(OUT)/test_audi
 smoke: $(PROGRAM)
 	$(TEST_ENV) $(PROGRAM) --snapshot $(OUT)/wide.png --size 1434x600 --frames 10
 	$(TEST_ENV) $(PROGRAM) --snapshot $(OUT)/scaled.png --size 1280x720 --max-width 960 --frames 30
+	$(TEST_ENV) $(PROGRAM) --snapshot $(OUT)/colors.png --size 1434x600 --frames 240 \
+	    --chemical copper:2 --chemical strontium:2 --chemical boron
 sanitize:
 	$(MAKE) CONFIG=sanitize test smoke
 clean:

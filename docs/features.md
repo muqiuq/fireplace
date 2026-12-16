@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md) · [Installation](../README.md#-installation) · [Development](development.md)
 
-- **Fire** · [Controls](#fire-controls) · [Wood and burn time](#wood-and-burn-time) · [HTTP endpoints](#http-endpoints) · [Home Assistant](#home-assistant) · [Keyboard shortcuts](#keyboard-controls)
+- **Fire** · [Controls](#fire-controls) · [Wood and burn time](#wood-and-burn-time) · [Flame colors](#flame-colors) · [HTTP endpoints](#http-endpoints) · [Home Assistant](#home-assistant) · [Keyboard shortcuts](#keyboard-controls)
 - **Audio** · [Fire sounds](#fire-sounds) · [Music](#music) · [Playlists](#playlists) · [yt-dlp downloads](#yt-dlp-downloads)
 - **Messages** · [Effects](#message-effects) · [Timing](#message-timing) · [Queue and privacy](#message-queue)
 - **Remote and display** · [Pairing](#pairing) · [Raspberry Pi startup](#raspberry-pi-startup) · [Raspberry Pi screen](#raspberry-pi-screen) · [Network and privacy](#network-and-privacy)
@@ -17,11 +17,11 @@ embers rise from the wood. Changes sync across paired devices. The fire controls
 
 **Fullscreen** switches between a window and the full display. The remote follows changes made with **F** or **F11**.
 
-| Action | Picture | Wood | Message timers | Crackle | Music |
-| --- | --- | --- | --- | --- | --- |
-| Pause the fire | Frozen fire | Held | Continue | Silent | Continues |
-| Switch the fire off | Black | Held | Held | Silent | Continues |
-| Switch the Pi screen off | Display in standby | Continues burning | Continue | Continues | Continues |
+| Action | Picture | Wood | Flame colors | Message timers | Crackle | Music |
+| --- | --- | --- | --- | --- | --- | --- |
+| Pause the fire | Frozen fire | Held | Held | Continue | Silent | Continues |
+| Switch the fire off | Black | Held | Held | Held | Silent | Continues |
+| Switch the Pi screen off | Display in standby | Continues burning | Continue burning | Continue | Continues | Continues |
 
 Screen standby leaves the fire in its current state. To save the remaining wood overnight, switch off the fire too.
 **Show PIN** and **W** still work with the fire off.
@@ -43,6 +43,30 @@ Once all the wood is gone, the hearth stays dark until you add another log.
 At five logs, the control changes to **Sawdust**. A handful of fine particles catches in the draft and the
 flames surge briefly. This adds no burn time. When a piece burns away, the next press adds wood again.
 
+### Flame colors
+
+Below the wood, choose a chemical and an amount, then tap **Throw in**. The crystals arc into the coals, flash
+and color the flames rising from that part of the bed.
+
+| Chemical | Flame color |
+| --- | --- |
+| Strontium chloride | Crimson |
+| Table salt | Bright yellow |
+| Boric acid | Green |
+| Copper chloride | Blue |
+| Potassium chloride | Lilac |
+
+Each scoop colors the fire for about 2 minutes at normal intensity and speed. The coals hold 5 scoops of all
+chemicals together, so a full load lasts about 10 minutes. Higher intensity or speed burns them faster. More scoops
+color a wider part of the fire. Different chemicals land in different places and rise as separate colored tongues.
+Each color fades out over its last 30 seconds. A partly burned scoop keeps its place until it’s gone.
+
+**Clean up** removes every chemical. The flames return to their natural color within a few seconds, and the wood
+stays as it is. Pausing or switching off the fire holds the remaining chemicals. Throwing in chemicals resumes a
+paused fire. They burn away with the last of the wood, and restarting Fireplace clears them.
+
+Fireplace only simulates these colors. Don’t throw chemicals into a real fire.
+
 <a id="external-button"></a>
 ### HTTP endpoints
 
@@ -63,6 +87,7 @@ flames surge briefly. This adds no burn time. When a piece burns away, the next 
 | Music volume | `/button/music-volume/<token>/35` | Sets music volume to 35%. Replace the last number with any integer from 0 to 100. Crackle volume stays unchanged. |
 | Screen on | `/button/screen-on/<token>` | Wakes all Raspberry Pi displays. |
 | Screen off | `/button/screen-off/<token>` | Puts Raspberry Pi displays in standby. Fire and music continue. |
+| Clean up colors | `/button/chemicals-clear/<token>` | Removes all chemicals. The flames return to their natural color within seconds. |
 
 Screen requests return HTTP 202 while the Pi applies the change. The next scheduled switch still takes effect.
 Add log returns HTTP 200 with the effect and log count, such as `{"effect":"log","logs":5}`. Other successful
@@ -104,6 +129,7 @@ its on and off URLs. Screen controls appear only on Raspberry Pi.
 | `switch.fireplace_fire` | Fire power |
 | `button.fireplace_music_next` | Next track |
 | `button.fireplace_fire_add_log` | Add a log |
+| `button.fireplace_chemicals_clear` | Clean up flame colors |
 | `number.fireplace_music_volume` | Music volume from 0 to 100% |
 
 The switches and volume control are optimistic. They show the last setting sent by Home Assistant.
@@ -118,10 +144,13 @@ contain access tokens. Replace it and restart Home Assistant after changing an e
 | **F** or **F11** | Toggle fullscreen |
 | **↑** or **↓** | Raise or lower the heat |
 | **Space** | Pause or resume the fire |
+| **1**–**5** | Throw one scoop of strontium, table salt, boric acid, copper or potassium into the fire |
+| **C** | Clean up the flame colors |
 | **R** | Reload the fragment shader and keep the last working shader if compilation fails |
 | **Esc** or **Q** | Quit Fireplace |
 
-Use `--heat 0.5` for a low burn or `--heat 1.4` for a vigorous fire. Run the executable with `--help` for all options.
+Use `--heat 0.5` for a low burn or `--heat 1.4` for a vigorous fire. `--chemical copper:3` starts with three scoops
+of copper chloride. Run the executable with `--help` for all options.
 
 ## Audio
 

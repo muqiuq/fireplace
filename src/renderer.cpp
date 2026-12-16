@@ -52,6 +52,21 @@ void main() {
     color = vec4((vec3(1.0,0.59,0.16)*core + vec3(0.55,0.11,0.008)*halo*halo)*abs(local.z)*tint,1.0);
 }
 )";
+// Falling crystals keep their own color. Burning grains take on the flame color.
+constexpr auto colorSparkFragment = R"(
+in vec3 local;
+out vec4 color;
+uniform vec3 hue;
+uniform vec3 dust;
+void main() {
+    float r2 = dot(local.xy,local.xy);
+    float core = max(0.0,1.0 - 3.0*r2);
+    float halo = max(0.0,1.0 - r2);
+    vec3 hot = local.z<0.0 ? dust*0.8 : mix(vec3(1.0),hue,0.55);
+    color = vec4((hot*core + hue*0.5*halo*halo)*abs(local.z),1.0);
+}
+)";
+constexpr auto chemistryDefine = "#define CHEMISTRY\n";
 
 std::string readFile(const std::string& path) {
     std::ifstream file(path);
@@ -59,10 +74,10 @@ std::string readFile(const std::string& path) {
     return {std::istreambuf_iterator<char>(file), {}};
 }
 
-GLuint compile(GLenum type, const char* source) {
-    const char* parts[] = {version, source};
+GLuint compile(GLenum type, const char* source, const char* defines) {
+    const char* parts[] = {version, defines, source};
     GLuint shader = glCreateShader(type);
-    glShaderSource(shader, 2, parts, nullptr);
+    glShaderSource(shader, 3, parts, nullptr);
     glCompileShader(shader);
     GLint ok;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
@@ -75,11 +90,11 @@ GLuint compile(GLenum type, const char* source) {
     return shader;
 }
 
-GLuint linkProgram(const char* vertex, const char* fragment) {
+GLuint linkProgram(const char* vertex, const char* fragment, const char* defines="") {
     GLuint prog = glCreateProgram();
     try {
         for (auto type : {GL_VERTEX_SHADER, GL_FRAGMENT_SHADER}) {
-            auto shader = compile(type, type == GL_VERTEX_SHADER ? vertex : fragment);
+            auto shader = compile(type, type == GL_VERTEX_SHADER ? vertex : fragment, defines);
             glAttachShader(prog, shader);
             glDeleteShader(shader);
         }
@@ -178,6 +193,8 @@ Renderer::Renderer(const std::string& assetPath) : assets(assetPath) {
     glGenerateMipmap(GL_TEXTURE_2D);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
     allocate(textures[1],Fire::width,Fire::height,nullptr);
+    glGenTextures(1,&tintTexture);
+    allocate(tintTexture,Fire::width,Fire::height,nullptr);
     makeNoise(textures[2]);
     labelProgram = linkProgram(vertexSource,readFile(assets+"lettering.frag").c_str());
     glUseProgram(labelProgram);
@@ -185,18 +202,22 @@ Renderer::Renderer(const std::string& assetPath) : assets(assetPath) {
     glUniform1i(glGetUniformLocation(labelProgram,"glyph"),4);
     glUniform1i(glGetUniformLocation(labelProgram,"noiseMap"),2);
     sparkProgram = linkProgram(sparkVertex,sparkFragment);
+    colorSparkProgram = linkProgram(sparkVertex,colorSparkFragment);
     reload();
 }
 
 Renderer::~Renderer() {
     glDeleteProgram(program);
+    glDeleteProgram(chemistryProgram);
     glDeleteProgram(sparkProgram);
+    glDeleteProgram(colorSparkProgram);
     glDeleteProgram(labelProgram);
     glDeleteTextures(1,&note.texture);
     glDeleteTextures(1,&embers.texture);
     glDeleteTextures(1,&smoke.texture);
     glDeleteTextures(1,&pairing.texture);
     glDeleteTextures(4,textures);
+    glDeleteTextures(1,&tintTexture);
     glDeleteTextures(1,&target);
     glDeleteFramebuffers(1,&framebuffer);
     glDeleteBuffers(1,&buffer);
@@ -204,15 +225,31 @@ Renderer::~Renderer() {
 }
 
 void Renderer::reload() {
-    GLuint fresh = linkProgram(vertexSource,readFile(assets+"fire.frag").c_str());
+    // Without chemicals the preprocessor removes every color change, so the
+    // regular program is the same shader as before. Keep both if either fails.
+    auto source = readFile(assets+"fire.frag");
+    GLuint fresh = linkProgram(vertexSource,source.c_str());
+    GLuint colored;
+    try { colored = linkProgram(vertexSource,source.c_str(),chemistryDefine); }
+    catch (...) {
+        glDeleteProgram(fresh);
+        throw;
+    }
     glDeleteProgram(program);
+    glDeleteProgram(chemistryProgram);
     program = fresh;
+    chemistryProgram = colored;
+    for (GLuint p : {chemistryProgram, program}) {
+        glUseProgram(p);
+        glUniform1i(glGetUniformLocation(p,"hearth"),0);
+        glUniform1i(glGetUniformLocation(p,"field"),1);
+        glUniform1i(glGetUniformLocation(p,"noiseMap"),2);
+        glUniform1i(glGetUniformLocation(p,"wood"),3);
+        glUniform1i(glGetUniformLocation(p,"letter"),4);
+    }
+    glUseProgram(chemistryProgram);
+    glUniform1i(glGetUniformLocation(chemistryProgram,"tint"),5);
     glUseProgram(program);
-    glUniform1i(glGetUniformLocation(program,"hearth"),0);
-    glUniform1i(glGetUniformLocation(program,"field"),1);
-    glUniform1i(glGetUniformLocation(program,"noiseMap"),2);
-    glUniform1i(glGetUniformLocation(program,"wood"),3);
-    glUniform1i(glGetUniformLocation(program,"letter"),4);
 }
 
 void Renderer::resizeTarget(int w, int h) {
@@ -240,14 +277,15 @@ void Renderer::draw(Fire& fire, int width, int height, int limit, const DisplayS
     if (w<width) resizeTarget(w,h);
     else glBindFramebuffer(GL_FRAMEBUFFER,0);
     glViewport(0,0,w,h);
-    glUseProgram(program);
+    active = fire.tinted() ? chemistryProgram : program;
+    glUseProgram(active);
     float ratio = float(width)/height/hearth::aspect;
     float sx = std::min(1.0f,ratio), sy = std::min(1.0f,1.0f/ratio);
-    glUniform2f(glGetUniformLocation(program,"crop"),sx,sy);
-    glUniform1f(glGetUniformLocation(program,"time"),float(std::fmod(fire.seconds(),256.0)));
-    glUniform1f(glGetUniformLocation(program,"heat"),fire.heat());
-    glUniform1f(glGetUniformLocation(program,"burnPhase"),float(std::fmod(fire.burnSeconds()/512,1.0)));
-    glUniform1f(glGetUniformLocation(program,"brightness"),state.brightness*0.01f*std::min(1.f,state.burn.level()*8));
+    glUniform2f(glGetUniformLocation(active,"crop"),sx,sy);
+    glUniform1f(glGetUniformLocation(active,"time"),float(std::fmod(fire.seconds(),256.0)));
+    glUniform1f(glGetUniformLocation(active,"heat"),fire.heat());
+    glUniform1f(glGetUniformLocation(active,"burnPhase"),float(std::fmod(fire.burnSeconds()/512,1.0)));
+    glUniform1f(glGetUniformLocation(active,"brightness"),state.brightness*0.01f*std::min(1.f,state.burn.level()*8));
     float poses[4*Burn::capacity], surfaces[4*Burn::capacity];
     for (int i=0; i<Burn::capacity; ++i) {
         const auto& log = fire.wood().logs[i];
@@ -260,9 +298,9 @@ void Renderer::draw(Fire& fire, int width, int height, int limit, const DisplayS
         surfaces[4*i+2] = log.atlasY;
         surfaces[4*i+3] = log.age;
     }
-    glUniform1f(glGetUniformLocation(program,"texelScale"),hearth::height*sy/h);
-    glUniform4fv(glGetUniformLocation(program,"poses[0]"),Burn::capacity,poses);
-    glUniform4fv(glGetUniformLocation(program,"surfaces[0]"),Burn::capacity,surfaces);
+    glUniform1f(glGetUniformLocation(active,"texelScale"),hearth::height*sy/h);
+    glUniform4fv(glGetUniformLocation(active,"poses[0]"),Burn::capacity,poses);
+    glUniform4fv(glGetUniformLocation(active,"surfaces[0]"),Burn::capacity,surfaces);
     for (int i=0; i<4; ++i) {
         glActiveTexture(GL_TEXTURE0+i);
         glBindTexture(GL_TEXTURE_2D,textures[i]);
@@ -271,9 +309,18 @@ void Renderer::draw(Fire& fire, int width, int height, int limit, const DisplayS
     const auto& field=fire.texture();
     glTexSubImage2D(GL_TEXTURE_2D,0,0,0,Fire::width,Fire::height,GL_RGBA,GL_UNSIGNED_BYTE,
                     field.data());
+    if (active==chemistryProgram) {
+        const auto& light=fire.tintLight();
+        glUniform4f(glGetUniformLocation(active,"tintLight"),light[0],light[1],light[2],light[3]);
+        glActiveTexture(GL_TEXTURE5);
+        glBindTexture(GL_TEXTURE_2D,tintTexture);
+        glTexSubImage2D(GL_TEXTURE_2D,0,0,0,Fire::width,Fire::height,GL_RGBA,GL_UNSIGNED_BYTE,
+                        fire.tint());
+    }
     bindFlame(state.flames,field,fire.wood(),sx,sy);
     glDrawArrays(GL_TRIANGLES,0,3);
     drawSparks(fire,sx,sy);
+    drawColorSparks(fire,sx,sy);
     auto caption=[&](Label& label,const Caption& text,Effect effect,float y) {
         float fade=std::min({1.0f,text.elapsed*3.0f,text.remaining*2.0f});
         drawLabel(label,text.message,effect,y,text.elapsed,fade,w,h);
@@ -291,7 +338,7 @@ void Renderer::draw(Fire& fire, int width, int height, int limit, const DisplayS
 
 void Renderer::bindFlame(const Caption& state,const Fire::Pixels& field,
                          const hearth::Stack& stack,float sx,float sy) {
-    GLint location=glGetUniformLocation(program,"hidden");
+    GLint location=glGetUniformLocation(active,"hidden");
     glUniform4f(location,0,0,0,0);
     if (state.message.empty()) {
         if (!sequence.empty()) {
@@ -393,31 +440,58 @@ void Renderer::drawLabel(Label& label,const std::string& text,Effect effect,
     glDisable(GL_BLEND);
 }
 
+namespace {
+struct SparkVertex { float x,y,u,v,glow; };
+
+// Two triangles stretched along the spark's velocity.
+void streak(const Spark& s, float sx, float sy, SparkVertex* vertices, int& n) {
+    float vx = s.vx * hearth::width / Fire::width;
+    float vy = s.vy * hearth::height / Fire::height;
+    float speed = std::sqrt(vx*vx + vy*vy + 0.001f);
+    float glow = std::min(1.0f, s.life*2.5f) * (0.85f + 0.28f*std::sin(s.life*29.0f));
+    if (s.cinder) {
+        // Negative intensity selects the cooler tint. Keep a stationary
+        // fragment visible after its velocity drops to zero.
+        glow=-0.72f*s.life/s.lifetime;
+        if (speed<0.1f) { vx=0.1f; vy=0; speed=0.1f; }
+    }
+    auto add = [&](float u,float v) {
+        float along = v * (s.size*2.0f + speed*0.47f)/speed;
+        float across = u * s.size*1.8f/speed;
+        float x = s.x/Fire::width + (along*vx + across*vy)/hearth::width;
+        float y = s.y/Fire::height + (along*vy - across*vx)/hearth::height;
+        vertices[n++] = {(x*2-1)/sx,(y*2-1)/sy,u,v,glow};
+    };
+    add(-1,-1); add(1,-1); add(-1,1);
+    add(-1,1); add(1,-1); add(1,1);
+}
+} // namespace
+
+void Renderer::drawColorSparks(const Fire& fire, float sx, float sy) {
+    if (fire.colorSparks().empty()) return;
+    std::array<SparkVertex,48*6> vertices;
+    glUseProgram(colorSparkProgram);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE,GL_ONE);
+    for (int k=0; k<Chemistry::kinds; ++k) {
+        int n = 0;
+        for (const auto& c : fire.colorSparks())
+            if (c.kind==k && n<int(vertices.size())) streak(c.spark,sx,sy,vertices.data(),n);
+        if (n==0) continue;
+        const auto& kind = Chemistry::table[k];
+        glUniform3fv(glGetUniformLocation(colorSparkProgram,"hue"),1,kind.hue);
+        glUniform3fv(glGetUniformLocation(colorSparkProgram,"dust"),1,kind.powder);
+        glBufferData(GL_ARRAY_BUFFER,n*sizeof(SparkVertex),vertices.data(),GL_STREAM_DRAW);
+        glDrawArrays(GL_TRIANGLES,0,n);
+    }
+    glDisable(GL_BLEND);
+}
+
 void Renderer::drawSparks(const Fire& fire, float sx, float sy) {
-    struct Vertex { float x,y,u,v,glow; };
+    using Vertex = SparkVertex;
     std::array<Vertex,128*6> vertices;
     int n = 0;
-    for (const auto& s : fire.sparks()) {
-        float vx = s.vx * hearth::width / Fire::width;
-        float vy = s.vy * hearth::height / Fire::height;
-        float speed = std::sqrt(vx*vx + vy*vy + 0.001f);
-        float glow = std::min(1.0f, s.life*2.5f) * (0.85f + 0.28f*std::sin(s.life*29.0f));
-        if (s.cinder) {
-            // Negative intensity selects the cooler tint. Keep a stationary
-            // fragment visible after its velocity drops to zero.
-            glow=-0.72f*s.life/s.lifetime;
-            if (speed<0.1f) { vx=0.1f; vy=0; speed=0.1f; }
-        }
-        auto add = [&](float u,float v) {
-            float along = v * (s.size*2.0f + speed*0.47f)/speed;
-            float across = u * s.size*1.8f/speed;
-            float x = s.x/Fire::width + (along*vx + across*vy)/hearth::width;
-            float y = s.y/Fire::height + (along*vy - across*vx)/hearth::height;
-            vertices[n++] = {(x*2-1)/sx,(y*2-1)/sy,u,v,glow};
-        };
-        add(-1,-1); add(1,-1); add(-1,1);
-        add(-1,1); add(1,-1); add(1,1);
-    }
+    for (const auto& s : fire.sparks()) streak(s,sx,sy,vertices.data(),n);
     if (n==0) return;
     glUseProgram(sparkProgram);
     glEnable(GL_BLEND);

@@ -358,6 +358,8 @@ int main(int argc, char**) {
     check(list()->status==401 && post("manage","id=1&action=pause")->status==401,"message access");
     check(client.Post("/api/pin","","application/x-www-form-urlencoded")->status==403,"missing request header");
     check(state()->status==401 && post("settings","name=heat&value=130")->status==401,"unauthorized settings");
+    check(post("chemicals","action=add&chemical=copper&scoops=1")->status==401 &&
+          post("chemicals","action=clear")->status==401 && remote.state().chemistry.empty(),"unauthorized chemicals");
     check(post("message","text=test&effect=flames&seconds=1")->status==401,"unauthorized message");
     check(post("screen","action=power&value=0")->status==401,"screen authorization");
     for (auto action:{"list","show","rotate","revoke","export","export&create=1"})
@@ -422,6 +424,37 @@ int main(int argc, char**) {
     check(fuel==remote.state().burn.fuel && setting("power",1)==204,"saved wood");
     check(setting("addWood",1)==204 && remote.state().burn.count()==5 && setting("manual",0)==204,"add log");
     check(post("add-log")->body==R"({"effect":"sawdust","logs":5})","GUI overflow");
+    check(post("chemicals","action=add&chemical=gold&scoops=1")->status==400 &&
+          post("chemicals","action=add&chemical=copper&scoops=6")->status==400 &&
+          post("chemicals","action=add&chemical=copper")->status==400 &&
+          post("chemicals","action=mix")->status==400 && remote.state().chemistry.empty(),"chemical validation");
+    check(setting("paused",1)==204,"pause before throwing");
+    check(post("chemicals","action=add&chemical=copper&scoops=3")->body==
+          R"({"chemical":"copper","added":3,"load":3,"capacity":5})" && !remote.state().paused,
+          "throw copper and resume");
+    check(post("chemicals","action=add&chemical=strontium&scoops=4")->body==
+          R"({"chemical":"strontium","added":2,"load":5,"capacity":5})","fill the coals");
+    check(post("chemicals","action=add&chemical=boron&scoops=1")->status==409,"coals full");
+    auto colors=list()->body;
+    check(colors.find(R"("chemicals":{"capacity":5,"load":5,"items":[{"name":"strontium","scoops":2,"seconds":)")
+              !=std::string::npos && colors.find(R"({"name":"copper","scoops":3,"seconds":)")!=std::string::npos &&
+          state()->body.find(R"("chemicals":{"capacity":5,"load":5,)")!=std::string::npos,"chemicals in status");
+    check(setting("paused",1)==204,"pause colors");
+    auto held=remote.state().chemistry.charges[3].scoops;
+    std::this_thread::sleep_for(30ms);
+    check(remote.state().chemistry.charges[3].scoops==held && setting("power",0)==204,"pause holds the colors");
+    std::this_thread::sleep_for(30ms);
+    check(remote.state().chemistry.charges[3].scoops==held &&
+          post("chemicals","action=add&chemical=copper&scoops=1")->status==409 && remote.addChemical(3)==0,
+          "fire off holds the colors and refuses more");
+    check(setting("power",1)==204 && setting("paused",0)==204,"relight colors");
+    std::this_thread::sleep_for(30ms);
+    check(remote.state().chemistry.charges[3].scoops<held,"colors burn with the fire");
+    check(post("chemicals","action=clear")->status==204 && remote.state().chemistry.empty() &&
+          post("chemicals","action=clear")->status==204,"clean up");
+    check(remote.addChemical(1)==1 && !remote.state().chemistry.empty(),"keyboard throw");
+    remote.clearChemicals();
+    check(remote.state().chemistry.empty() && remote.state().burn.count()==5,"keyboard clean up keeps the wood");
     auto endpoint=[&](std::string control,std::string action="show") {
         auto response=post("button","control="+control+"&action="+action);
         auto prefix="{\"url\":\""+remote.address();
@@ -429,6 +462,10 @@ int main(int argc, char**) {
               "get scoped URL");
         return response->body.substr(prefix.size(),response->body.size()-prefix.size()-2);
     };
+    auto cleanColors=endpoint("chemicals-clear");
+    check(post("chemicals","action=add&chemical=sodium&scoops=2")->status==200 && client.Get(cleanColors+"/1")->status==400 &&
+          client.Get(cleanColors)->status==204 && remote.state().chemistry.empty() && client.Post(cleanColors)->status==204,
+          "clean up by URL");
     check(post("button","action=show&control=unknown")->status==400 &&
           post("button","action=revoke&control=../button")->status==400,"only defined actions");
     check(post("button","action=list")->body.find(R"("fire-on":0)")!=std::string::npos,"URLs start disabled");

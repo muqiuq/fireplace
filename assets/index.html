@@ -70,6 +70,32 @@
             <button id="addWood" class="outline">+ Add log</button>
           </div>
         </div>
+        <div id="chemistry" hidden>
+          <div class="row">
+            <h2 id="chemTitle">Flame colors</h2>
+            <span class="muted" id="chemLoad"></span>
+          </div>
+          <fieldset aria-labelledby="chemTitle">
+            <div class="chems">
+              <label><input type="radio" name="chemical" value="strontium" checked><i class="chem-strontium" aria-hidden="true"></i>Strontium</label>
+              <label><input type="radio" name="chemical" value="sodium"><i class="chem-sodium" aria-hidden="true"></i>Table salt</label>
+              <label><input type="radio" name="chemical" value="boron"><i class="chem-boron" aria-hidden="true"></i>Boric acid</label>
+              <label><input type="radio" name="chemical" value="copper"><i class="chem-copper" aria-hidden="true"></i>Copper</label>
+              <label><input type="radio" name="chemical" value="potassium"><i class="chem-potassium" aria-hidden="true"></i>Potassium</label>
+            </div>
+          </fieldset>
+          <div class="row" id="chemAdd">
+            <select id="scoops" aria-label="Amount">
+              <option value="1">1 scoop · 2 min</option><option value="2">2 scoops · 4 min</option>
+              <option value="3">3 scoops · 6 min</option><option value="4">4 scoops · 8 min</option>
+              <option value="5">5 scoops · 10 min</option>
+            </select>
+            <button id="throwChemical" class="outline">+ Throw in</button>
+          </div>
+          <div class="muted" id="chemHint" role="status"></div>
+          <ul id="chemList"></ul>
+          <button id="cleanUp" class="outline" hidden>Clean up</button>
+        </div>
         <button id="openEndpoints" aria-haspopup="dialog" aria-controls="endpointDialog">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 14 4-4M8 11l-3 3a4 4 0 0 0 6 6l3-3M16 13l3-3a4 4 0 0 0-6-6l-3 3"/></svg>
           HTTP endpoints
