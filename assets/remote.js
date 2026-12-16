@@ -49,8 +49,8 @@ function paired(ready) {
     resetSource();
     for (const id of ['nextList','jobs','items','tools']) $(id).replaceChildren();
     $('uploadStatus').textContent = $('ytdlpMessage').textContent = $('videoUrl').value = '';
-    $('buttonSetup').open = false;
-    $('buttonUrl').value = '';
+    $('endpointDialog').close();
+    collapseEndpoint();
     updates.clear();
     $('login').hidden = true;
     $('show').className = 'primary';
@@ -285,6 +285,7 @@ async function setValue(name,value) {
 }
 
 const icons = {
+  display:'M4 4h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM12 16v4m-4 0h8',
   crackle:'M3 12h1m3-4v8m5-13v18m5-15v12m4-8v4',
   volume:'M3 9h4l5-4v14l-5-4H3ZM16 9a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12',
   heat:'M12 2c0 5-7 8-7 13a7 7 0 1 0 14 0c0-3-1-6-4-8 1 3-1 4-1 4s1-5-2-9Z',
@@ -429,30 +430,248 @@ $('addWood').onclick = async () => {
   finally { --pending; $('addWood').disabled = false; refresh(); }
 };
 
-let buttonRequest=0;
-async function buttonUrl(action) {
-  const id=++buttonRequest;
-  const field=$('buttonUrl');
-  field.value='';
-  field.hidden=$('copyButton').disabled=$('renewButton').disabled=true;
-  $('buttonInfo').textContent='';
-  if (!$('buttonSetup').open) return;
-  try {
-    const data=await request('button',{action});
-    if (id!==buttonRequest || !connection) return;
-    field.value=data.url;
-    field.hidden=$('copyButton').disabled=false;
-    if (action==='rotate') $('buttonInfo').textContent='Old URL disabled. Update your button.';
-  } catch (e) {
-    if (id===buttonRequest) $('buttonInfo').textContent='Could not load the URL. Check storage permissions and reconnect.';
-  } finally { if (id===buttonRequest) $('renewButton').disabled=false; }
+// The list contains only availability and enabled flags. Fetch a private URL
+// only when requested and discard it when the row or window closes.
+const endpointGroups = [
+  ['Fire','heat',[
+    ['add-log','Add log','At five logs, another press adds sawdust.'],
+    ['fire-on','Fire on','Resume the fire. If the hearth is empty, add a log first.'],
+    ['fire-off','Fire off','Keep the remaining wood for later. Music continues.']
+  ]],
+  ['Music','volume',[
+    ['music-on','Music on','Play or resume the current selection.'],
+    ['music-off','Music off','Stop playback and return to the start of the track.'],
+    ['music-next','Next track','Advance in the current playback order.'],
+    ['music-volume','Music volume','Change the last number in the URL to any whole percentage from 0 to 100.']
+  ]],
+  ['Screen','display',[
+    ['screen-on','Screen on','Wake all displays until the next scheduled change.'],
+    ['screen-off','Screen off','Put all displays in standby. The fire and music continue.']
+  ]]
+];
+const endpointErrors = {500:'Can’t access the URL. Check storage permissions on the fireplace.',
+  503:'This action is unavailable on this device.'};
+let endpointRequest=0, endpointRow=null, endpointUrl='';
+function collapseEndpoint() {
+  ++endpointRequest;
+  if (endpointRow) {
+    endpointRow.setAttribute('aria-expanded','false');
+    endpointRow.querySelector('span').textContent=endpointRow.dataset.label;
+  }
+  endpointRow=null;
+  endpointUrl=$('buttonUrl').value=$('buttonInfo').textContent='';
+  $('endpointDetail').hidden=true;
+  $('endpointDialog').append($('endpointDetail'));
+  $('haToggle').setAttribute('aria-expanded','false');
+  $('haBody').hidden=true;
+  $('haYaml').value=$('haStatus').textContent='';
 }
-$('buttonSetup').ontoggle = () => buttonUrl('show');
-$('renewButton').onclick = () => {
-  if (window.confirm('Disable the current URL? Any button using it will need the new URL.')) buttonUrl('rotate');
+
+function homeAssistantPackage(urls) {
+  const lines=[
+    '# Home Assistant package. Save as packages/fireplace.yaml and keep these URLs private.',
+    '# In configuration.yaml, merge the following into your Home Assistant configuration:',
+    '# homeassistant:',
+    '#   packages: !include_dir_named packages',
+    '# GET is the default. For POST, add method: post beside the relevant url.',
+    '',
+    'rest_command:'
+  ];
+  const command=key=>'fireplace_'+(key==='add-log' ? 'fire_add_log' : key.replaceAll('-','_'));
+  for (const key of ['screen-on','screen-off','music-on','music-off','music-next','music-volume',
+                     'fire-on','fire-off','add-log']) {
+    if (!urls[key]) continue;
+    const url=key==='music-volume'
+      ? urls[key].replace(/\d+$/, '{{ [[volume | int, 0] | max, 100] | min }}') : urls[key];
+    lines.push('  '+command(key)+':','    url: '+JSON.stringify(url));
+  }
+
+  // A partially enabled pair still exposes its REST command, but no broken switch.
+  let group='';
+  function entity(type,key,name,icon) {
+    if (!group) lines.push('','template:');
+    if (group!==type) lines.push('  - '+type+':');
+    group=type;
+    const id=command(key);
+    lines.push('      - name: Fireplace '+name,'        unique_id: '+id,
+      '        default_entity_id: '+type+'.'+id,'        icon: mdi:'+icon);
+  }
+  function action(field,key) {
+    lines.push('        '+field+':','          - action: rest_command.'+command(key));
+  }
+  for (const [key,name,icon] of [['screen','Screen','monitor'],['music','Music','music'],['fire','Fire','fireplace']]) {
+    if (!urls[key+'-on'] || !urls[key+'-off']) continue;
+    entity('switch',key,name,icon);
+    lines.push('        optimistic: true');
+    action('turn_on',key+'-on');
+    action('turn_off',key+'-off');
+  }
+  for (const [key,name,icon] of [['music-next','Next Track','skip-next'],['add-log','Add Log','tree']]) {
+    if (!urls[key]) continue;
+    entity('button',key,name,icon);
+    action('press',key);
+  }
+  if (urls['music-volume']) {
+    entity('number','music-volume','Music Volume','volume-high');
+    lines.push('        min: 0','        max: 100','        step: 1',"        unit_of_measurement: '%'",
+      '        optimistic: true');
+    action('set_value','music-volume');
+    lines.push('            data:',"              volume: '{{ value | int }}'");
+  }
+  return lines.join('\n')+'\n';
+}
+
+async function loadHomeAssistant(create) {
+  const id=++endpointRequest;
+  $('haToggle').setAttribute('aria-expanded','true');
+  $('haBody').hidden=false;
+  $('haExport').hidden=$('haCreate').hidden=true;
+  $('haYaml').value=$('haStatus').textContent='';
+  $('haSummary').textContent='Preparing package…';
+  try {
+    const urls=await request('button',{action:'export',create:Number(create)},endpointErrors);
+    if (id!==endpointRequest || !$('endpointDialog').open) return;
+    const available=Object.values(urls).filter(url=>url!==null);
+    const count=available.filter(Boolean).length;
+    for (const row of $('endpointList').querySelectorAll('.endpointRow')) {
+      row.querySelector('span').textContent=row.dataset.label=urls[row.dataset.control] ? 'Show URL' : 'Create URL';
+    }
+    $('haSummary').textContent=count===0
+      ? 'Create URLs to download a package with switches, buttons and a volume control. Choose individual actions below or enable all available commands.'
+      : count+' of '+available.length+' commands included. Keep the package private.'+
+        (count<available.length ? ' Switches need both on and off URLs. Creating missing URLs enables all available commands.' : '');
+    $('haCreate').hidden=count===available.length;
+    if (count) {
+      $('haExport').hidden=false;
+      $('haYaml').value=homeAssistantPackage(urls);
+      $('haYaml').scrollTop=$('haYaml').scrollLeft=0;
+      if (available.some(url=>url && url.startsWith('http://127.0.0.1:')))
+        $('haStatus').textContent='These URLs only work on this computer. For another device, start Fireplace without --local-only.';
+    }
+  } catch (e) {
+    if (id===endpointRequest) $('haSummary').textContent=e.message;
+  }
+}
+$('haToggle').onclick=()=>{
+  const closing=!$('haBody').hidden;
+  collapseEndpoint();
+  if (!closing) loadHomeAssistant(false);
 };
-$('copyButton').onclick = async () => {
-  const field=$('buttonUrl');
+$('haCreate').onclick=()=>loadHomeAssistant(true);
+$('haDownload').onclick=()=>{
+  const link=document.createElement('a');
+  link.download='fireplace.yaml';
+  link.href=URL.createObjectURL(new Blob([$('haYaml').value],{type:'application/yaml'}));
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+};
+
+function showEndpointUrl() {
+  const percent=$('endpointPercent');
+  const volume=endpointRow?.dataset.control==='music-volume';
+  const valid=!volume || percent.checkValidity();
+  $('buttonUrl').value=!valid ? '' : volume ? endpointUrl.replace(/\d+$/,String(percent.valueAsNumber)) : endpointUrl;
+  $('copyButton').disabled=!valid;
+  $('buttonInfo').textContent=valid ? '' : 'Enter a whole number from 0 to 100.';
+}
+$('endpointPercent').oninput=showEndpointUrl;
+
+async function manageEndpoint(row,action) {
+  const control=row.dataset.control;
+  const id=++endpointRequest;
+  const detail=$('endpointDetail');
+  $('buttonInfo').textContent='Working…';
+  detail.querySelectorAll('button').forEach(b=>b.disabled=true);
+  try {
+    const data=await request('button',{action,control},endpointErrors);
+    if (id!==endpointRequest || !$('endpointDialog').open) return;
+    if (action==='revoke') {
+      row.dataset.label='Create URL';
+      collapseEndpoint();
+      row.focus();
+      return;
+    }
+    row.dataset.label='Show URL';
+    endpointUrl=data.url;
+    $('endpointLevel').hidden=control!=='music-volume';
+    if (action==='show') $('endpointPercent').value=music?.volume ?? 50;
+    detail.querySelectorAll('button').forEach(b=>b.disabled=false);
+    showEndpointUrl();
+    if (action==='rotate') $('buttonInfo').textContent='Old URL disabled. Update your button.';
+    detail.scrollIntoView({block:'nearest'});
+  } catch (e) {
+    if (id!==endpointRequest) return;
+    $('buttonInfo').textContent=e.message;
+    detail.scrollIntoView({block:'nearest'});
+  }
+}
+
+function endpointButton([control,title,hint],enabled) {
+  const row=document.createElement('button');
+  row.className='endpointRow';
+  row.dataset.control=control;
+  row.setAttribute('aria-expanded','false');
+  row.setAttribute('aria-controls','endpointDetail');
+  const state=document.createElement('span');
+  state.textContent=row.dataset.label=enabled ? 'Show URL' : 'Create URL';
+  row.append(title,state);
+  row.insertAdjacentHTML('beforeend',icon('down'));
+  row.onclick=()=>{
+    const closing=endpointRow===row;
+    collapseEndpoint();
+    if (closing) return;
+    endpointRow=row;
+    row.setAttribute('aria-expanded','true');
+    state.textContent='Hide';
+    $('endpointHint').textContent=hint;
+    $('endpointLevel').hidden=true;
+    row.after($('endpointDetail'));
+    $('endpointDetail').hidden=false;
+    manageEndpoint(row,'show');
+  };
+  return row;
+}
+
+$('openEndpoints').onclick=async()=>{
+  collapseEndpoint();
+  const id=endpointRequest;
+  const list=$('endpointList');
+  list.replaceChildren();
+  $('haPanel').hidden=true;
+  $('endpointStatus').textContent='Loading…';
+  $('endpointDialog').showModal();
+  $('endpointDialog').scrollTop=0;
+  try {
+    const state=await request('button',{action:'list'},endpointErrors);
+    if (id!==endpointRequest || !$('endpointDialog').open) return;
+    $('endpointStatus').textContent='';
+    $('haPanel').hidden=false;
+    for (const [title,symbol,items] of endpointGroups) {
+      const section=document.createElement('section');
+      const heading=document.createElement('h2');
+      heading.innerHTML=icon(symbol);
+      heading.append(title);
+      section.append(heading);
+      if (state[items[0][0]]==null) {
+        const note=document.createElement('div');
+        note.className='muted';
+        note.textContent=title==='Screen' ? 'Screen controls are available on Raspberry Pi.' : 'Music is unavailable.';
+        section.append(note);
+      } else for (const item of items) section.append(endpointButton(item,state[item[0]]));
+      list.append(section);
+    }
+  } catch (e) { if (id===endpointRequest) $('endpointStatus').textContent=e.message; }
+};
+$('closeEndpoints').onclick=()=>$('endpointDialog').close();
+$('endpointDialog').onclose=collapseEndpoint;
+$('renewButton').onclick=()=>{
+  if (window.confirm('Replace this URL? Buttons using the old URL will stop working.')) manageEndpoint(endpointRow,'rotate');
+};
+$('revokeButton').onclick=()=>{
+  if (window.confirm('Disable this URL? Buttons using it will stop working.')) manageEndpoint(endpointRow,'revoke');
+};
+async function copyEndpointText(field,status,label) {
+  const id=endpointRequest;
   field.focus();
   field.select();
   let copied=false;
@@ -463,8 +682,10 @@ $('copyButton').onclick = async () => {
     // Plain HTTP may lack the Clipboard API, and some browsers deny access.
     try { copied=document.execCommand('copy'); } catch {}
   }
-  $('buttonInfo').textContent=copied ? 'URL copied.' : 'Select and copy the URL above.';
-};
+  if (id===endpointRequest) status.textContent=copied ? label+' copied.' : 'Select and copy the '+label+' above.';
+}
+$('copyButton').onclick=()=>copyEndpointText($('buttonUrl'),$('buttonInfo'),'URL');
+$('haCopy').onclick=()=>copyEndpointText($('haYaml'),$('haStatus'),'YAML');
 
 function clock(seconds) {
   if (!(seconds>=0)) return '';

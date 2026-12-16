@@ -24,8 +24,10 @@ Listen to the coals crackle, put on a song, or hide a message in the flames.
 - **[Continuous fire](docs/features.md#wood-and-burn-time)** keeps the hearth lit as the logs char and settle.
 - **[Burn down](docs/features.md#wood-and-burn-time)** lets each log burn away. Tap **Add log** to feed the fire
   or relight the hearth after the last embers fade.
-- **[External button](docs/features.md#external-button)** lets a physical button add a log over HTTP. With five
-  logs already burning, the next press tosses in sawdust for a brief surge of flame.
+- **[HTTP endpoints](docs/features.md#http-endpoints)** let buttons and automations add logs, control the fire,
+  play music, set its volume and switch the Raspberry Pi screen on or off.
+- **[Home Assistant](docs/features.md#home-assistant)** adds switches, buttons and a music volume control
+  with a single `fireplace.yaml` package downloaded from the web remote.
 
 ### 🎵 Sound and music
 

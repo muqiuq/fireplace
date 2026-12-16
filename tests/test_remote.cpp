@@ -59,6 +59,15 @@ void checkPairings(const std::string& home) {
         first=login(remote,client);
         second=login(remote,client);
         check(first!=second,"distinct pairings");
+        httplib::Headers paired={{"X-Fireplace","1"},{"Cookie",first}};
+        check(client.Post("/api/button",paired,"action=show&control=screen-on",
+                          "application/x-www-form-urlencoded")->status==503,"screen requires Pi");
+        check(client.Post("/api/button",paired,"action=list","application/x-www-form-urlencoded")
+              ->body.find(R"("screen-off":null)")!=std::string::npos,"screen unavailable in manager");
+        auto exported=client.Post("/api/button",paired,"action=export","application/x-www-form-urlencoded");
+        check(exported->body.find(R"("screen-on":null)")!=std::string::npos &&
+              exported->body.find(R"("music-on":null)")!=std::string::npos &&
+              exported->body.find(R"("add-log":"")")!=std::string::npos,"export distinguishes disabled and unavailable");
         check(client.Post("/api/button",{{"X-Fireplace","1"}},"action=show",
                           "application/x-www-form-urlencoded")->status==401,"protect button URL");
         button=getButton(remote,client,"show");
@@ -324,7 +333,7 @@ int main(int argc, char**) {
     auto config=std::filesystem::path(dir)/"config";
     auto launcher=config/"autostart/local.fireplace.app.desktop";
     Autostart startup(config,"/home/pi/My Fireplace/fireplace",18080,true);
-    Remote remote("assets/",18080,1.0f,true,&music,&screen,{},&startup,&library,&ytdlp);
+    Remote remote("assets/",18080,1.0f,true,&music,&screen,dir+"/controls",&startup,&library,&ytdlp);
     httplib::Client client(remote.address());
     httplib::Headers headers={{"X-Fireplace","1"}};
     auto post=[&](std::string path,std::string form="") {
@@ -351,6 +360,8 @@ int main(int argc, char**) {
     check(state()->status==401 && post("settings","name=heat&value=130")->status==401,"unauthorized settings");
     check(post("message","text=test&effect=flames&seconds=1")->status==401,"unauthorized message");
     check(post("screen","action=power&value=0")->status==401,"screen authorization");
+    for (auto action:{"list","show","rotate","revoke","export","export&create=1"})
+        check(post("button",std::string("control=fire-off&action=")+action)->status==401,"private endpoint manager");
     check(post("settings","name=autostart&value=1")->status==401 && !std::filesystem::exists(config),
           "startup requires pairing");
     screen.power(false);
@@ -411,6 +422,64 @@ int main(int argc, char**) {
     check(fuel==remote.state().burn.fuel && setting("power",1)==204,"saved wood");
     check(setting("addWood",1)==204 && remote.state().burn.count()==5 && setting("manual",0)==204,"add log");
     check(post("add-log")->body==R"({"effect":"sawdust","logs":5})","GUI overflow");
+    auto endpoint=[&](std::string control,std::string action="show") {
+        auto response=post("button","control="+control+"&action="+action);
+        auto prefix="{\"url\":\""+remote.address();
+        check(response && response->status==200 && response->body.find(prefix+"/button/"+control+"/")==0,
+              "get scoped URL");
+        return response->body.substr(prefix.size(),response->body.size()-prefix.size()-2);
+    };
+    check(post("button","action=show&control=unknown")->status==400 &&
+          post("button","action=revoke&control=../button")->status==400,"only defined actions");
+    check(post("button","action=list")->body.find(R"("fire-on":0)")!=std::string::npos,"URLs start disabled");
+    auto fireOn=endpoint("fire-on"),fireOff=endpoint("fire-off");
+    check(client.Get(fireOff)->status==204 && !remote.state().burn.power,"fire off by URL");
+    auto swapped="/button/fire-on/"+fireOff.substr(fireOff.rfind('/')+1);
+    check(client.Get(swapped)->status==403 && !remote.state().burn.power,"token restricted to one action");
+    check(client.Post(fireOn)->status==204 && remote.state().burn.power &&
+          remote.state().burn.count()==5,"fire on without adding wood");
+    check(client.Get(fireOff+"/10")->status==400 && client.Get(fireOff+"?x=1")->status==403 &&
+          client.Get(fireOff,{{"Sec-Purpose","prefetch"}})->status==403 && remote.state().burn.power,
+          "reject extra values and link previews");
+    auto rotated=endpoint("fire-off","rotate");
+    check(client.Get(fireOff)->status==403 && client.Get(rotated)->status==204 &&
+          client.Get(fireOn)->status==204,"independent URL replacement");
+    check(post("button","action=revoke&control=fire-off")->status==204 && client.Get(rotated)->status==403,
+          "disable URL");
+    auto preview=post("button","action=export")->body;
+    check(preview.find(R"("fire-off":"")")!=std::string::npos &&
+          preview.find(remote.address()+fireOn)!=std::string::npos &&
+          post("button","action=list")->body.find(R"("fire-off":0)")!=std::string::npos,
+          "package preview leaves revoked URLs disabled");
+    auto exported=post("button","action=export&create=1")->body;
+    for (auto control:{"screen-on","screen-off","music-on","music-off","music-next","music-volume",
+                       "fire-on","fire-off","add-log"})
+        check(exported.find("\""+std::string(control)+"\":\""+remote.address()+endpoint(control)+"\"")
+              !=std::string::npos,"package uses each scoped URL");
+    check(endpoint("fire-on")==fireOn && endpoint("fire-off")!=rotated && client.Get(rotated)->status==403 &&
+          post("button","action=export&create=1")->body==exported && remote.state().burn.power,
+          "package creation preserves enabled URLs and never reuses a revoked token");
+    auto overview=post("button","action=list")->body;
+    check(overview.find(R"("fire-on":1)")!=std::string::npos && overview.find(fireOn.substr(16))==std::string::npos &&
+          list()->body.find(fireOn.substr(16))==std::string::npos,"no secrets in overview or polling");
+    check(client.Post(endpoint("screen-off"))->status==202,"screen off by URL");
+    waitFor([&]{return screen.asleep();},"hardware display sleep");
+    check(remote.state().burn.power && client.Get(endpoint("screen-on"))->status==202,"independent screen power");
+    waitFor([&]{return !screen.asleep();},"hardware display wake");
+    auto play=endpoint("music-on"),stop=endpoint("music-off"),nextTrack=endpoint("music-next");
+    check(client.Post(play)->status==503 && client.Get(nextTrack)->status==409 &&
+          client.Get(stop)->status==204,"no device or tracks");
+    auto volume=endpoint("music-volume");
+    volume.resize(volume.rfind('/'));
+    auto musicHas=[&](const std::string& value){return music.status().find(value)!=std::string::npos;};
+    for (int level:{0,100,37}) {
+        auto value=std::to_string(level);
+        check(client.Get(volume+"/"+value)->status==204 && musicHas("\"volume\":"+value+","),
+              "set music volume only");
+    }
+    for (auto invalid:{"","/","/101","/999","/-1","/0.5","/abc","/42x"})
+        check(client.Post(volume+invalid)->status==400,"invalid endpoint volume");
+    check(musicHas("\"volume\":37,") && remote.state().volume==22,"volume validation preserves both levels");
     std::ifstream input("tests/tone.mp3",std::ios::binary);
     std::string tone(std::istreambuf_iterator<char>{input},{});
     check(!tone.empty(),"tone fixture");
@@ -466,6 +535,11 @@ int main(int argc, char**) {
     check(remote.syncWindow(false,true),"keyboard fullscreen");
     check(!remote.syncWindow(false,false) && !remote.state().audioAvailable,"native mode and audio failure");
     check(setting("fullscreen",1)==204 && remote.syncWindow(false,true),"fullscreen request");
+    check(client.Get(play)->status==204 && musicHas(R"("playing":1)") && musicHas(R"("position":0)"),
+          "play via URL");
+    check(client.Post(nextTrack)->status==204 && musicHas(R"("position":1)") && musicHas(R"("playing":1)"),
+          "advance playback via URL");
+    check(client.Post(stop)->status==204 && musicHas(R"("playing":0,"paused":0)"),"stop via URL");
     check(post("music","action=repeat&value=one")->status==204 &&
           post("music","action=play")->status==204 && setting("power",0)==204,"start music");
     check(list()->body.find(R"("playing":1)")!=std::string::npos && setting("power",1)==204,"independent playback");

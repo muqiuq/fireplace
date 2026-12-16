@@ -79,11 +79,19 @@ std::string randomSecret(bool digits) {
     return value;
 }
 
-// This credential grants one action, independently of browser sessions.
+// Each URL grants one action. Keep the original add-log file for existing buttons.
+constexpr const char* controls[]={"add-log","fire-on","fire-off","music-on","music-off",
+                                 "music-next","music-volume","screen-on","screen-off"};
+
+std::filesystem::path buttonFile(const std::filesystem::path& home,const std::string& control) {
+    if (home.empty() || std::find(std::begin(controls),std::end(controls),control)==std::end(controls))
+        return {};
+    return home/(control=="add-log" ? "button.token" : "button-"+control+".token");
+}
+
 // Keep the URL stable through restarts. Publish a complete file atomically.
-std::string buttonToken(const std::filesystem::path& home,bool create=false,bool rotate=false) {
-    if (home.empty()) return {};
-    auto file=home/"button.token";
+std::string buttonToken(const std::filesystem::path& file,bool create=false,bool rotate=false) {
+    if (file.empty()) return {};
     if (!rotate) {
         int fd=open(file.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
         if (fd>=0) {
@@ -97,6 +105,7 @@ std::string buttonToken(const std::filesystem::path& home,bool create=false,bool
         }
         if (!create || errno!=ENOENT) return {};
     }
+    auto home=file.parent_path();
     std::error_code error;
     std::filesystem::create_directories(home,error);
     if (error) return {};
@@ -255,21 +264,102 @@ struct Remote::Impl {
                       "\",\"logs\":"+std::to_string(display.burn.count())+"}");
     }
 
+    void firePower(bool on,Response& res) {
+        if (on && !display.burn.fuel) { res.status=409; return; }
+        display.burn.power=on;
+        if (on) display.paused=false;
+        res.status=204;
+    }
+
+    bool supported(const std::string& control) const {
+        if (control.rfind("screen-",0)==0) return screen!=nullptr;
+        if (control.rfind("music-",0)==0) return music!=nullptr;
+        return true;
+    }
+
+    void manageButton(const Request& req,Response& res) {
+        auto action=req.get_param_value("action");
+        auto buttonUrl=[&](const std::string& control,const std::string& key) {
+            auto base=req.local_addr=="127.0.0.1" ? url :
+                "http://"+req.local_addr+":"+std::to_string(req.local_port);
+            return base+"/button/"+control+"/"+key+(control=="music-volume" ? "/50" : "");
+        };
+        if (action=="list" || action=="export") {
+            // Listing never exposes credentials. Export only creates URLs on
+            // explicit request, so a preview cannot reactivate a revoked URL.
+            bool create=action=="export" && req.get_param_value("create")=="1";
+            std::ostringstream out;
+            out<<'{';
+            bool first=true;
+            for (auto name:controls) {
+                if (!first) out<<',';
+                first=false;
+                out<<jsonString(name)<<':';
+                if (!supported(name)) { out<<"null"; continue; }
+                auto key=buttonToken(buttonFile(home,name),create);
+                if (create && key.empty()) { res.status=500; return; }
+                if (action=="list") out<<!key.empty();
+                else out<<jsonString(key.empty() ? "" : buttonUrl(name,key));
+            }
+            json(res,out.str()+"}");
+            return;
+        }
+        auto control=req.has_param("control") ? req.get_param_value("control") : "add-log";
+        auto file=buttonFile(home,control);
+        if (file.empty()) { res.status=home.empty() ? 500 : 400; return; }
+        if (!supported(control)) { res.status=503; return; }
+        if (action=="revoke") {
+            res.status=unlink(file.c_str())==0 || errno==ENOENT ? 204 : 500;
+            return;
+        }
+        if (action!="show" && action!="rotate") { res.status=400; return; }
+        auto key=buttonToken(file,true,action=="rotate");
+        if (key.empty()) { res.status=500; return; }
+        json(res,"{\"url\":"+jsonString(buttonUrl(control,key))+"}");
+    }
+
     void press(const Request& req,Response& res) {
         if ((req.method!="GET" && req.method!="POST") || req.target!=req.path ||
             req.has_header("Purpose") || req.has_header("Sec-Purpose")) {
             res.status=403;
             return;
         }
-        std::lock_guard<std::mutex> guard(lock);
-        auto key=buttonToken(home);
+        auto control=req.matches[1].str();
+        auto supplied=req.matches[2].str();
+        auto suffix=req.matches[3].str();
+        std::unique_lock<std::mutex> guard(lock);
+        auto key=buttonToken(buttonFile(home,control));
         if (key.empty()) { res.status=403; return; }
-        auto supplied=req.matches[1].str();
         unsigned mismatch=0;
         for (size_t i=0;i<key.size();++i) mismatch|=key[i]^supplied[i];
         if (mismatch) { res.status=403; return; }
+        if (!supported(control)) { res.status=503; return; }
+        if (control!="music-volume" && !suffix.empty()) { res.status=400; return; }
         expire(Clock::now());
-        addLog(&res);
+        if (control=="add-log") { addLog(&res); return; }
+        if (control=="fire-on" || control=="fire-off") { firePower(control=="fire-on",res); return; }
+        if (control=="screen-on" || control=="screen-off") {
+            screen->power(control=="screen-on");
+            res.status=202;
+            return;
+        }
+        bool available=display.audioAvailable;
+        guard.unlock(); // Music may need to refresh its queue from the library.
+        if (control=="music-volume") {
+            if (suffix.size()<2 || suffix.size()>4 || suffix.find_first_not_of("0123456789",1)!=std::string::npos) {
+                res.status=400;
+                return;
+            }
+            int level=std::stoi(suffix.substr(1));
+            if (level>100) { res.status=400; return; }
+            music->volume(level);
+        } else if (control=="music-off") {
+            music->control("stop",""); // Already stopped if the queue is empty.
+        } else if (control=="music-on" || control=="music-next") {
+            if (control=="music-on" && !available) { res.status=503; return; }
+            if (!music->control(control=="music-on" ? "play" : "next","")) { res.status=409; return; }
+        } else { res.status=403; return; }
+        res.status=204;
     }
 
     void api(const Request& req,Response& res) {
@@ -326,13 +416,7 @@ struct Remote::Impl {
         int id=number(req,"id",1,std::numeric_limits<int>::max());
         auto item=messages.find(id);
         if (req.path=="/api/button") {
-            auto action=req.get_param_value("action");
-            if (action!="show" && action!="rotate") { res.status=400; return; }
-            auto key=buttonToken(home,true,action=="rotate");
-            if (key.empty()) { res.status=500; return; }
-            auto base=req.local_addr=="127.0.0.1" ? url :
-                "http://"+req.local_addr+":"+std::to_string(req.local_port);
-            json(res,"{\"url\":\""+base+"/button/add-log/"+key+"\"}");
+            manageButton(req,res);
             return;
         } else if (req.path=="/api/add-log") {
             addLog(&res);
@@ -355,9 +439,8 @@ struct Remote::Impl {
             else if (name=="musicVolume" && v>=0 && v<=100 && music) music->volume(v);
             else if (name=="volume" && v>=0 && v<=100) display.volume=v;
             else if (name=="power" && v>=0 && v<=1) {
-                if (v && !display.burn.fuel) { res.status=409; return; }
-                display.burn.power=v;
-                if (v) display.paused=false;
+                firePower(v==1,res);
+                return;
             } else if (name=="manual" && v>=0 && v<=1) {
                 display.burn.manual=v;
             } else if (name=="burnMinutes" && v>=1 && v<=120) display.burn.minutes=v;
@@ -665,7 +748,7 @@ struct Remote::Impl {
             if (!localNetwork(req.remote_addr) ||
                 (host!=req.local_addr+suffix && host!="localhost"+suffix) ||
                 (!origin.empty() && origin!="http://"+host) ||
-                (req.method=="POST" && req.path.find("/button/add-log/")!=0 &&
+                (req.method=="POST" && req.path.find("/button/")!=0 &&
                  (req.get_header_value("X-Fireplace")!="1" ||
                  req.target!=req.path || (upload ? type!="audio/mpeg" : type.find("application/x-www-form-urlencoded")!=0)))) {
                 res.status=403;
@@ -693,8 +776,9 @@ struct Remote::Impl {
         server.Get("/api/(library|download|ytdlp|ytdlp/log)",media);
         server.Post("/api/(library|playlist|music|ytdlp)",media);
         auto button=[this](const Request& req,Response& res){press(req,res);};
-        server.Get("/button/add-log/([a-f0-9]{64})",button);
-        server.Post("/button/add-log/([a-f0-9]{64})",button);
+        const char* route="/button/([a-z-]{1,24})/([a-f0-9]{64})(/[^/]{0,12})?";
+        server.Get(route,button);
+        server.Post(route,button);
         server.Post("/api/upload",[this](const Request& req,Response& res,const httplib::ContentReader& read) {
             {
                 std::lock_guard<std::mutex> guard(lock);

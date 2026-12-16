@@ -10,7 +10,7 @@
 * { box-sizing: border-box }
 [hidden] { display:none!important }
 body { margin:0; min-height:100vh; background:radial-gradient(ellipse at 25% 0,#35201570,transparent 65%),#110f0e }
-header,main { width:min(1096px,92%); margin:auto }
+header,main,footer { width:min(1096px,92%); margin:auto }
 header,.brand,.status,.row,button { display:flex; align-items:center }
 header,.row { justify-content:space-between }
 header { padding:25px 0; border-bottom:1px solid #ffffff15 }
@@ -21,6 +21,10 @@ header { padding:25px 0; border-bottom:1px solid #ffffff15 }
 .status.off i { background:#ff9162 }
 #logout { margin-left:11px; padding:4px 0 4px 20px; border-left:1px solid var(--line); color:#ffdec5 }
 main { padding:36px 0 }
+footer { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px 24px; padding:20px 0 28px; border-top:1px solid #ffffff15; color:var(--muted); font-size:14px }
+footer nav { display:flex; gap:20px }
+footer a { color:var(--gold); text-underline-offset:4px; text-decoration-color:#ffad6666 }
+footer a:hover,footer a:focus-visible { text-decoration-color:currentColor }
 h1 { font:normal 32px/1.18 Georgia,serif; letter-spacing:-.9px; margin:0 }
 p { color:var(--muted); line-height:1.6; margin:12px auto 24px; max-width:33ch }
 button,input,textarea { font:inherit; color:inherit }
@@ -171,7 +175,8 @@ body:has(dialog[open]) { overflow:hidden }
   #fire .scene .row { padding-inline:18px }
 }
 @media(max-width:790px) {
-  header,main { width:min(535px,94%); padding-top:16px }
+  header,main,footer { width:min(535px,94%); padding-top:16px }
+  footer { justify-content:center }
   header { padding-bottom:16px }
   #controls { grid-template-columns:100% }
   #fire .scene { height:128px }
@@ -214,12 +219,47 @@ select { font:inherit; font-size:14px; color:#ffebd6; background:#191411; border
 #addWood { min-height:40px; color:var(--gold); background:#362518; border-color:#916039; flex-shrink:0 }
 #wood .time { flex:1 }
 #logCount { font-size:15px; font-weight:500; color:#f2e7dd }
-#buttonSetup { font-size:14px; margin-top:10px }
-#buttonSetup summary { cursor:pointer; color:var(--muted); padding:6px 0 }
-#buttonSetup[open] summary { color:var(--gold) }
-#buttonUrl { width:100%; padding:10px; margin-top:12px; font:14px monospace }
-#buttonSetup button { min-height:40px; font-size:14px }
-#renewButton { color:var(--muted) }
+#openEndpoints { margin-top:10px; width:100%; min-height:42px; font-size:15px; color:#ffe2c9 }
+#openEndpoints .icon { color:var(--gold); width:18px }
+#openEndpoints .icon:last-child { margin-left:auto; color:var(--muted) }
+#endpointDialog { width:min(560px,94vw); padding:0 24px 22px }
+#endpointDialog>.row { position:sticky; top:0; padding:20px 0 12px; background:#251f1a; z-index:1 }
+#endpointTitle { font-size:29px }
+#endpointStatus:not(:empty) { margin-top:15px; color:var(--gold) }
+#endpointList h2 { display:flex; gap:8px; align-items:center; font-size:16px; color:var(--gold); margin:22px 0 6px }
+#endpointList h2 .icon { width:18px }
+.endpointRow { min-height:46px; width:100%; border-top:1px solid var(--line); color:#fff3e7; font-size:15px; font-weight:500 }
+.endpointRow span { margin-left:auto; font-size:13px; color:var(--muted) }
+.endpointRow .icon { width:16px; color:var(--muted) }
+.endpointRow[aria-expanded=true] .icon { transform:rotate(180deg) }
+#endpointDetail { padding-bottom:12px; scroll-margin:115px 0 12px }
+#endpointDetail button { min-height:40px; font-size:14px }
+#endpointLevel { margin-top:8px; font-size:14px }
+#endpointLevel span { display:flex; align-items:center; gap:6px }
+#endpointPercent { width:78px; padding:8px; font-size:16px }
+#buttonUrl { padding:10px; margin:10px 0; font:13px/1.5 ui-monospace,monospace; overflow-wrap:anywhere; field-sizing:content; min-height:64px }
+#copyButton,#haDownload { background:var(--gold); color:#321b0e; border-radius:10px; padding:0 13px }
+#revokeButton { color:#ffae92 }
+#buttonInfo:not(:empty) { margin-top:8px }
+#haPanel { margin-top:16px; background:#1a1411; border:1px solid #544337; border-radius:13px }
+#haToggle { width:100%; min-height:48px; padding:0 12px; font-size:15px; color:#fff3e7 }
+#haToggle .icon { width:18px; color:var(--gold) }
+#haToggle span { margin-left:auto; font:12px ui-monospace,monospace; color:var(--gold) }
+#haToggle[aria-expanded=true] .icon:last-child { transform:rotate(180deg) }
+#haBody { padding:0 12px 12px }
+#haBody button { min-height:38px; font-size:14px }
+#haExport .row { margin-top:10px; gap:8px; flex-wrap:wrap }
+#haExport details { margin-top:12px; font-size:14px; color:var(--muted); overflow-wrap:anywhere }
+#haExport summary { cursor:pointer; color:#ffe2c9; margin-bottom:6px }
+#haExport pre { overflow:auto; font-size:13px; color:#ffe2c9 }
+#haYaml { font:13px/1.55 ui-monospace,Menlo,monospace; background:#100d0b; padding:12px; max-height:38dvh; white-space:pre; overflow:auto; resize:vertical }
+#haStatus:not(:empty) { margin-top:8px; color:var(--gold) }
+@media(max-width:540px) {
+  #endpointDialog { padding:0 16px 16px }
+  #endpointTitle { font-size:25px }
+  #copyButton { padding:0 9px }
+  #buttonUrl { min-height:100px }
+}
 #media { display:grid; gap:24px; grid-template-columns:minmax(0,1fr) }
 #music { padding:22px 26px }
 #music .now,#noMusic,#uploadStatus:not(:empty) { margin-top:16px }

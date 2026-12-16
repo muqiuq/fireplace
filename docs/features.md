@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md) · [Installation](../README.md#-installation) · [Development](development.md)
 
-- **Fire** · [Controls](#fire-controls) · [Wood and burn time](#wood-and-burn-time) · [External button](#external-button) · [Keyboard shortcuts](#keyboard-controls)
+- **Fire** · [Controls](#fire-controls) · [Wood and burn time](#wood-and-burn-time) · [HTTP endpoints](#http-endpoints) · [Home Assistant](#home-assistant) · [Keyboard shortcuts](#keyboard-controls)
 - **Audio** · [Fire sounds](#fire-sounds) · [Music](#music) · [Playlists](#playlists) · [yt-dlp downloads](#yt-dlp-downloads)
 - **Messages** · [Effects](#message-effects) · [Timing](#message-timing) · [Queue and privacy](#message-queue)
 - **Remote and display** · [Pairing](#pairing) · [Raspberry Pi startup](#raspberry-pi-startup) · [Raspberry Pi screen](#raspberry-pi-screen) · [Network and privacy](#network-and-privacy)
@@ -43,21 +43,72 @@ Once all the wood is gone, the hearth stays dark until you add another log.
 At five logs, the control changes to **Sawdust**. A handful of fine particles catches in the draft and the
 flames surge briefly. This adds no burn time. When a piece burns away, the next press adds wood again.
 
-### External button
+<a id="external-button"></a>
+### HTTP endpoints
 
-1. Pair with Fireplace and open **Fire controls → External button** on the remote.
-2. Select **Copy URL**. The address contains a secret token generated for this fireplace.
-3. Configure your button to send one HTTP **POST** to that URL per press. Leave the body empty.
-   Buttons that only support **GET** can use the same address. No PIN, cookies or extra headers are needed.
+1. Pair with Fireplace, then select **HTTP endpoints** below the log count. The window groups actions by
+   fire, music and screen. Each action has its own private token. Existing add-log URLs still work.
+2. Select **Create URL** or **Show URL** for an action. For music volume, choose a whole percentage.
+3. Select **Copy URL** and configure your button or automation to send one empty HTTP **POST** per press.
+   **GET** also works. No PIN, cookie or extra headers are required. Opening the URL runs the action.
 
-Each successful request performs the same action as **Add log** or **Sawdust**, including resuming a paused
-fire or relighting one that is off. The response contains the effect and current log count, for example
-`{"effect":"log","logs":5}`. Opening the URL in a browser also counts as a press.
+| Action | URL path | What happens |
+| --- | --- | --- |
+| Add log | `/button/add-log/<token>` | Adds a log or tosses sawdust at five logs. Resumes a paused fire or relights one that is off. |
+| Fire on | `/button/fire-on/<token>` | Resumes the fire using the remaining wood. Add a log first if the hearth is empty. |
+| Fire off | `/button/fire-off/<token>` | Holds the remaining wood and leaves music playing. |
+| Music on | `/button/music-on/<token>` | Plays or resumes the current selection. |
+| Music off | `/button/music-off/<token>` | Stops playback and returns to the start of the track. |
+| Next track | `/button/music-next/<token>` | Advances in the current play order. |
+| Music volume | `/button/music-volume/<token>/35` | Sets music volume to 35%. Replace the last number with any integer from 0 to 100. Crackle volume stays unchanged. |
+| Screen on | `/button/screen-on/<token>` | Wakes all Raspberry Pi displays. |
+| Screen off | `/button/screen-off/<token>` | Puts Raspberry Pi displays in standby. Fire and music continue. |
 
-Keep the URL private and use a trusted local network. HTTP sends the token in clear text. It grants only the
-button action and survives restarts and browser sign-out. **Replace URL** immediately disables the old token.
-If the computer's IP address or port changes, copy the updated URL to your button. The token is stored in
-`~/.fireplace/button.token`. The button cannot reach a remote started with `--local-only` from another device.
+Screen requests return HTTP 202 while the Pi applies the change. The next scheduled switch still takes effect.
+Add log returns HTTP 200 with the effect and log count, such as `{"effect":"log","logs":5}`. Other successful
+actions return HTTP 204. Invalid volume values return 400. An empty hearth or queue can return 409.
+
+**Replace URL** invalidates the selected token and creates a new one. **Disable** revokes it without creating
+a replacement. Replacing or disabling the music volume URL affects every percentage using that token.
+Other actions keep their URLs. Tokens survive restarts and browser sign-out.
+
+Use only on a trusted local network. HTTP sends these tokens in clear text. Keep the URLs out of shared logs
+and messages. If the fireplace computer changes address or port, copy the updated URLs. External devices cannot
+reach a remote started with `--local-only`.
+
+### Home Assistant
+
+1. In the paired remote, open **HTTP endpoints → Home Assistant**. The preview includes enabled URLs.
+   Choose **Create missing URLs** for every supported action. This enables disabled actions and keeps
+   existing URLs working. You can also create individual URLs in the list below the preview.
+2. Select **Download fireplace.yaml**. In the directory containing Home Assistant’s `configuration.yaml`,
+   create a `packages` folder if needed and save the download as `packages/fireplace.yaml`.
+3. If you haven’t enabled [configuration packages](https://www.home-assistant.io/docs/configuration/packages/),
+   merge these lines into `configuration.yaml`. Keep a single `homeassistant` section.
+
+   ```yaml
+   homeassistant:
+     packages: !include_dir_named packages
+   ```
+
+4. Check the configuration and restart Home Assistant. Try **Fireplace Music Volume** at 35%.
+
+The package includes [REST commands](https://www.home-assistant.io/integrations/rest_command/) and
+[template entities](https://www.home-assistant.io/integrations/template/). Each switch requires both
+its on and off URLs. Screen controls appear only on Raspberry Pi.
+
+| Entity | Control |
+| --- | --- |
+| `switch.fireplace_screen` | Raspberry Pi screen power |
+| `switch.fireplace_music` | Play or stop music |
+| `switch.fireplace_fire` | Fire power |
+| `button.fireplace_music_next` | Next track |
+| `button.fireplace_fire_add_log` | Add a log |
+| `number.fireplace_music_volume` | Music volume from 0 to 100% |
+
+The switches and volume control are optimistic. They show the last setting sent by Home Assistant.
+Changes made in Fireplace or by a schedule won’t sync back. Keep the file private because its URLs
+contain access tokens. Replace it and restart Home Assistant after changing an endpoint, address or port.
 
 ### Keyboard controls
 
