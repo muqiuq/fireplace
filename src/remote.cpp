@@ -1,9 +1,11 @@
 #include "remote.hpp"
 #include "autostart.hpp"
+#include "library.hpp"
 #include "music.hpp"
 #include "pairings.hpp"
 #include "screen.hpp"
 #include "text.hpp"
+#include "ytdlp.hpp"
 #include "vendor/httplib.h"
 
 #include <arpa/inet.h>
@@ -14,6 +16,8 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cctype>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -141,6 +145,29 @@ void setPairingCookie(Response& res,const std::string& secret) {
 void json(Response& res,const std::string& data) {
     res.set_content(data,"application/json");
 }
+
+// An attachment name with an ASCII fallback for older browsers.
+std::string disposition(const std::string& title) {
+    auto name=cleanText(title);
+    for (auto& c:name) if (c=='/' || c=='\\' || c=='\t') c='-';
+    auto first=name.find_first_not_of(" .");
+    name=first==std::string::npos ? "Track" : truncateUtf8(name.substr(first),200);
+    name+=".mp3";
+    std::string ascii, encoded;
+    constexpr char hex[]="0123456789ABCDEF";
+    for (unsigned char c:name) {
+        if (c>=0x80) {
+            if ((c&0xc0)!=0x80) ascii+='_';
+        } else ascii+=c<32 || c=='"' || c==';' ? '_' : char(c);
+        if (std::isalnum(c) || c=='-' || c=='.' || c=='_' || c=='~') encoded+=char(c);
+        else {
+            encoded+='%';
+            encoded+=hex[c>>4];
+            encoded+=hex[c&15];
+        }
+    }
+    return "attachment; filename=\""+ascii+"\"; filename*=UTF-8''"+encoded;
+}
 } // namespace
 
 struct Remote::Impl {
@@ -151,7 +178,14 @@ struct Remote::Impl {
     Music* music=nullptr;
     ScreenPower* screen=nullptr;
     const Autostart* autostart=nullptr;
+    Library* library=nullptr;
+    Ytdlp* ytdlp=nullptr;
     Clock::time_point pinUntil{}, blockedUntil{}, last=Clock::now();
+    // A separate on-screen code confirms a new yt-dlp source. It never pairs a browser.
+    std::string code;
+    Clock::time_point codeUntil{}, codeBlocked{};
+    int codeFailures=0;
+    std::atomic<int> downloads{0};
     int failures=0, nextMessage=1, nextOwner=1;
     int crackleQuietMs=0;
     unsigned crackleRecoveries=0;
@@ -175,6 +209,7 @@ struct Remote::Impl {
 
     void expire(Clock::time_point now) {
         if (now>=pinUntil) display.pin.clear();
+        if (now>=codeUntil) code.clear();
         double dt=std::chrono::duration<double>(now-last).count();
         messages.advance(display.burn.advance(dt,display.heat,display.speed,display.paused));
         last=now;
@@ -337,10 +372,6 @@ struct Remote::Impl {
                 if (enabled<0 || on<0 || off<0 || on==off) { res.status=400; return; }
                 if (!screen->configure({enabled==1,on,off})) { res.status=500; return; }
             } else { res.status=400; return; }
-        } else if (req.path=="/api/music") {
-            auto action=req.get_param_value("action");
-            if (!music || (action=="play" && !display.audioAvailable)) { res.status=503; return; }
-            if (!music->control(action,req.get_param_value("value"))) { res.status=400; return; }
         } else if (req.path=="/api/message") {
             auto text=req.get_param_value("text");
             auto effect=req.get_param_value("effect");
@@ -392,6 +423,7 @@ struct Remote::Impl {
                 out<<",\"autostart\":"<<(!enabled ? "null" : *enabled ? "1" : "0");
             }
             if (music) out<<",\"music\":"<<music->status();
+            if (ytdlp) out<<",\"ytdlp\":{\"revision\":"<<ytdlp->revision()<<'}';
             if (req.path=="/api/state") {
                 // Keep the original status response free of message text.
                 auto last=messages.items.empty() ? nullptr : &messages.items.back();
@@ -421,9 +453,176 @@ struct Remote::Impl {
         res.status=204;
     }
 
+    // Library, playlist, download and yt-dlp routes read files or wait for
+    // worker threads. They never hold the lock the render loop needs each frame.
+    void media(const Request& req,Response& res) {
+        bool available;
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            auto now=Clock::now();
+            expire(now);
+            if (!authenticate(req,res,now).owner) { res.status=401; return; }
+            available=display.audioAvailable;
+        }
+        auto action=req.get_param_value("action");
+        if (req.path=="/api/music") {
+            if (!music || (action=="play" && !available)) { res.status=503; return; }
+            res.status=music->control(action,req.get_param_value("value")) ? 204 : 400;
+            return;
+        }
+        if (req.path.rfind("/api/ytdlp",0)==0) {
+            downloader(req,res,action);
+            return;
+        }
+        if (!library) { res.status=503; return; }
+        int id=number(req,"id",1,std::numeric_limits<int>::max());
+        if (req.path=="/api/download") {
+            download(req,res);
+        } else if (req.path=="/api/library") {
+            if (req.method=="GET") json(res,library->json());
+            else if (action=="edit")
+                res.status=library->edit(id,req.get_param_value("title"),req.get_param_value("artist"),
+                                         req.get_param_value("album"));
+            else if (action=="delete") res.status=library->remove(id);
+            else if (action=="rescan") {
+                library->rescan();
+                res.status=204;
+            } else res.status=400;
+        } else if (req.path=="/api/playlist") {
+            auto name=req.get_param_value("name");
+            if (action=="create") {
+                auto [status,created]=library->createPlaylist(name);
+                if (status==200) json(res,"{\"id\":"+std::to_string(created)+"}");
+                else res.status=status;
+            } else if (action=="rename") res.status=library->renamePlaylist(id,name);
+            else if (action=="delete") res.status=library->deletePlaylist(id);
+            else if (action=="add") {
+                std::vector<int> tracks;
+                std::istringstream list(req.get_param_value("tracks"));
+                std::string item;
+                while (std::getline(list,item,',')) {
+                    int track=0;
+                    auto end=item.data()+item.size();
+                    auto parsed=std::from_chars(item.data(),end,track);
+                    if (parsed.ec!=std::errc{} || parsed.ptr!=end || track<=0) { res.status=400; return; }
+                    tracks.push_back(track);
+                }
+                res.status=library->addToPlaylist(id,tracks);
+            } else if (action=="remove") {
+                int index=number(req,"index",0,std::numeric_limits<int>::max());
+                res.status=index<0 ? 400 : library->removeFromPlaylist(id,size_t(index));
+            } else if (action=="move") {
+                int from=number(req,"from",0,std::numeric_limits<int>::max());
+                int to=number(req,"to",0,std::numeric_limits<int>::max());
+                res.status=from<0 || to<0 ? 400 : library->moveInPlaylist(id,size_t(from),size_t(to));
+            } else res.status=400;
+        }
+    }
+
+    void download(const Request& req,Response& res) {
+        int id=number(req,"id",1,std::numeric_limits<int>::max());
+        auto track=id>0 ? library->track(id) : std::nullopt;
+        if (!track) { res.status=404; return; }
+        auto path=library->folder()/track->file;
+        int fd=open(path.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+        struct stat info{};
+        if (fd<0 || fstat(fd,&info)!=0 || !S_ISREG(info.st_mode)) {
+            if (fd>=0) close(fd);
+            res.status=404;
+            return;
+        }
+        // Long transfers occupy a worker. Keep most of the pool for the remote.
+        if (++downloads>2) {
+            --downloads;
+            close(fd);
+            res.status=503;
+            res.set_header("Retry-After","5");
+            return;
+        }
+        struct File {
+            int fd;
+            std::atomic<int>& count;
+            ~File() {
+                close(fd);
+                --count;
+            }
+        };
+        std::shared_ptr<File> file(new File{fd,downloads});
+        res.set_header("Content-Disposition",disposition(track->artist.empty() ? track->title :
+                                                         track->artist+" - "+track->title));
+        res.set_content_provider(size_t(info.st_size),"audio/mpeg",
+            [file](size_t offset,size_t length,httplib::DataSink& sink) {
+                char buffer[65536];
+                auto n=pread(file->fd,buffer,std::min(length,sizeof buffer),off_t(offset));
+                return n>0 && sink.write(buffer,size_t(n));
+            });
+    }
+
+    void downloader(const Request& req,Response& res,const std::string& action) {
+        if (!ytdlp) { res.status=503; return; }
+        if (req.path=="/api/ytdlp/log") {
+            int id=number(req,"id",0,std::numeric_limits<int>::max());
+            auto text=id<0 ? std::nullopt : ytdlp->log(id);
+            if (!text) { res.status=404; return; }
+            res.set_content(*text,"text/plain; charset=utf-8");
+            return;
+        }
+        if (req.method=="GET") {
+            long long left=0;
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                auto now=Clock::now();
+                expire(now);
+                if (!code.empty()) left=std::chrono::ceil<std::chrono::seconds>(codeUntil-now).count();
+            }
+            json(res,"{\"code\":"+std::to_string(left)+","+ytdlp->status().substr(1));
+            return;
+        }
+        if (action=="code" || action=="source") {
+            auto source=req.get_param_value("url");
+            if (action=="source" && !Ytdlp::validSource(source)) { res.status=400; return; }
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                auto now=Clock::now();
+                expire(now);
+                if (now<codeBlocked) { res.status=429; return; }
+                if (action=="code") {
+                    // Repeated requests never replace or extend an active code.
+                    if (code.empty()) {
+                        code=randomSecret(true);
+                        codeUntil=now+60s;
+                        codeFailures=0;
+                        if (screen) screen->pairing(true);
+                    }
+                    auto left=std::chrono::ceil<std::chrono::seconds>(codeUntil-now).count();
+                    json(res,"{\"seconds\":"+std::to_string(left)+"}");
+                    return;
+                }
+                if (code.empty()) { res.status=410; return; }
+                if (req.get_param_value("code")!=code) {
+                    res.status=403;
+                    if (++codeFailures>=5) {
+                        code.clear();
+                        codeBlocked=now+30s;
+                        res.status=429;
+                    }
+                    return;
+                }
+                code.clear();
+                if (screen && display.pin.empty()) screen->pairing(false);
+            }
+            if (!ytdlp->setSource(source)) { res.status=500; return; }
+            res.status=ytdlp->command("install","","").status;
+            return;
+        }
+        auto reply=ytdlp->command(action,req.get_param_value("id"),req.get_param_value("url"));
+        res.status=reply.status;
+        if (!reply.body.empty()) json(res,reply.body);
+    }
+
     void serve(const std::string& assets, int port, bool loopback) {
         server.new_task_queue=[] {return new httplib::ThreadPool(3,12);};
-        server.set_payload_max_length(Music::uploadLimit);
+        server.set_payload_max_length(Library::uploadLimit);
         server.set_read_timeout(3,0);
         server.set_write_timeout(3,0);
         server.set_keep_alive_max_count(5);
@@ -443,7 +642,7 @@ struct Remote::Impl {
             bool upload=req.method=="POST" && req.path=="/api/upload";
             auto type=req.get_header_value("Content-Type");
             if (req.has_header("Transfer-Encoding") || req.has_header("Content-Encoding") ||
-                req.get_header_value_u64("Content-Length")>(upload ? Music::uploadLimit : 2048)) {
+                req.get_header_value_u64("Content-Length")>(upload ? Library::uploadLimit : 2048)) {
                 res.status=413;
                 res.set_header("Connection","close");
                 return httplib::Server::HandlerResponse::Handled;
@@ -477,7 +676,10 @@ struct Remote::Impl {
         auto handle=[this](const Request& req,Response& res){api(req,res);};
         server.Get("/api/state",handle);
         server.Get("/api/messages",handle);
-        server.Post("/api/(pin|login|logout|settings|message|manage|clear|music|screen|button|add-log)",handle);
+        server.Post("/api/(pin|login|logout|settings|message|manage|clear|screen|button|add-log)",handle);
+        auto media=[this](const Request& req,Response& res){this->media(req,res);};
+        server.Get("/api/(library|download|ytdlp|ytdlp/log)",media);
+        server.Post("/api/(library|playlist|music|ytdlp)",media);
         auto button=[this](const Request& req,Response& res){press(req,res);};
         server.Get("/button/add-log/([a-f0-9]{64})",button);
         server.Post("/button/add-log/([a-f0-9]{64})",button);
@@ -492,8 +694,8 @@ struct Remote::Impl {
             }
             // Reading a song must never hold the display lock.
             auto name=httplib::decode_path_component(req.get_header_value("X-Filename"));
-            res.status=music ? music->upload(name,req.get_header_value_u64("Content-Length"),
-                [&](const Music::Sink& sink){return read(sink);}) : 503;
+            res.status=library ? library->upload(name,req.get_header_value_u64("Content-Length"),
+                [&](const Library::Sink& sink){return read(sink);}) : 503;
             if (res.status!=204) res.set_header("Connection","close");
         });
         const char* bind=loopback?"127.0.0.1":"0.0.0.0";
@@ -510,8 +712,11 @@ struct Remote::Impl {
 };
 
 Remote::Remote(const std::string& assets,int port,float heat,bool loopback,Music* music,
-               ScreenPower* screen,const std::filesystem::path& home,const Autostart* autostart)
+               ScreenPower* screen,const std::filesystem::path& home,const Autostart* autostart,
+               Library* library,Ytdlp* ytdlp)
                : impl(new Impl(home)) {
+    impl->library=library;
+    impl->ytdlp=ytdlp;
     impl->screen=screen;
     impl->autostart=autostart;
     impl->music=music;
@@ -528,6 +733,8 @@ DisplayState Remote::state() {
     state.flames=impl->messages.caption(Effect::Flames);
     state.embers=impl->messages.caption(Effect::Embers);
     state.smoke=impl->messages.caption(Effect::Smoke);
+    if (state.pin.empty() && impl->code.size()==6)
+        state.pin="yt-dlp "+impl->code.substr(0,3)+" "+impl->code.substr(3);
     return state;
 }
 void Remote::changeHeat(int delta) {

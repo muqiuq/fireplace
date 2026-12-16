@@ -1,17 +1,17 @@
 #pragma once
 
-#include <filesystem>
-#include <functional>
 #include <memory>
 #include <string>
 
+class Library;
+
+// Plays the library or a playlist through the fire's audio callback. The
+// source and play order are rebuilt whenever the library changes.
 class Music {
 public:
-    static constexpr size_t uploadLimit=64*1024*1024;
-    explicit Music(std::filesystem::path folder);
+    // A nonzero seed makes shuffling repeatable for tests.
+    explicit Music(Library& library,unsigned seed=0);
     ~Music();
-    using Sink=std::function<bool(const char*,size_t)>;
-    int upload(const std::string& name,size_t bytes,const std::function<bool(const Sink&)>& read);
     bool control(const std::string& action,const std::string& value);
     void volume(int percent);
     std::string status();

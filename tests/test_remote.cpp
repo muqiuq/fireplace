@@ -1,7 +1,9 @@
 #include "remote.hpp"
 #include "autostart.hpp"
+#include "library.hpp"
 #include "music.hpp"
 #include "screen.hpp"
+#include "ytdlp.hpp"
 #include <atomic>
 #include <fstream>
 #include "vendor/httplib.h"
@@ -119,6 +121,81 @@ void checkPairings(const std::string& home) {
     }
 }
 
+template<typename Get,typename Post,typename List>
+void checkMedia(Remote& remote,Ytdlp& ytdlp,const std::string& tone,Get get,Post post,List list) {
+    auto data=get("library");
+    auto at=data->body.find(R"(,"file":"A.mp3")");
+    check(data->status==200 && at!=std::string::npos,"library listing");
+    auto start=data->body.rfind("\"id\":",at)+5;
+    auto track=data->body.substr(start,at-start);
+    auto file=get("download?id="+track);
+    check(file && file->status==200 && file->body==tone+tone && file->get_header_value("Content-Type")=="audio/mpeg" &&
+          file->get_header_value("Content-Disposition")=="attachment; filename=\"A.mp3\"; filename*=UTF-8''A.mp3",
+          "download MP3");
+    check(get("download?id=999")->status==404 && get("download?id=..%2FA.mp3")->status==404,"download by ID only");
+    check(post("library","action=edit&id="+track+"&title=Caf%C3%A9&artist=The+Band")->status==204,"edit details");
+    check(get("download?id="+track)->get_header_value("Content-Disposition")==
+          // The httplib client percent-decodes header values. Browsers receive "The%20Band%20-%20Caf%C3%A9.mp3".
+          "attachment; filename=\"The Band - Caf_.mp3\"; filename*=UTF-8''The Band - Caf\xc3\xa9.mp3",
+          "download name from details");
+    check(post("library","action=edit&id="+track+"&title=+")->status==400 &&
+          post("library","action=edit&id=999&title=x")->status==404,"edit validation");
+    auto created=post("playlist","action=create&name=Evening");
+    check(created->status==200 && created->body.rfind("{\"id\":",0)==0,"create playlist");
+    auto playlist=created->body.substr(6,created->body.size()-7);
+    check(post("playlist","action=create&name=+")->status==400,"playlist name required");
+    check(post("playlist","action=add&id="+playlist+"&tracks="+track+","+track)->status==204,"add entries");
+    check(post("playlist","action=add&id="+playlist+"&tracks=x")->status==400 &&
+          post("playlist","action=add&id="+playlist+"&tracks=999")->status==400 &&
+          post("playlist","action=add&id=999&tracks="+track)->status==404,"reject invalid entries");
+    check(post("playlist","action=move&id="+playlist+"&from=1&to=0")->status==204 &&
+          post("playlist","action=move&id="+playlist+"&from=2&to=0")->status==400 &&
+          post("playlist","action=remove&id="+playlist+"&index=1")->status==204,"reorder and remove");
+    check(post("playlist","action=rename&id="+playlist+"&name=Late")->status==204 &&
+          get("library")->body.find(R"("name":"Late","tracks":[)"+track+"]")!=std::string::npos,"rename playlist");
+    check(post("music","action=source&value="+playlist)->status==204 &&
+          list()->body.find("\"source\":\""+playlist+"\"")!=std::string::npos,"play from playlist");
+    check(post("music","action=shuffle&value=1")->status==204 && post("music","action=shuffle&value=2")->status==400 &&
+          post("music","action=source&value=999")->status==400,"playback options");
+    check(post("playlist","action=delete&id="+playlist)->status==204 &&
+          list()->body.find(R"("source":"library")")!=std::string::npos,"deleted playlist falls back to the library");
+    check(post("library","action=rescan")->status==204,"rescan");
+
+    auto status=get("ytdlp");
+    check(status->status==200 && status->body.find(R"("release":null)")!=std::string::npos &&
+          status->body.find(R"("code":0,)")==1,"yt-dlp status");
+    check(list()->body.find(R"("ytdlp":{"revision":)")!=std::string::npos,"poll includes the yt-dlp revision");
+    check(post("ytdlp","action=queue&url=https%3A%2F%2Fexample.com%2Fa")->status==412,"queue needs yt-dlp");
+    check(post("ytdlp","action=install")->status==412,"install needs a source");
+    check(post("ytdlp","action=source&url=https%3A%2F%2Fgithub.com%2Fo%2Fr&code=000000")->status==410,"source needs a code");
+    check(post("ytdlp","action=source&url=https%3A%2F%2Fexample.com%2Fo%2Fr&code=1")->status==400,"GitHub repositories only");
+    auto shown=post("ytdlp","action=code");
+    auto pin=remote.state().pin;
+    check(shown->status==200 && pin.rfind("yt-dlp ",0)==0 && pin.size()==14,"code on the fire");
+    auto code=pin.substr(7,3)+pin.substr(11,3);
+    check(shown->body.find(code)==std::string::npos && get("ytdlp")->body.find(code)==std::string::npos,"code exposure");
+    check(post("pin")->status==200 && remote.state().pin.size()==6 && post("login","pin="+code)->status==401,
+          "the code never pairs");
+    check(post("ytdlp","action=source&url=https%3A%2F%2Fgithub.com%2Fo%2Fr&code=abcdef")->status==403,"wrong code");
+    check(post("ytdlp","action=source&url=https%3A%2F%2Fgithub.com%2Fo%2Fr&code="+code)->status==202,"confirm source");
+    check(post("ytdlp","action=source&url=https%3A%2F%2Fgithub.com%2Fo%2Fr&code="+code)->status==410,"single use");
+    ytdlp.wait();
+    status=get("ytdlp");
+    check(status->body.find(R"("source":"https://github.com/o/r")")!=std::string::npos &&
+          status->body.find(R"("error":null)")==std::string::npos && status->body.find(R"("hasLog":true)")!=std::string::npos,
+          "failed install is reported");
+    auto output=get("ytdlp/log?id=0");
+    check(output->status==200 && output->get_header_value("Content-Type")=="text/plain; charset=utf-8" &&
+          output->body.find("Cannot start ")!=std::string::npos && output->body.find("missing-curl")!=std::string::npos && output->body.find("exit status 127")!=std::string::npos,"install output");
+    check(get("ytdlp/log?id=7")->status==404 && post("ytdlp","action=retry&id=7")->status==404 &&
+          post("ytdlp","action=bogus")->status==400,"job validation");
+    check(post("ytdlp","action=uninstall")->status==204 && get("ytdlp")->body.find(R"("source":null)")!=std::string::npos,
+          "remove yt-dlp");
+    for (int i=0;i<4;++i) post("ytdlp","action=code"), post("ytdlp","action=source&url=https%3A%2F%2Fgithub.com%2Fo%2Fr&code=x");
+    check(post("ytdlp","action=source&url=https%3A%2F%2Fgithub.com%2Fo%2Fr&code=x")->status==429 &&
+          post("ytdlp","action=code")->status==429,"code cooldown");
+}
+
 void checkScreen(const std::string& file) {
     for (int m=0;m<1440;++m)
         check(ScreenSchedule::parse(ScreenSchedule::format(m))==m,"round trip local times");
@@ -231,11 +308,17 @@ int main(int argc, char**) {
         if (target) monitor=*target;
         return monitor;
     },[]{return 720;});
-    Music music(dir+"/music");
+    Library library(dir+"/music",dir+"/media");
+    Music music(library);
+    // No network in tests: curl is missing, so installs fail with their output.
+    Ytdlp::Options offline;
+    offline.curl=dir+"/missing-curl";
+    offline.search={dir+"/no-tools"};
+    Ytdlp ytdlp(dir+"/media/yt-dlp",library,offline);
     auto config=std::filesystem::path(dir)/"config";
     auto launcher=config/"autostart/local.fireplace.app.desktop";
     Autostart startup(config,"/home/pi/My Fireplace/fireplace",18080,true);
-    Remote remote("assets/",18080,1.0f,true,&music,&screen,{},&startup);
+    Remote remote("assets/",18080,1.0f,true,&music,&screen,{},&startup,&library,&ytdlp);
     httplib::Client client(remote.address());
     httplib::Headers headers={{"X-Fireplace","1"}};
     auto post=[&](std::string path,std::string form="") {
@@ -248,6 +331,11 @@ int main(int argc, char**) {
         return result ? result->status : 0;
     };
     check(upload("A.mp3","test")==401 && post("music","action=play")->status==401,"music authorization");
+    auto get=[&](std::string path){ return client.Get("/api/"+path,headers); };
+    check(get("library")->status==401 && get("download?id=1")->status==401 && get("ytdlp")->status==401 &&
+          get("ytdlp/log?id=0")->status==401 && post("library","action=rescan")->status==401 &&
+          post("playlist","action=create&name=x")->status==401 && post("ytdlp","action=code")->status==401 &&
+          remote.state().pin.empty(),"media authorization");
     auto state=[&] {return client.Get("/api/state",headers);};
     check(client.Get("/")->status==200,"remote page");
     check(remote.state().pin.empty(),"unrequested PIN");
@@ -329,9 +417,13 @@ int main(int argc, char**) {
           post("music","action=repeat&value=invalid")->status==400,"invalid playback commands");
     check(post("music","action=play")->status==503,"no output");
     check(setting("musicVolume",101)==400 && setting("musicVolume",59)==204,"music volume");
-    Music reopened(dir+"/music");
-    check(reopened.status().find("B & café.MP3")!=std::string::npos &&
-          reopened.status().find(R"("playing":0)")!=std::string::npos,"saved music starts stopped");
+    {
+        Library reloaded(dir+"/music",dir+"/media");
+        Music reopened(reloaded);
+        check(reopened.status().find("B & café.MP3")!=std::string::npos &&
+              reopened.status().find(R"("playing":0)")!=std::string::npos,"saved music starts stopped");
+    }
+    checkMedia(remote,ytdlp,tone,get,post,list);
     check(remote.state().crackle==16 && remote.state().volume==22,"quiet startup");
     auto dying=remote.state();
     dying.burn.manual=true;

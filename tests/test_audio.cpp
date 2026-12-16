@@ -1,4 +1,5 @@
 #include "audio.hpp"
+#include "library.hpp"
 #include "music.hpp"
 #include <cstdlib>
 #include <unistd.h>
@@ -81,7 +82,8 @@ void checkMusic() {
     } cleanup{dir};
     for (auto name:{"a.mp3","b.mp3"})
         std::filesystem::copy_file("tests/tone.mp3",std::filesystem::path(dir)/name);
-    Music music(dir);
+    Library library(dir,{});
+    Music music(library);
     auto has=[&](const char* value){return music.status().find(value)!=std::string::npos;};
     auto render=[&] {
         std::array<float,1024> buffer{};

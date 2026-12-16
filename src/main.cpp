@@ -1,9 +1,11 @@
 #include "fire.hpp"
 #include "audio.hpp"
+#include "library.hpp"
 #include "autostart.hpp"
 #include "music.hpp"
 #include "renderer.hpp"
 #include "screen.hpp"
+#include "ytdlp.hpp"
 
 #include <SDL.h>
 
@@ -181,11 +183,19 @@ void run(Options options) {
     // Start with an established fire.
     for (int i=0; i<90; ++i) fire.advance();
     bool snapshot = !options.output.empty();
-    std::optional<Music> library;
     auto home=dataDirectory();
     bool online=!snapshot && options.port;
-    if (online) library.emplace(home.empty() ? home : home/"music");
-    Music* music=library ? &*library : nullptr;
+    // Declared in dependency order. Destruction stops the remote first, then
+    // the downloader, playback and finally the library they all use.
+    std::optional<Library> library;
+    std::optional<Music> player;
+    std::optional<Ytdlp> ytdlp;
+    if (online) {
+        library.emplace(home.empty() ? home : home/"music",home);
+        player.emplace(*library);
+        if (!home.empty()) ytdlp.emplace(home/"yt-dlp",*library);
+    }
+    Music* music=player ? &*player : nullptr;
     std::optional<FireAudio> audio;
     if (!snapshot) audio.emplace(music);
     std::unique_ptr<ScreenPower> screen;
@@ -202,7 +212,7 @@ void run(Options options) {
     }
 #endif
     Remote remote(assets,snapshot ? 0 : options.port,fire.heat(),options.loopback,music,screen.get(),home,
-                  autostart ? &*autostart : nullptr);
+                  autostart ? &*autostart : nullptr,library ? &*library : nullptr,ytdlp ? &*ytdlp : nullptr);
     SDL_Rect windowed{SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,options.width,options.height};
     // A Pi may start fullscreen on a panel smaller than the default window.
     SDL_Rect bounds{};

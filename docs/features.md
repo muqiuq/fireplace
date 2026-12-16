@@ -3,7 +3,7 @@
 [Back to the README](../README.md) · [Installation](../README.md#-installation) · [Development](development.md)
 
 - **Fire** · [Controls](#fire-controls) · [Wood and burn time](#wood-and-burn-time) · [External button](#external-button) · [Keyboard shortcuts](#keyboard-controls)
-- **Audio** · [Fire sounds](#fire-sounds) · [Music](#music)
+- **Audio** · [Fire sounds](#fire-sounds) · [Music](#music) · [Playlists](#playlists) · [yt-dlp downloads](#yt-dlp-downloads)
 - **Messages** · [Effects](#message-effects) · [Timing](#message-timing) · [Queue and privacy](#message-queue)
 - **Remote and display** · [Pairing](#pairing) · [Raspberry Pi startup](#raspberry-pi-startup) · [Raspberry Pi screen](#raspberry-pi-screen) · [Network and privacy](#network-and-privacy)
 
@@ -100,17 +100,71 @@ the remote shows **Audio unavailable**.
 
 ### Music
 
-1. Tap **Upload MP3** and select one or more tracks. Each file can be up to 64 MiB. The app keeps existing files
-   if names collide.
-2. Choose a track and press **Play**. Music starts stopped on every launch.
+1. Tap **Library**, then **Upload MP3** and select one or more tracks. Each file can be up to 64 MiB. The app keeps
+   existing files if names collide.
+2. Tap the play button next to a track, or choose it in the music card and press **Play**. Music starts stopped on
+   every launch.
 3. Use **Music volume** to adjust playback independently of the crackle. Use the previous and next buttons to skip
    tracks, **Pause** to hold your place or **Stop** to return to the beginning of the track.
 
-**Repeat off** plays the remaining tracks in filename order and stops. **Repeat all** loops the library.
-**Repeat one** loops the current track.
+The first menu below the controls chooses what plays: **Whole library** in title order or one of your playlists.
+**Shuffle** mixes that order and keeps the current track first. **Repeat off** plays to the end and stops.
+**Repeat all** loops. **Repeat one** loops the current track.
 
-All paired devices share the library and playback controls. Files stay in `~/.fireplace/music` on the fireplace
-computer. You can also place MP3s there before launching the app.
+In the library, search by title, artist or album and sort by title, artist, date added or duration.
+
+- **Edit details** changes the title, artist and album that the remote shows. The MP3 file stays unchanged.
+- **Download MP3** saves a copy on the device you're using, named after the artist and title.
+- **Delete** removes the file from the fireplace computer and from every playlist.
+
+All paired devices share the library, playlists and playback controls. Files stay in `~/.fireplace/music` on the
+fireplace computer. You can also copy MP3s there and tap **Rescan folder**. Titles and artists come from the files'
+ID3 tags, or from the filename if a file has none. Fireplace keeps its index in `~/.fireplace/library.tsv`.
+
+### Playlists
+
+Open **Library → Playlists** and create a playlist. Then add tracks with the **+** button next to each track. Open a
+playlist to play it, change the order, remove entries, rename it or delete it. Deleting a playlist keeps its tracks in
+the library. A track can appear more than once. You can keep up to 100 playlists with up to 1000 tracks each.
+
+### yt-dlp downloads
+
+Fireplace can save audio from a URL as MP3 with yt-dlp, a separate open-source downloader. Fireplace doesn't include
+yt-dlp or its download address. You enter the address once and confirm it on the fire.
+
+1. Install ffmpeg on the fireplace computer: run `brew install ffmpeg` on a Mac or `sudo apt install ffmpeg` on the Pi.
+   YouTube also needs Deno 2.3 or later. On a Mac, run `brew install deno`. For the Pi, see the Linux instructions on
+   deno.com.
+2. In **yt-dlp downloads**, enter the GitHub address of the yt-dlp project and tap **Install**.
+3. The fire shows `yt-dlp` and a six-digit code for 60 seconds. Enter the code and tap **Confirm and install**.
+   Fireplace downloads the newest release for this computer, compares it with the checksum published in the release
+   and test-runs it.
+4. Paste a URL and tap **Download**.
+
+Fireplace downloads one URL at a time in the background, converts it to MP3 and adds it to the library. Downloads
+continue when you close the remote. Queued URLs resume after a restart.
+
+| Status | Meaning |
+| --- | --- |
+| Queued | Waiting for the downloads ahead of it |
+| Downloading | Shows progress and the time left |
+| Converting to MP3 | ffmpeg is creating the MP3 |
+| Added to your library | Tap play to listen |
+| Already in your library | The same item was downloaded before. Delete the track to download it again |
+| Failed | Shows the first error. Tap the output button for the full yt-dlp command and everything it printed |
+| Canceled | Stopped before it finished. Tap **Try again** to restart it |
+
+A URL that points into a playlist downloads only that item. Live streams and recordings longer than two hours are
+skipped. A download starts only while at least 512 MB of disk space is free. A download stops after 45 minutes.
+
+The card lists ffmpeg, ffprobe and the JavaScript runtime it found. Install anything missing and tap **Check again**.
+
+**Check for updates** asks GitHub for the newest release, and **Update to …** installs it. Sites change often, so
+update yt-dlp when downloads start to fail. **Change source** needs a new code from the fire. **Remove** deletes
+yt-dlp and forgets the address. Your music and the download list stay. Fireplace keeps yt-dlp, the queue and the
+output of each download in `~/.fireplace/yt-dlp/`.
+
+Only download content you have the right to download.
 
 ## Messages
 
@@ -215,8 +269,12 @@ The remote listens on all IPv4 interfaces at `0.0.0.0:8080` by default. It accep
 loopback clients. Use the numeric address shown on the display or `http://localhost:8080` on the same computer.
 If the preferred port is busy, the app chooses an available port and shows it in the address.
 
-**Use a trusted network.** HTTP traffic includes the PIN, pairing cookie, messages and MP3 uploads in clear text. Anyone on the
+**Use a trusted network.** HTTP traffic includes the PIN, pairing cookie, messages and MP3 transfers in clear text. Anyone on the
 local network can request a PIN on the display. Keep the port off the public internet.
+
+Fireplace connects to the internet only for [yt-dlp downloads](#yt-dlp-downloads): to GitHub when you install yt-dlp
+or check for updates, and to the sites in the URLs you queue. Until you confirm a yt-dlp address, the app makes no
+outbound connections. Every paired device can queue downloads and read their output.
 
 | Option | Effect |
 | --- | --- |

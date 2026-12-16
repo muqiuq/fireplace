@@ -5,32 +5,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#ifdef __APPLE__
-#include <CommonCrypto/CommonDigest.h>
-#else
-#include <glib.h>
-#endif
+#include "digest.hpp"
 
 namespace {
 std::string fingerprint(const std::string& secret) {
     if (secret.size()!=64 || secret.find_first_not_of("0123456789abcdef")!=std::string::npos)
         return {};
-#ifdef __APPLE__
-    unsigned char hash[CC_SHA256_DIGEST_LENGTH];
-    CC_SHA256(secret.data(),static_cast<CC_LONG>(secret.size()),hash);
-    constexpr char hex[]="0123456789abcdef";
-    std::string result;
-    for (auto byte:hash) {
-        result+=hex[byte>>4];
-        result+=hex[byte&15];
-    }
-    return result;
-#else
-    auto hash=g_compute_checksum_for_string(G_CHECKSUM_SHA256,secret.c_str(),secret.size());
-    std::string result(hash);
-    g_free(hash);
-    return result;
-#endif
+    return sha256(secret);
 }
 
 bool privateDirectory(const std::filesystem::path& folder) {

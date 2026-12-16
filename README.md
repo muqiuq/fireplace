@@ -31,8 +31,11 @@ Listen to the coals crackle, put on a song, or hide a message in the flames.
 
 - **[Fire sounds](docs/features.md#fire-sounds)** start with an occasional soft crackle. Set how often it happens
   and how loud it is. [Listen to a 30-second sample](docs/crackle.m4a).
-- **[Upload MP3s](docs/features.md#music)** to the fireplace computer. Repeat one track or the whole library
-  and adjust the music volume independently of the crackle.
+- **[Music library](docs/features.md#music)** on the fireplace computer. Upload MP3s, search, edit details and
+  download any track to your phone. Adjust the music volume independently of the crackle.
+- **[Playlists](docs/features.md#playlists)** with shuffle and repeat. Play the whole library or one playlist.
+- **[yt-dlp downloads](docs/features.md#yt-dlp-downloads)** save audio from a URL as MP3 in the background.
+  Fireplace installs yt-dlp from the GitHub address you enter and shows the full output if a download fails.
 
 ### 💌 Secret messages
 

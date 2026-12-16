@@ -140,19 +140,18 @@
     <section class="card" id="music" aria-labelledby="musicTitle">
       <div class="row">
         <h1 id="musicTitle">Music</h1>
-        <input type="file" id="files" multiple accept=".mp3,audio/mpeg" hidden>
-        <button id="upload" class="outline">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>
-          Upload MP3
+        <button id="openLibrary" class="outline">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h4v14H4ZM10 5h4v14h-4Zm6.5 1 3.8 13-3.8 1-3.6-13Z"/></svg>
+          Library
         </button>
       </div>
-      <div id="uploadStatus" class="muted" role="status"></div>
-      <div id="library" hidden>
-        <div class="row now">
-          <span id="musicStatus" class="muted"></span>
-          <span id="trackCount" class="muted"></span>
+      <div id="player" hidden>
+        <div class="now">
+          <div id="nowTitle" dir="auto"></div>
+          <div id="nowArtist" class="muted" dir="auto"></div>
+          <progress id="trackProgress" aria-label="Track position" max="1" value="0"></progress>
+          <div class="row muted times"><span id="elapsed">0:00</span><span id="musicStatus"></span><span id="total"></span></div>
         </div>
-        <select id="track" aria-label="Choose track"></select>
         <div class="row player">
           <div class="row transport">
             <button id="previous" aria-label="Previous track"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14M19 5v14L8 12Z"/></svg></button>
@@ -160,12 +159,70 @@
             <button id="next" aria-label="Next track"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14M5 5v14l11-7Z"/></svg></button>
             <button id="stop" aria-label="Stop"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12v12H6Z"/></svg></button>
           </div>
-          <select id="repeat" aria-label="Repeat">
-            <option value="off">Repeat off</option><option value="all">Repeat all</option><option value="one">Repeat one</option>
-          </select>
+          <div class="row modes">
+            <button id="shuffle" class="iconBtn" aria-pressed="false" aria-label="Shuffle" title="Shuffle">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3c5 0 7 10 12 10h3m-3-3 3 3-3 3M3 17h3c2 0 3.5-1.5 4.7-3.5M13.3 9.5C14.5 8 16 7 18 7h3m-3-3 3 3-3 3"/></svg>
+            </button>
+            <select id="repeat" aria-label="Repeat">
+              <option value="off">Repeat off</option><option value="all">Repeat all</option><option value="one">Repeat one</option>
+            </select>
+          </div>
+        </div>
+        <div class="row choose">
+          <select id="source" aria-label="Play from"></select>
+          <select id="track" aria-label="Choose track"></select>
         </div>
       </div>
-      <div id="noMusic" class="muted">Upload MP3s to play on the fireplace. Up to 64 MB each.</div>
+      <div id="noMusic" class="muted">Your library is empty. Upload MP3s in the library or download them with yt-dlp.</div>
+    </section>
+    <section class="card" id="ytdlp" aria-labelledby="ytdlpTitle">
+      <div class="row">
+        <h1 id="ytdlpTitle">yt-dlp downloads</h1>
+        <span id="ytdlpVersion" class="muted"></span>
+      </div>
+      <form id="sourceForm" hidden>
+        <p class="muted" id="sourceHint">Fireplace doesn’t include yt-dlp. Enter the GitHub address of the yt-dlp project. Fireplace installs its newest release for this computer.</p>
+        <label for="sourceUrl">yt-dlp GitHub address</label>
+        <input id="sourceUrl" type="url" placeholder="https://github.com/owner/repository" required spellcheck="false" autocomplete="off" autocapitalize="off">
+        <div id="codeStep" hidden>
+          <label for="sourceCode">Code shown on the fire</label>
+          <input id="sourceCode" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" placeholder="000000">
+          <div class="muted" id="codeHint"></div>
+        </div>
+        <div class="row actionsRow">
+          <button type="button" id="cancelSource" hidden>Cancel</button>
+          <button class="primary" id="sourceSubmit">Install</button>
+        </div>
+      </form>
+      <div id="ytdlpInstalled" hidden>
+        <div class="muted" id="ytdlpRelease"></div>
+        <div class="row wrap">
+          <button id="checkUpdates" class="small">Check for updates</button>
+          <button id="updateYtdlp" class="outline" hidden></button>
+          <button id="changeSource" class="small">Change source</button>
+          <button id="removeYtdlp" class="small subtle">Remove</button>
+        </div>
+      </div>
+      <div id="ytdlpTask" class="muted" role="status"></div>
+      <div id="ytdlpProblem" class="problem" hidden>
+        <span id="ytdlpError"></span>
+        <span class="row wrap"><button id="retryInstall" class="small" hidden>Install again</button><button id="ytdlpTaskLog" class="small">Show output</button></span>
+      </div>
+      <ul id="tools" aria-label="Dependencies"></ul>
+      <form id="queueForm" hidden>
+        <label for="videoUrl" class="sr">URL to download as MP3</label>
+        <div class="row">
+          <input id="videoUrl" type="url" placeholder="Paste a URL that yt-dlp supports" required spellcheck="false" autocomplete="off" autocapitalize="off">
+          <button class="primary" id="queueButton">Download</button>
+        </div>
+        <div class="muted">Saved as MP3 in your library. Only download content you have the right to download.</div>
+      </form>
+      <ul id="jobs" class="list"></ul>
+      <div class="row" id="jobSummary" hidden>
+        <span id="jobCount" class="muted"></span>
+        <button id="clearJobs" class="small">Clear finished</button>
+      </div>
+      <div id="ytdlpMessage" class="error" role="alert"></div>
     </section>
     <section class="card" id="manager" aria-labelledby="heading">
       <div class="row top">
@@ -250,6 +307,111 @@
   <p id="confirmBody"></p>
   <div class="row"><button id="cancel">Cancel</button><button id="remove">Remove</button></div>
 </dialog>
+<dialog id="libraryDialog" class="card inside wide" aria-labelledby="libraryTitle">
+  <div class="row">
+    <h1 id="libraryTitle">Library</h1>
+    <button class="iconBtn" id="closeLibrary" aria-label="Close">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+    </button>
+  </div>
+  <div class="tabs" role="tablist">
+    <button role="tab" id="tracksTab" aria-selected="true" aria-controls="tracksPanel">Tracks <span id="trackTotal"></span></button>
+    <button role="tab" id="playlistsTab" aria-selected="false" aria-controls="playlistsPanel">Playlists <span id="playlistTotal"></span></button>
+  </div>
+  <div id="tracksPanel" role="tabpanel" aria-labelledby="tracksTab">
+    <div class="row tools">
+      <input type="search" id="search" placeholder="Search title, artist or album" aria-label="Search the library" autocomplete="off">
+      <select id="sort" aria-label="Sort">
+        <option value="title">Title</option><option value="artist">Artist</option>
+        <option value="added">Recently added</option><option value="duration">Duration</option>
+      </select>
+    </div>
+    <div class="row tools wrap">
+      <input type="file" id="files" multiple accept=".mp3,audio/mpeg" hidden>
+      <button id="upload" class="outline">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>
+        Upload MP3
+      </button>
+      <button id="rescan" class="small">Rescan folder</button>
+      <span id="usage" class="muted"></span>
+    </div>
+    <div id="uploadStatus" class="muted" role="status"></div>
+    <ul id="trackList" class="list"></ul>
+    <div id="noTracks" class="muted empty"></div>
+  </div>
+  <div id="playlistsPanel" role="tabpanel" aria-labelledby="playlistsTab" hidden>
+    <div id="playlistIndex">
+      <form id="newPlaylist" class="row tools">
+        <input id="playlistName" maxlength="60" placeholder="New playlist name" required aria-label="New playlist name" autocomplete="off">
+        <button class="outline">Create</button>
+      </form>
+      <ul id="playlistList" class="list"></ul>
+      <div id="noPlaylists" class="muted empty">No playlists yet. Create one, then add tracks from the Tracks tab.</div>
+    </div>
+    <div id="playlistView" hidden>
+      <div class="row tools">
+        <button id="backToPlaylists" class="small">← All playlists</button>
+        <h2 id="playlistTitle" dir="auto"></h2>
+      </div>
+      <div class="row tools wrap">
+        <button id="playPlaylist" class="outline">Play</button>
+        <button id="renamePlaylist" class="small">Rename</button>
+        <button id="deletePlaylist" class="small subtle">Delete</button>
+        <span id="playlistInfo" class="muted"></span>
+      </div>
+      <ol id="entryList" class="list"></ol>
+      <div id="noEntries" class="muted empty">This playlist is empty. Add tracks from the Tracks tab.</div>
+    </div>
+  </div>
+  <div id="libraryError" class="error" role="alert"></div>
+</dialog>
+<dialog id="trackEditor" class="card inside" aria-labelledby="trackEditorTitle">
+  <h1 id="trackEditorTitle">Edit details</h1>
+  <form id="trackForm">
+    <label for="trackTitle">Title</label>
+    <input id="trackTitle" maxlength="200" required autocomplete="off" dir="auto">
+    <label for="trackArtist">Artist</label>
+    <input id="trackArtist" maxlength="200" autocomplete="off" dir="auto">
+    <label for="trackAlbum">Album</label>
+    <input id="trackAlbum" maxlength="200" autocomplete="off" dir="auto">
+    <div class="muted" id="trackFile"></div>
+    <div id="trackError" class="error" role="alert"></div>
+    <div class="row actionsRow"><button type="button" id="cancelTrack">Cancel</button><button class="primary" id="saveTrack">Save</button></div>
+  </form>
+</dialog>
+<dialog id="playlistPicker" class="card inside" aria-labelledby="pickerTitle">
+  <h1 id="pickerTitle">Add to playlist</h1>
+  <form id="pickerForm">
+    <p class="muted" id="pickerTrack" dir="auto"></p>
+    <label for="pickerList">Playlist</label>
+    <select id="pickerList"></select>
+    <input id="pickerName" maxlength="60" placeholder="New playlist name" aria-label="New playlist name" autocomplete="off" hidden>
+    <div id="pickerError" class="error" role="alert"></div>
+    <div class="row actionsRow"><button type="button" id="cancelPicker">Cancel</button><button class="primary" id="addToPlaylist">Add</button></div>
+  </form>
+</dialog>
+<dialog id="outputDialog" class="card inside wide" aria-labelledby="outputTitle">
+  <div class="row">
+    <h1 id="outputTitle">yt-dlp output</h1>
+    <button class="iconBtn" id="closeOutput" aria-label="Close">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+    </button>
+  </div>
+  <pre id="output" tabindex="0" aria-label="Command output"></pre>
+  <div class="row"><span id="outputInfo" class="muted" role="status"></span><button id="copyOutput" class="outline">Copy output</button></div>
+</dialog>
+<template id="trackRow">
+  <li>
+    <div class="info"><strong dir="auto"></strong><span class="muted sub" dir="auto"></span></div>
+    <div class="actions">
+      <button class="iconBtn" data-action="play"></button>
+      <button class="iconBtn" data-action="add"></button>
+      <a class="iconBtn" data-action="download" download></a>
+      <button class="iconBtn" data-action="edit"></button>
+      <button class="iconBtn" data-action="remove"></button>
+    </div>
+  </li>
+</template>
 <template id="noteRow">
   <li>
     <div class="row meta">

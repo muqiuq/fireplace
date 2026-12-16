@@ -1,5 +1,6 @@
 #include "music.hpp"
 #include "audio.hpp"
+#include "library.hpp"
 #include "text.hpp"
 
 #define DR_MP3_ONLY_MP3
@@ -7,44 +8,54 @@
 #include "vendor/dr_mp3.h"
 
 #include <algorithm>
-#include <cerrno>
+#include <array>
+#include <charconv>
 #include <condition_variable>
-#include <cstdio>
 #include <iomanip>
+#include <map>
 #include <mutex>
-#include <set>
+#include <optional>
+#include <random>
 #include <sstream>
+#include <sys/stat.h>
 #include <thread>
-#include <unistd.h>
+#include <vector>
 
 namespace fs=std::filesystem;
 
 namespace {
-bool validName(const std::string& name) {
-    if (name.size()<5 || name.size()>240 || name.front()=='.' ||
-        name.find_first_of("/\\")!=std::string::npos || !visibleLength(name,240)) return false;
-    auto ext=name.substr(name.size()-4);
-    return ext==".mp3" || ext==".Mp3" || ext==".mP3" || ext==".MP3";
-}
-
 struct Decoder {
     drmp3 source{};
     bool opened=false;
     bool open(const fs::path& file) {
-        std::error_code ec;
-        return fs::is_regular_file(fs::symlink_status(file,ec)) &&
+        struct stat info{};
+        return lstat(file.c_str(),&info)==0 && S_ISREG(info.st_mode) &&
                (opened=drmp3_init_file(&source,file.c_str(),nullptr));
     }
     ~Decoder() { if (opened) drmp3_uninit(&source); }
 };
+
+int parseId(const std::string& value) {
+    int id=0;
+    auto end=value.data()+value.size();
+    auto parsed=std::from_chars(value.data(),end,id);
+    return parsed.ec==std::errc{} && parsed.ptr==end && id>0 ? id : 0;
+}
 } // namespace
 
 struct Music::Impl {
-    fs::path folder;
-    std::set<std::string> tracks;
-    std::string current, repeat="off";
+    Library& library;
+    // The play order holds track IDs from the current source, shuffled if requested.
+    std::vector<int> order;
+    size_t position=0;
+    int current=0;
+    std::string source="library", repeat="off";
+    bool shuffle=false;
     bool active=false, paused=false, failed=false, quit=false;
     int level=35;
+    unsigned seen=0;
+    size_t played=0;
+    std::mt19937 random;
     std::mutex mutex;
     std::condition_variable changed;
     std::thread worker;
@@ -54,14 +65,8 @@ struct Music::Impl {
     size_t head=0, count=0;
     unsigned revision=0;
 
-    explicit Impl(fs::path path) : folder(std::move(path)) {
-        std::error_code ec;
-        for (fs::directory_iterator it(folder,ec),end; !ec && it!=end; it.increment(ec)) {
-            auto name=it->path().filename().string();
-            std::error_code error;
-            if (validName(name) && fs::is_regular_file(it->symlink_status(error))) tracks.insert(name);
-        }
-        if (!tracks.empty()) current=*tracks.begin();
+    Impl(Library& music,unsigned seed) : library(music), random(seed ? seed : std::random_device{}()) {
+        sync();
         worker=std::thread([this]{ run(); });
     }
     ~Impl() {
@@ -77,7 +82,84 @@ struct Music::Impl {
         paused=failed=false;
         ++revision;
         head=count=0;
+        played=0;
         changed.notify_all();
+    }
+    std::vector<int> shuffled(std::vector<int> list,int first) {
+        std::shuffle(list.begin(),list.end(),random);
+        auto it=std::find(list.begin(),list.end(),first);
+        if (it!=list.end()) std::iter_swap(list.begin(),it);
+        return list;
+    }
+    // Keep the shuffled order of the tracks that remain and add new ones at random.
+    std::vector<int> merge(const std::vector<int>& list) {
+        std::map<int,int> left;
+        for (int id:list) ++left[id];
+        std::vector<int> result, added;
+        for (int id:order) {
+            auto it=left.find(id);
+            if (it!=left.end() && it->second>0) {
+                --it->second;
+                result.push_back(id);
+            }
+        }
+        for (int id:list) {
+            auto& n=left[id];
+            if (n>0) {
+                --n;
+                added.push_back(id);
+            }
+        }
+        std::shuffle(added.begin(),added.end(),random);
+        result.insert(result.end(),added.begin(),added.end());
+        return result;
+    }
+    // Call with the lock held after the library or the source changed.
+    void apply(std::vector<int> list,unsigned version) {
+        seen=version;
+        order=shuffle ? merge(list) : std::move(list);
+        if (position<order.size() && order[position]==current) return;
+        auto it=std::find(order.begin(),order.end(),current);
+        if (it!=order.end()) {
+            position=size_t(it-order.begin());
+            return;
+        }
+        // The current track was deleted or removed from the playlist.
+        if (order.empty()) {
+            position=0;
+            current=0;
+            reset(false);
+            return;
+        }
+        bool had=current!=0;
+        position=std::min(position,order.size()-1);
+        current=order[position];
+        if (had && active) reset(!paused);
+    }
+    // Call without the lock. The audio callback only try-locks this mutex,
+    // so it must never be held while waiting for the library.
+    void sync() {
+        bool force=false;
+        for (int attempt=0; attempt<4; ++attempt) {
+            auto version=library.revision();
+            std::string from;
+            {
+                std::lock_guard<std::mutex> guard(mutex);
+                if (!force && version==seen) return;
+                from=source;
+            }
+            auto list=library.order(from);
+            std::lock_guard<std::mutex> guard(mutex);
+            if (source!=from) continue;
+            if (!list) {
+                // The playlist was deleted. Fall back to the whole library.
+                source="library";
+                force=true;
+                continue;
+            }
+            apply(std::move(*list),version);
+            return;
+        }
     }
     bool decode(const fs::path& path,unsigned id) {
         Decoder decoder;
@@ -112,15 +194,37 @@ struct Music::Impl {
             if (!frames) return decoded;
         }
     }
+    // Call with the lock held when a track finished.
+    void advance() {
+        if (order.empty()) {
+            reset(false);
+            return;
+        }
+        if (position+1<order.size()) {
+            current=order[++position];
+            return;
+        }
+        if (shuffle && order.size()>1) order=shuffled(order,0);
+        position=0;
+        current=order[0];
+        if (repeat!="all") reset(false);
+    }
     void run() {
         std::unique_lock<std::mutex> guard(mutex);
         for (;;) {
             changed.wait(guard,[&]{return quit || active;});
             if (quit) return;
-            auto id=revision;
-            auto path=folder/current;
             guard.unlock();
-            bool ok=decode(path,id);
+            sync();
+            guard.lock();
+            if (quit) return;
+            if (!active) continue;
+            auto id=revision;
+            int track=current;
+            played=0;
+            guard.unlock();
+            auto path=library.path(track);
+            bool ok=!path.empty() && decode(path,id);
             guard.lock();
             // Drain the last samples before changing the title or looping.
             changed.wait(guard,[&]{return quit || revision!=id || !count;});
@@ -129,18 +233,12 @@ struct Music::Impl {
             if (!ok) {
                 reset(false);
                 failed=true;
-            } else if (repeat!="one") {
-                auto next=tracks.upper_bound(current);
-                if (next==tracks.end()) {
-                    current=*tracks.begin();
-                    if (repeat!="all") reset(false);
-                } else current=*next;
-            }
+            } else if (repeat!="one") advance();
         }
     }
 };
 
-Music::Music(fs::path folder) : impl(new Impl(std::move(folder))) {}
+Music::Music(Library& library,unsigned seed) : impl(new Impl(library,seed)) {}
 Music::~Music()=default;
 
 void Music::mix(float* stereo,int frames) {
@@ -154,6 +252,7 @@ void Music::mix(float* stereo,int frames) {
         p.head=(p.head+1)%p.samples.size();
     }
     p.count-=n;
+    p.played+=n;
     p.changed.notify_one();
 }
 
@@ -164,24 +263,83 @@ void Music::volume(int percent) {
 
 bool Music::control(const std::string& action,const std::string& value) {
     auto& p=*impl;
+    p.sync();
+    if (action=="source") {
+        auto from=value=="library" ? value : std::to_string(parseId(value));
+        if (from=="0") return false;
+        auto version=p.library.revision();
+        auto list=p.library.order(from);
+        if (!list) return false;
+        std::lock_guard<std::mutex> guard(p.mutex);
+        p.source=from;
+        p.seen=version;
+        p.order=p.shuffle ? p.shuffled(std::move(*list),0) : std::move(*list);
+        p.position=0;
+        p.current=p.order.empty() ? 0 : p.order[0];
+        p.reset(p.active && !p.paused && p.current);
+        return true;
+    }
+    if (action=="shuffle") {
+        if (value!="0" && value!="1") return false;
+        std::string from;
+        {
+            std::lock_guard<std::mutex> guard(p.mutex);
+            from=p.source;
+        }
+        auto version=p.library.revision();
+        auto list=p.library.order(from);
+        std::lock_guard<std::mutex> guard(p.mutex);
+        if (!list || from!=p.source) return false;
+        p.shuffle=value=="1";
+        p.seen=version;
+        p.order=p.shuffle ? p.shuffled(std::move(*list),p.current) : std::move(*list);
+        auto it=std::find(p.order.begin(),p.order.end(),p.current);
+        p.position=it==p.order.end() ? 0 : size_t(it-p.order.begin());
+        if (it==p.order.end()) p.current=p.order.empty() ? 0 : p.order[0];
+        return true;
+    }
+    if (action=="select" || (action=="play" && !value.empty())) {
+        // Older remotes select by filename.
+        int id=parseId(value);
+        if (!id) id=p.library.findFile(value);
+        if (!id || !p.library.track(id)) return false;
+        bool listed;
+        {
+            std::lock_guard<std::mutex> guard(p.mutex);
+            listed=std::find(p.order.begin(),p.order.end(),id)!=p.order.end();
+        }
+        // A track outside the current playlist switches playback to the library.
+        std::optional<std::vector<int>> all;
+        unsigned version=0;
+        if (!listed) {
+            version=p.library.revision();
+            all=p.library.order("library");
+        }
+        std::lock_guard<std::mutex> guard(p.mutex);
+        if (all) {
+            p.source="library";
+            p.seen=version;
+            p.order=p.shuffle ? p.shuffled(std::move(*all),id) : std::move(*all);
+        }
+        auto it=std::find(p.order.begin(),p.order.end(),id);
+        if (it==p.order.end()) return false;
+        p.position=size_t(it-p.order.begin());
+        p.current=id;
+        p.reset(action=="play" || (p.active && !p.paused));
+        return true;
+    }
     std::lock_guard<std::mutex> guard(p.mutex);
     if (action=="repeat" && (value=="off" || value=="one" || value=="all")) p.repeat=value;
-    else if (p.tracks.empty()) return false;
+    else if (p.order.empty()) return false;
     else if (action=="play") {
         if (!p.active) p.reset(true);
         p.paused=false;
     } else if (action=="pause" && p.active) p.paused=true;
     else if (action=="stop") p.reset(false);
-    else if (action=="select" && p.tracks.count(value)) {
-        p.current=value;
-        p.reset(p.active && !p.paused);
-    } else if (action=="next" || action=="previous") {
-        auto it=p.tracks.find(p.current);
-        if (action=="previous") {
-            if (it==p.tracks.begin()) it=p.tracks.end();
-            --it;
-        } else if (++it==p.tracks.end()) it=p.tracks.begin();
-        p.current=*it;
+    else if (action=="next" || action=="previous") {
+        if (action=="previous") p.position=p.position ? p.position-1 : p.order.size()-1;
+        else p.position=(p.position+1)%p.order.size();
+        p.current=p.order[p.position];
         p.reset(p.active && !p.paused);
     } else return false;
     return true;
@@ -189,52 +347,32 @@ bool Music::control(const std::string& action,const std::string& value) {
 
 std::string Music::status() {
     auto& p=*impl;
-    std::lock_guard<std::mutex> guard(p.mutex);
-    std::ostringstream out;
-    out<<"{\"playing\":"<<(p.active && !p.paused)<<",\"paused\":"<<p.paused
-       <<",\"failed\":"<<p.failed<<",\"volume\":"<<p.level<<",\"repeat\":"<<std::quoted(p.repeat)
-       <<",\"track\":"<<std::quoted(p.current)<<",\"tracks\":[";
-    bool first=true;
-    for (const auto& name:p.tracks) {
-        if (!first) out<<',';
-        out<<std::quoted(name);
-        first=false;
+    p.sync();
+    int id;
+    std::vector<int> ids;
+    {
+        std::lock_guard<std::mutex> guard(p.mutex);
+        id=p.current;
+        ids=p.order;
     }
+    auto track=p.library.track(id);
+    // Remotes from before the library manager list filenames.
+    auto names=p.library.files(ids);
+    auto version=p.library.revision();
+    std::ostringstream out;
+    std::lock_guard<std::mutex> guard(p.mutex);
+    double elapsed=double(p.played)/2/Crackle::sampleRate;
+    out<<"{\"playing\":"<<(p.active && !p.paused)<<",\"paused\":"<<p.paused
+       <<",\"failed\":"<<p.failed<<",\"volume\":"<<p.level<<",\"repeat\":"<<jsonString(p.repeat)
+       <<",\"shuffle\":"<<p.shuffle<<",\"source\":"<<jsonString(p.source)
+       <<",\"current\":"<<id<<",\"position\":"<<p.position<<",\"count\":"<<p.order.size()
+       <<",\"title\":"<<jsonString(track ? track->title : "")
+       <<",\"artist\":"<<jsonString(track ? track->artist : "")
+       <<",\"duration\":"<<(track ? track->duration : -1)
+       <<",\"elapsed\":"<<std::fixed<<std::setprecision(1)<<elapsed
+       <<",\"libraryRevision\":"<<version
+       <<",\"track\":"<<jsonString(track ? track->file : "")<<",\"tracks\":[";
+    for (size_t i=0; i<names.size(); ++i) out<<(i ? "," : "")<<jsonString(names[i]);
     out<<"]}";
     return out.str();
-}
-
-int Music::upload(const std::string& name,size_t bytes,const std::function<bool(const Sink&)>& read) {
-    if (!validName(name) || !bytes) return 400;
-    if (bytes>uploadLimit) return 413;
-    std::error_code ec;
-    auto& folder=impl->folder;
-    fs::create_directories(folder,ec);
-    if (ec) return 500;
-    auto temp=(folder/".upload-XXXXXX").string();
-    int fd=mkstemp(temp.data());
-    if (fd<0) return 500;
-    struct Cleanup {
-        const char* path;
-        ~Cleanup() { unlink(path); }
-    } cleanup{temp.c_str()};
-    std::unique_ptr<FILE,decltype(&fclose)> file(fdopen(fd,"wb"),fclose);
-    if (!file) { close(fd); return 500; }
-    size_t remaining=bytes;
-    bool ok=read([&](const char* data,size_t n){
-        if (n>remaining || fwrite(data,1,n,file.get())!=n) return false;
-        remaining-=n;
-        return true;
-    });
-    if (ferror(file.get()) || fclose(file.release())!=0) return 500;
-    if (!ok || remaining) return 400;
-    Decoder decoder;
-    float pcm[1152*2];
-    if (!decoder.open(temp) || !drmp3_read_pcm_frames_f32(&decoder.source,1152,pcm)) return 415;
-    // Publish only complete files. A concurrent upload can never overwrite one.
-    if (link(temp.c_str(),(folder/name).c_str())!=0) return errno==EEXIST ? 409 : 500;
-    std::lock_guard<std::mutex> guard(impl->mutex);
-    impl->tracks.insert(name);
-    if (impl->current.empty()) impl->current=name;
-    return 204;
 }

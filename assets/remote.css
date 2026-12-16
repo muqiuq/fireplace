@@ -224,7 +224,7 @@ select { font:inherit; font-size:14px; color:#ffebd6; background:#191411; border
 #music { padding:22px 26px }
 #music .now,#noMusic,#uploadStatus:not(:empty) { margin-top:16px }
 #uploadStatus { overflow-wrap:anywhere; color:var(--gold) }
-#track { margin-top:7px; width:100%; font-size:16px; padding:11px 12px; text-overflow:ellipsis }
+#track,#source { font-size:15px; padding:9px 10px; text-overflow:ellipsis }
 #upload { color:var(--gold); border-color:#916039; background:#362518 }
 .player { margin-top:16px; flex-wrap:wrap; gap:8px }
 .transport { gap:6px }
@@ -277,3 +277,93 @@ select { font:inherit; font-size:14px; color:#ffebd6; background:#191411; border
 #piTime { color:var(--gold) }
 #saveScreen { width:auto; padding:0 18px; height:42px; font-size:14px }
 #cancelScreen { font-size:15px; min-height:42px }
+
+/* Now playing, the library and yt-dlp downloads */
+#music .now { margin-top:14px }
+#nowTitle { font:normal 22px/1.3 Georgia,serif; letter-spacing:-.3px; overflow-wrap:anywhere }
+#nowArtist { margin-top:2px; font-size:14px; overflow-wrap:anywhere }
+#nowArtist:empty { display:none }
+#trackProgress { margin-top:12px }
+.times { font-size:13px; margin-top:6px; font-variant-numeric:tabular-nums }
+.modes { gap:8px }
+#shuffle { border-radius:10px }
+#shuffle[aria-pressed=true] { color:#ffc18a; border-color:#bf875a; background:#3a2518 }
+.choose { margin-top:12px; gap:8px }
+.choose select { flex:1 1 0; width:0 }
+#openLibrary { color:var(--gold); border-color:#916039; background:#362518 }
+#ytdlp { padding:22px 26px }
+#ytdlpVersion { font-variant-numeric:tabular-nums }
+#ytdlp form,#ytdlpInstalled,#ytdlpTask:not(:empty),#tools:not(:empty),#jobs:not(:empty) { margin-top:14px }
+#sourceHint { margin:0 0 4px; max-width:none; font-size:14px }
+#ytdlp label { display:block; font-size:14px; margin:12px 0 6px; color:var(--muted) }
+#ytdlp input { width:100%; padding:10px 12px; min-height:44px; min-width:0 }
+#sourceCode { font:20px ui-monospace,monospace; letter-spacing:.3em; max-width:180px }
+#codeHint { margin-top:6px; color:var(--gold) }
+#queueForm .row { gap:8px }
+#queueForm .muted { margin-top:8px; font-size:13px }
+#queueButton,#sourceSubmit,#saveTrack,#addToPlaylist { width:auto; padding:0 18px; height:44px; font-size:15px; flex-shrink:0 }
+.actionsRow { justify-content:flex-end; gap:16px; margin-top:16px }
+.wrap { flex-wrap:wrap; gap:6px 16px; justify-content:flex-start }
+#ytdlpInstalled .wrap { margin-top:8px }
+button.small { font-size:14px; min-height:38px; color:#f2e7dd; font-weight:500 }
+button.subtle { color:var(--muted) }
+#updateYtdlp { height:38px }
+#ytdlpRelease { font-size:13px; overflow-wrap:anywhere }
+.problem { margin-top:12px; padding:10px 12px; border:1px solid #ab6847; border-radius:10px; background:#38231a; color:#ffcfb8; font-size:14px; gap:6px 12px; justify-content:space-between; flex-wrap:wrap; overflow-wrap:anywhere }
+.problem:not([hidden]) { display:flex; align-items:center }
+#tools { list-style:none; padding:0; margin-bottom:0; font-size:13px; display:grid; gap:4px; color:var(--muted) }
+#tools li { display:flex; gap:8px; align-items:baseline; overflow-wrap:anywhere }
+#tools .ok { color:#bcd9a9 }
+#tools .missing { color:#ff9f86 }
+#tools .warn { color:#eebe88 }
+#tools button { margin-top:2px }
+.list { list-style:none; margin:12px 0 0; padding:0 }
+.list li { display:flex; align-items:center; gap:12px; padding:10px 0; border-top:1px solid var(--line) }
+.list .info { flex:1; min-width:0; display:flex; flex-direction:column; align-items:stretch; text-align:left; gap:1px }
+.list button.info { color:inherit; font-weight:inherit; padding:4px 0 }
+.list strong { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.list .sub { font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.list .sub.failure { color:#ffab91; white-space:normal; overflow-wrap:anywhere }
+.list li.current strong { color:var(--gold) }
+.list .actions { flex-shrink:0; gap:4px }
+.list .iconBtn { width:36px; height:36px }
+.list .iconBtn:disabled { opacity:.35; cursor:default }
+.list progress { margin-top:6px }
+#jobs li[data-state=added] .sub { color:#bcd9a9 }
+#jobSummary { margin-top:6px; font-size:14px }
+a.iconBtn { display:flex; align-items:center; justify-content:center; text-decoration:none }
+dialog.wide { width:min(760px,96vw) }
+.tabs { display:flex; gap:4px; margin-top:12px; border-bottom:1px solid var(--line) }
+.tabs button { padding:10px 12px; color:var(--muted); border-bottom:2px solid transparent; font-size:15px; margin-bottom:-1px; border-radius:0 }
+.tabs button[aria-selected=true] { color:var(--gold); border-bottom-color:var(--gold) }
+.tabs span { font-size:13px; font-weight:400; opacity:.8 }
+.tools { gap:10px; margin-top:12px }
+#search,#playlistName { flex:1; min-width:0; padding:9px 12px; min-height:42px }
+#usage { margin-left:auto; font-size:13px }
+#uploadStatus:not(:empty) { margin-top:10px }
+.empty { padding:28px 0; text-align:center }
+#playlistTitle { flex:1; min-width:0; overflow-wrap:anywhere; font:normal 22px Georgia,serif }
+#playlistInfo { font-size:13px }
+#libraryDialog .list { max-height:min(56dvh,560px); overflow-y:auto }
+#output { margin:16px 0; max-height:60dvh; overflow:auto; background:#0d0b0a; border:1px solid #3a302a; border-radius:10px; padding:12px; font:12px/1.5 ui-monospace,Menlo,monospace; white-space:pre-wrap; overflow-wrap:anywhere; color:#eadfd6 }
+#outputTitle { font-size:24px; overflow-wrap:anywhere }
+#trackForm label,#pickerForm label { display:block; font-size:14px; color:var(--muted); margin:14px 0 6px }
+#trackForm input,#pickerForm input,#pickerForm select { width:100%; padding:10px 12px; min-height:44px; font-size:16px }
+#pickerName { margin-top:8px }
+#pickerTrack { margin:8px 0 0; max-width:none; overflow-wrap:anywhere }
+#trackFile { margin-top:12px; font-size:13px; overflow-wrap:anywhere }
+#trackEditor,#playlistPicker { width:min(440px,94vw) }
+@media(max-width:930px) {
+  #ytdlp { padding-inline:18px }
+}
+@media(max-width:790px) {
+  #ytdlp { padding:16px }
+  #ytdlpTitle { font-size:25px }
+  .list .actions { gap:2px }
+  .list .iconBtn { width:34px; height:34px }
+  dialog.wide { width:100vw; max-width:100vw; max-height:100dvh; height:100dvh; border-radius:0 }
+  #libraryDialog .list { max-height:none }
+}
+@media(max-width:420px) {
+  #nowTitle { font-size:20px }
+}

@@ -55,7 +55,7 @@ tar -xzf fireplace-linux-aarch64.tar.gz
 
 Keep the executable and its `assets` directory together. The binary needs SDL2, libpng16, GLib, Pango/Cairo,
 DejaVu fonts, the GLES runtime, libwayland-client, libX11 and libXext. The build dependencies above also install
-the runtime libraries.
+the runtime libraries. yt-dlp downloads also need `curl` and, for MP3 conversion, `ffmpeg`.
 
 ## Display and performance
 
@@ -99,7 +99,9 @@ uses a private copy of the assets, so rebuild it with `make app` to pick up chan
 ## Verification
 
 - `make test` checks the simulation, fuel consumption, daily and overnight screen schedules, remote API, persistent pairing, lettering,
-  crackle, MP3 uploads and playback without opening a window or playing through speakers. The remote test uses
+  crackle, MP3 uploads and playback, ID3 tags, the library index, playlists and the yt-dlp installer and download queue
+  without opening a window or playing through speakers. The yt-dlp tests use a fake `curl` and a fake yt-dlp script
+  and never touch the network. The remote test uses
   loopback only. Run `build/release/test_remote --expiry` to also test the full 60-second PIN expiration.
 - `make smoke` exercises the graphics path at two aspect ratios and writes PNGs under `build/release/`. It needs a
   display session.
@@ -127,7 +129,9 @@ a separate erosion pattern to reveal glowing fissures, form ash and burn away th
 flames behind it. macOS uses desktop OpenGL and Linux uses OpenGL ES. See [artwork notes](artwork.md) for the
 generated source assets and prompts.
 
-MP3 playback uses David Reid’s dr_mp3 0.7.4, included with its license in `src/vendor/dr_mp3.h`. The remote uses
+MP3 playback uses David Reid’s dr_mp3 0.7.4, included with its license in `src/vendor/dr_mp3.h`. `src/library.cpp`
+indexes the music folder and reads ID3 tags with `src/id3.cpp`. `src/ytdlp.cpp` runs curl and yt-dlp through
+`src/process.cpp`, which starts each child in its own process group with only stdin, stdout and stderr open. The remote uses
 cpp-httplib 0.28.0, included under its MIT license in `src/vendor/`. The app rasterizes text with Core Text on macOS
 and Pango/Cairo on Linux. Glyph coverage depends on installed fonts. The 40-character limit counts Unicode code
 points, so a combined emoji may take multiple places.
