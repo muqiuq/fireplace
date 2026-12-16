@@ -1,5 +1,6 @@
 #pragma once
 
+#include "burn.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -15,6 +16,7 @@ struct Log {
     float length, radius, atlasY, age;
 
     float top(float atX) const {
+        if (age>=1) return 0;
         float along = (atX-x)/cosine;
         // Approximate the same rounded, eroding profile as timber() in
         // the shader, including the loss of material near both ends.
@@ -29,12 +31,13 @@ struct Log {
 };
 
 struct Stack {
-    std::array<Log,4> logs{};
-    void update(double elapsed,float fuel=1);
+    std::array<Log,Burn::capacity> logs{};
+    void update(double elapsed,const Burn& burn={});
     float sourceHeight(int layer, float x) const {
         if (layer == 2) return 51;
         int first = layer*2;
-        return std::max({78.0f,logs[first].top(x),logs[first+1].top(x)});
+        float y=std::max({78.0f,logs[first].top(x),logs[first+1].top(x)});
+        return layer==1 ? std::max(y,logs[4].top(x)) : y;
     }
 };
 } // namespace hearth

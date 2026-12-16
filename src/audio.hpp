@@ -9,9 +9,11 @@ class Crackle {
 public:
     static constexpr int sampleRate=48000;
     explicit Crackle(std::uint32_t seed) : randomState(seed ? seed : 1) {}
-    // Interleaved stereo. The generator belongs to the audio thread.
-    void render(float* output,int frames,int activity,int volume);
+    // Interleaved stereo. Returns true if the generator had to be reset.
+    bool render(float* output,int frames,int activity,int volume);
+    int quietMs() const { return quietFrames/(sampleRate/1000); }
 private:
+    friend struct CrackleTest;
     struct Grain {
         int delay=0, age=0, length=0;
         float left=0, right=0;
@@ -21,7 +23,9 @@ private:
     std::array<Grain,48> grains{};
     std::uint32_t randomState;
     float gain=0;
-    double untilBurst=0.45;
+    double untilBurst=0;
+    int quietFrames=0;
+    double quietFraction=0;
     float random();
     void burst();
 };
@@ -35,11 +39,16 @@ public:
     FireAudio(const FireAudio&)=delete;
     FireAudio& operator=(const FireAudio&)=delete;
     bool available() const { return device!=0; }
+    int quietMs() const { return quiet.load(std::memory_order_relaxed); }
+    unsigned recoveries() const { return resets.load(std::memory_order_relaxed); }
     void set(int activity,int volume);
 private:
+    friend struct CrackleTest;
     static void SDLCALL mix(void* userdata,Uint8* bytes,int length);
     SDL_AudioDeviceID device=0;
     Music* music;
     Crackle crackle;
     std::atomic<int> activity{0}, volume{0};
+    std::atomic<int> quiet{0};
+    std::atomic<unsigned> resets{0};
 };

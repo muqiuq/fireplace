@@ -1,4 +1,5 @@
 #include "remote.hpp"
+#include "autostart.hpp"
 #include "music.hpp"
 #include "screen.hpp"
 #include <atomic>
@@ -41,14 +42,38 @@ void checkPairings(const std::string& home) {
               cookie.find("Secure")==std::string::npos,"persistent HTTP cookie");
         return cookie.substr(0,cookie.find(';'));
     };
-    std::string first,second;
+    std::string first,second,button;
+    auto getButton=[&](Remote& remote,httplib::Client& client,const std::string& action) {
+        httplib::Headers h={{"Cookie",first},{"X-Fireplace","1"}};
+        auto result=client.Post("/api/button",h,"action="+action,"application/x-www-form-urlencoded");
+        std::string prefix="{\"url\":\""+remote.address();
+        check(result && result->status==200 && result->body.find(prefix+"/button/add-log/")==0,
+              "paired browser can configure the button");
+        return result->body.substr(prefix.size(),result->body.size()-prefix.size()-2);
+    };
     {
         Remote remote("assets/",18081,1,true,nullptr,nullptr,home);
         httplib::Client client(remote.address());
         first=login(remote,client);
         second=login(remote,client);
         check(first!=second,"distinct pairings");
+        check(client.Post("/api/button",{{"X-Fireplace","1"}},"action=show",
+                          "application/x-www-form-urlencoded")->status==401,"protect button URL");
+        button=getButton(remote,client,"show");
+        check(button.size()==80 && button==getButton(remote,client,"show"),"stable button token");
+        auto wrong=button;
+        wrong.back()=wrong.back()=='a' ? 'b' : 'a';
+        check(client.Get(wrong)->status==403 && client.Post(wrong)->status==403 &&
+              client.Head(button)->status==403 && client.Get(button+"?preview")->status==403 &&
+              client.Get(button,{{"Origin","http://example.org"}})->status==403 &&
+              remote.state().burn.count()==4,"reject invalid and preview requests");
+        auto log=client.Post(button);
+        check(log && log->status==200 && log->body==R"({"effect":"log","logs":5})","hardware POST");
+        check(client.Get(button)->body==R"({"effect":"sawdust","logs":5})","hardware GET at capacity");
+        check(client.Get("/api/state",{{"Authorization","Bearer "+button.substr(16)}})->status==401,
+              "button cannot access other controls");
         struct stat info{};
+        check(stat((home+"/button.token").c_str(),&info)==0 && (info.st_mode&0777)==0600,"private button token");
         check(stat((home+"/pairings").c_str(),&info)==0 && (info.st_mode&0777)==0700,"private pairing directory");
         for (auto& entry:std::filesystem::directory_iterator(home+"/pairings")) {
             auto key=entry.path().filename().string();
@@ -62,6 +87,14 @@ void checkPairings(const std::string& home) {
         Remote remote("assets/",18081,1,true,nullptr,nullptr,home);
         httplib::Client client(remote.address());
         check(client.Get("/api/state",browser)->status==200 && remote.state().pin.empty(),"restore without PIN");
+        check(client.Get("/api/messages",browser)->body.find("\"autostart\"")==std::string::npos &&
+              client.Post("/api/settings",browser,"name=autostart&value=1",
+                          "application/x-www-form-urlencoded")->status==403,"no startup control outside Pi");
+        check(client.Get(button)->status==200 && button==getButton(remote,client,"show"),"button after restart");
+        check(client.Get("/api/messages",browser)->body.find(button.substr(16))==std::string::npos,
+              "no button token in polling data");
+        auto next=getButton(remote,client,"rotate");
+        check(button!=next && client.Get(button)->status==403 && client.Post(next)->status==200,"rotate token");
         check(client.Get("/api/state",httplib::Headers{{"Cookie",first+"0"}})->status==401,"invalid cookie");
         const char* type="application/x-www-form-urlencoded";
         check(client.Post("/api/message",browser,"text=Private&effect=embers&minutes=1",type)->status==204,
@@ -199,7 +232,10 @@ int main(int argc, char**) {
         return monitor;
     },[]{return 720;});
     Music music(dir+"/music");
-    Remote remote("assets/",18080,1.0f,true,&music,&screen);
+    auto config=std::filesystem::path(dir)/"config";
+    auto launcher=config/"autostart/local.fireplace.app.desktop";
+    Autostart startup(config,"/home/pi/My Fireplace/fireplace",18080,true);
+    Remote remote("assets/",18080,1.0f,true,&music,&screen,{},&startup);
     httplib::Client client(remote.address());
     httplib::Headers headers={{"X-Fireplace","1"}};
     auto post=[&](std::string path,std::string form="") {
@@ -221,6 +257,8 @@ int main(int argc, char**) {
     check(state()->status==401 && post("settings","name=heat&value=130")->status==401,"unauthorized settings");
     check(post("message","text=test&effect=flames&seconds=1")->status==401,"unauthorized message");
     check(post("screen","action=power&value=0")->status==401,"screen authorization");
+    check(post("settings","name=autostart&value=1")->status==401 && !std::filesystem::exists(config),
+          "startup requires pairing");
     screen.power(false);
     waitFor([&]{return screen.asleep();},"initial sleep");
     auto response=post("pin");
@@ -256,12 +294,29 @@ int main(int argc, char**) {
     auto setting=[&](std::string name,int value) {
         return post("settings","name="+name+"&value="+std::to_string(value))->status;
     };
+    check(list()->body.find(R"("autostart":0)")!=std::string::npos && setting("autostart",2)==400 &&
+          !std::filesystem::exists(config),"startup off by default and strict switch");
+    check(setting("autostart",1)==204 && setting("autostart",1)==204 &&
+          state()->body.find(R"("autostart":1)")!=std::string::npos,"enable once");
+    std::ifstream entry(launcher);
+    std::string textEntry(std::istreambuf_iterator<char>{entry},{});
+    check(textEntry.find("Exec=\"/home/pi/My Fireplace/fireplace\" --port 18080 --local-only\n")!=std::string::npos,
+          "quote executable and preserve remote options");
+    Autostart restarted(config,"/home/pi/My Fireplace/fireplace",18080,true);
+    check(restarted.enabled()==true,"startup persists across restarts");
+    check(setting("autostart",0)==204 && setting("autostart",0)==204 &&
+          !std::filesystem::exists(launcher) && restarted.enabled()==false,"disable startup");
+    std::ofstream(launcher)<<"unrelated file";
+    check(setting("autostart",1)==500 && setting("autostart",0)==500 &&
+          list()->body.find(R"("autostart":null)")!=std::string::npos &&
+          std::filesystem::file_size(launcher)==14,"leave conflicting entry alone");
     check(setting("power",2)==400 && setting("manual",2)==400 && setting("burnMinutes",0)==400,"burn bounds");
     check(setting("manual",1)==204 && setting("burnMinutes",1)==204,"manual burn");
     check(setting("power",0)==204 && !remote.state().burn.power,"fire off");
     auto fuel=remote.state().burn.fuel;
     check(fuel==remote.state().burn.fuel && setting("power",1)==204,"saved wood");
-    check(setting("addWood",1)==204 && remote.state().burn.loads==1 && setting("manual",0)==204,"reload");
+    check(setting("addWood",1)==204 && remote.state().burn.count()==5 && setting("manual",0)==204,"add log");
+    check(post("add-log")->body==R"({"effect":"sawdust","logs":5})","GUI overflow");
     std::ifstream input("tests/tone.mp3",std::ios::binary);
     std::string tone(std::istreambuf_iterator<char>{input},{});
     check(!tone.empty(),"tone fixture");
@@ -278,6 +333,22 @@ int main(int argc, char**) {
     check(reopened.status().find("B & café.MP3")!=std::string::npos &&
           reopened.status().find(R"("playing":0)")!=std::string::npos,"saved music starts stopped");
     check(remote.state().crackle==16 && remote.state().volume==22,"quiet startup");
+    auto dying=remote.state();
+    dying.burn.manual=true;
+    dying.burn.fuel=0.001;
+    check(dying.crackleActivity()==1,"low fuel rounded a lit fire down to mute");
+    dying.crackle=1;
+    check(dying.crackleActivity()==1,"lowest slider setting with fuel remaining");
+    dying.crackle=0;
+    check(!dying.crackleActivity(),"muted fire has crackle");
+    dying.crackle=100;
+    dying.paused=true;
+    check(!dying.crackleActivity(),"paused fire has crackle");
+    dying.paused=false;
+    dying.burn.advance(10,100,100,false);
+    check(!dying.crackleActivity() && !dying.burn.power,"burned-out fire has crackle");
+    dying.burn.addWood();
+    check(dying.crackleActivity()==50,"one fresh log restores crackle");
     for (auto key:{"crackle","volume"}) {
         check(setting(key,-1)==400 && setting(key,101)==400,"reject invalid audio levels");
         check(setting(key,0)==204 && setting(key,100)==204,"full audio range");
@@ -285,8 +356,12 @@ int main(int argc, char**) {
     check(setting("volume",36)==204 && remote.state().volume==36 &&
           remote.state().crackle==100,"independent volume");
     check(setting("fullscreen",2)==400,"invalid window mode");
-    check(remote.syncWindow(true,true) && list()->body.find(R"("fullscreen":1)")!=std::string::npos,
+    check(remote.syncWindow(true,true,2800,2) && list()->body.find(R"("fullscreen":1)")!=std::string::npos,
           "fullscreen at startup");
+    auto diagnostics=list()->body;
+    check(diagnostics.find(R"("crackleActivity":100)")!=std::string::npos &&
+          diagnostics.find(R"("crackleQuietMs":2800)")!=std::string::npos &&
+          diagnostics.find(R"("crackleRecoveries":2)")!=std::string::npos,"crackle diagnostics");
     check(setting("fullscreen",0)==204 && !remote.syncWindow(true,true),"windowed request");
     check(!remote.syncWindow(false,true),"windowed sync");
     remote.toggleFullscreen();

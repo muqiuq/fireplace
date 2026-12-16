@@ -22,8 +22,10 @@ Listen to the coals crackle, put on a song, or hide a message in the flames.
 - **[Live flames](docs/features.md#fire-controls)** rise from the logs and carry sparks in the updraft.
   Adjust intensity, brightness, speed and sparks as you watch.
 - **[Continuous fire](docs/features.md#wood-and-burn-time)** keeps the hearth lit as the logs char and settle.
-- **[Burn down](docs/features.md#wood-and-burn-time)** lets a load of wood run out. Watch the last embers fade,
-  then tap **Add wood** to light a fresh load.
+- **[Burn down](docs/features.md#wood-and-burn-time)** lets each log burn away. Tap **Add log** to feed the fire
+  or relight the hearth after the last embers fade.
+- **[External button](docs/features.md#external-button)** lets a physical button add a log over HTTP. With five
+  logs already burning, the next press tosses in sawdust for a brief surge of flame.
 
 ### 🎵 Sound and music
 
@@ -47,6 +49,7 @@ Listen to the coals crackle, put on a song, or hide a message in the flames.
   Switch to fullscreen or adjust the fire from across the room.
 - **[Raspberry Pi screen power](docs/features.md#raspberry-pi-screen)** puts the display to sleep and wakes it
   on a daily schedule, including overnight hours. Music can keep playing while the screen sleeps.
+- **[Open after reboot](docs/features.md#raspberry-pi-startup)** launches Fireplace when the Raspberry Pi desktop starts.
 
 <p>
   <a href="docs/remote.png"><img src="docs/remote.png" alt="Desktop remote with fire controls, music and two active messages" width="76%"></a>

@@ -53,7 +53,7 @@
         </div>
         <div id="wood" hidden>
           <div class="row" id="burnTime">
-            <label for="burnMinutes">Full load at normal heat &amp; speed</label>
+            <label for="burnMinutes">Four logs at normal heat &amp; speed</label>
             <select id="burnMinutes">
               <option value="1">1 min</option><option value="5">5 min</option>
               <option value="10">10 min</option><option value="20" selected>20 min</option>
@@ -62,9 +62,23 @@
             </select>
           </div>
           <div class="row">
-            <div class="time"><span id="woodStatus"></span><progress aria-label="Wood remaining" id="fuel" max="100"></progress></div>
-            <button id="addWood">+ Add wood</button>
+            <div class="time">
+              <strong id="logCount"></strong>
+              <div id="woodStatus"></div>
+              <progress aria-label="Wood remaining" id="fuel" max="125"></progress>
+            </div>
+            <button id="addWood" class="outline">+ Add log</button>
           </div>
+          <details id="buttonSetup">
+            <summary>External button</summary>
+            <div class="muted">Set your button to send one HTTP POST or GET per press. At five logs it adds sawdust. Keep this URL private.</div>
+            <input id="buttonUrl" aria-label="External button URL" readonly spellcheck="false" autocomplete="off" hidden>
+            <div class="row">
+              <button id="copyButton" disabled>Copy URL</button>
+              <button id="renewButton">Replace URL</button>
+            </div>
+            <div class="muted" id="buttonInfo" role="status"></div>
+          </details>
         </div>
         <section id="screenPanel" aria-labelledby="screenTitle" hidden>
           <div class="row">
@@ -98,6 +112,14 @@
             </div>
           </form>
         </section>
+        <div id="startupPanel" hidden>
+          <button class="row" id="autostart" type="button" role="switch" aria-checked="false" aria-describedby="startupInfo">
+            <span>Open after reboot</span>
+            <i aria-hidden="true"></i>
+          </button>
+          <div class="muted" id="startupInfo">Fireplace opens when the Pi desktop starts. For unattended startup, enable desktop auto-login on the Pi.</div>
+          <div class="error" id="startupError" role="alert"></div>
+        </div>
       </div>
       <div id="sliders">
         <div id="picture"></div>
@@ -108,8 +130,9 @@
         <div id="sound">
           <div class="row">
             <h2>Fire sounds</h2>
-            <span id="soundStatus" class="muted" role="status"></span>
+            <span id="soundStatus" class="muted"></span>
           </div>
+          <div id="soundRecovery" class="muted" role="status" hidden></div>
         </div>
       </div>
     </section>

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -9,6 +11,7 @@
 
 class Music;
 class ScreenPower;
+class Autostart;
 
 struct DisplayState {
     Burn burn;
@@ -18,6 +21,12 @@ struct DisplayState {
     bool paused = false;
     std::string pin;
     Caption flames, embers, smoke;
+
+    int crackleActivity() const {
+        if (paused || !burn.power || burn.fuel<=0 || !crackle) return 0;
+        // A dying fire should get quieter without rounding down to mute.
+        return std::max(1,int(crackle*std::sqrt(burn.level())));
+    }
 };
 
 // The HTTP workers only touch the shared model. All drawing stays on SDL's
@@ -26,13 +35,13 @@ class Remote {
 public:
     Remote(const std::string& assets, int port, float heat, bool loopback = false,
            Music* music = nullptr, ScreenPower* screen = nullptr,
-           const std::filesystem::path& home = {});
+           const std::filesystem::path& home = {},const Autostart* autostart = nullptr);
     ~Remote();
     DisplayState state();
     void changeHeat(int delta);
     void togglePause();
     void toggleFullscreen();
-    bool syncWindow(bool fullscreen,bool audioAvailable);
+    bool syncWindow(bool fullscreen,bool audioAvailable,int quietMs=0,unsigned recoveries=0);
     std::string address() const;
 private:
     struct Impl;

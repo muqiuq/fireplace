@@ -67,20 +67,63 @@ void checkBurn() {
     check(burn.advance(80,125,120,false)==20 && !burn.power && !burn.fuel,"burn out");
     burn.advance(1000,100,100,false);
     check(!burn.power && !burn.fuel,"no automatic reload");
-    burn.addWood();
-    check(burn.power && burn.fuel==1 && burn.loads==1,"relight");
+    check(burn.addWood() && burn.power && burn.fuel==0.25 && burn.count()==1,"relight one log");
     Fire fire;
-    fire.setFuel(0);
+    burn.advance(15,100,100,false);
+    fire.setBurn(burn);
     fire.advance();
     for (auto log:fire.wood().logs) check(log.age==1 && log.top(log.x)==0,"spent log");
-    fire.addWood();
-    fire.setFuel(1);
+    burn.addWood();
+    fire.setBurn(burn);
     fire.advance();
-    check(fire.wood().logs[0].age<0.5f,"fresh wood");
+    check(fire.wood().logs[2].age==0 && fire.wood().logs[0].age==1,"only the new log appears");
+    burn.advance(6,100,100,false);
+    auto remaining=burn.pieces[2].remaining;
+    for (int i=2;i<=5;++i) check(burn.addWood() && burn.count()==i,"fill stack");
+    check(burn.pieces[2].remaining==remaining && burn.pieces[2].seconds==6,"refreshed an older log");
+    double total=burn.fuel;
+    check(!burn.addWood() && burn.sinceDust==0 && burn.fuel==total && burn.count()==5,"sawdust capacity");
+    burn.advance(30,100,100,true);
+    check(burn.sinceDust==0 && burn.fuel==total,"paused effects");
+    burn.advance(48,100,100,false);
+    check(burn.count()==4 && burn.addWood() && burn.pieces[2].seconds==0,"reuse spent position");
+    burn.advance(1000,100,100,false);
+    check(!burn.power && !burn.count() && !burn.fuel,"complete burn after refilling");
+}
+
+void checkFlare() {
+    Burn burn;
+    burn.manual=true;
+    Fire fire;
+    auto advance=[&](int frames) {
+        for (int i=0;i<frames;++i) {
+            burn.advance(Fire::step,100,100,false);
+            fire.setBurn(burn);
+            fire.advance();
+        }
+        const auto& field=fire.texture();
+        int energy=0;
+        for (size_t i=0;i<field.size();i+=4) energy+=field[i]+field[i+1]+field[i+2];
+        return energy;
+    };
+    int baseline=advance(90);
+    check(burn.count()==4 && burn.addWood(),"fifth log");
+    int dip=advance(78);
+    float age=fire.wood().logs[4].age;
+    check(age<0.01f && dip<baseline*0.75,"fresh wood and reduced draft");
+    int rise=advance(252);
+    check(fire.wood().logs[4].age>age && rise>baseline,"wood catching fire");
+    int settled=advance(630);
+    check(settled<rise,"fire failed to settle");
+    check(!burn.addWood(),"sawdust at five logs");
+    int peak=advance(54);
+    check(peak>settled*1.4 && fire.sparks().size()<=128,"sawdust surge");
+    check(advance(150)<peak*0.8 && burn.count()==5 && fire.heat()==1,"flare persisted");
 }
 
 int main() {
     checkBurn();
+    checkFlare();
     checkWood();
     Fire fire;
     fire.setHeat(0);

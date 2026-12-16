@@ -19,8 +19,7 @@ public:
 
     explicit Fire(unsigned seed = 42);
     void advance();
-    void setFuel(float value) { fuelLeft=std::clamp(value,0.f,1.f); }
-    void addWood() { burnTime=0; stack.update(0); }
+    void setBurn(const Burn& value) { burn=value; }
     void setHeat(float value);
     void setSparks(float value) { sparkRate=std::clamp(value,0.0f,2.0f); }
     float heat() const { return intensity; }
@@ -45,7 +44,7 @@ private:
     std::vector<Spark> particles;
     std::uint64_t tick = 0;
     float intensity = 1.0f;
-    float fuelLeft=1;
+    Burn burn;
     float sparkRate = 1.0f;
     float gust = 0.0f;
     double burnTime = 0;

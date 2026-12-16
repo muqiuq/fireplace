@@ -247,9 +247,9 @@ void Renderer::draw(Fire& fire, int width, int height, int limit, const DisplayS
     glUniform1f(glGetUniformLocation(program,"time"),float(std::fmod(fire.seconds(),256.0)));
     glUniform1f(glGetUniformLocation(program,"heat"),fire.heat());
     glUniform1f(glGetUniformLocation(program,"burnPhase"),float(std::fmod(fire.burnSeconds()/512,1.0)));
-    glUniform1f(glGetUniformLocation(program,"brightness"),state.brightness*0.01f*std::min(1.f,float(state.burn.fuel)*8));
-    float poses[16], surfaces[16];
-    for (int i=0; i<4; ++i) {
+    glUniform1f(glGetUniformLocation(program,"brightness"),state.brightness*0.01f*std::min(1.f,state.burn.level()*8));
+    float poses[4*Burn::capacity], surfaces[4*Burn::capacity];
+    for (int i=0; i<Burn::capacity; ++i) {
         const auto& log = fire.wood().logs[i];
         poses[4*i] = log.x;
         poses[4*i+1] = log.y;
@@ -261,8 +261,8 @@ void Renderer::draw(Fire& fire, int width, int height, int limit, const DisplayS
         surfaces[4*i+3] = log.age;
     }
     glUniform1f(glGetUniformLocation(program,"texelScale"),hearth::height*sy/h);
-    glUniform4fv(glGetUniformLocation(program,"poses[0]"),4,poses);
-    glUniform4fv(glGetUniformLocation(program,"surfaces[0]"),4,surfaces);
+    glUniform4fv(glGetUniformLocation(program,"poses[0]"),Burn::capacity,poses);
+    glUniform4fv(glGetUniformLocation(program,"surfaces[0]"),Burn::capacity,surfaces);
     for (int i=0; i<4; ++i) {
         glActiveTexture(GL_TEXTURE0+i);
         glBindTexture(GL_TEXTURE_2D,textures[i]);

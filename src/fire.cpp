@@ -6,6 +6,16 @@
 namespace {
 float mix(float a, float b, float t) { return a + t * (b - a); }
 
+float ramp(float start,float end,float t) {
+    float x=std::clamp((t-start)/(end-start),0.f,1.f);
+    return x*x*(3-2*x);
+}
+
+// Dust catches in the middle, then curls outwards in the rising air.
+float flare(float t) {
+    return ramp(0.06f,0.31f,t)*(1-ramp(0.35f,1.48f,t));
+}
+
 struct Vent {
     int layer;
     float x, radius, strength;
@@ -88,7 +98,14 @@ void Fire::inject() {
     // Meandering the jets also sheds vortices into the surrounding flow.
     double t = seconds();
     gust = float(0.31*std::sin(t*1.32) + 0.24*std::sin(t*3.1) + 0.15*std::sin(t*0.41));
+    float fuelLeft=burn.level();
     float supplyScale=std::sqrt(fuelLeft)*std::min(1.f,fuelLeft*6);
+    // Cold wood obstructs the draft, then releases gas as it heats up.
+    // Keep this transient separate from the user's intensity setting.
+    float age=float(burn.sinceLog);
+    float smother=ramp(0,0.8f,age)*(1-ramp(1.2f,4.2f,age));
+    float catchFire=ramp(1.6f,5.3f,age)*(1-ramp(5.3f,15.f,age));
+    supplyScale*=1-0.52f*smother+0.33f*catchFire;
     for (auto vent : vents) {
         double phase = vent.x * 0.135 + vent.layer;
         float pulse = float(0.78 + 0.23*std::sin(phase + t*(2.0 + 0.001*vent.x))
@@ -97,7 +114,24 @@ void Fire::inject() {
         // one end of a log to the other over the course of a long session.
         float supply = float(1.0 + 0.14*std::sin(vent.x*0.005 + t*0.73)
                                   + 0.09*std::sin(phase*9 - t*0.29));
-        float fuel = std::min(1.0f, vent.strength * pulse * supply * intensity)*supplyScale;
+        // Concentrate the remaining heat around the actual pieces. A single
+        // log should not feed jets out at both edges of an empty hearth.
+        float local=0;
+        for (const auto& log:stack.logs) {
+            if (log.age>=1) continue;
+            float d=std::abs(vent.x-log.x)/log.length;
+            local=std::max(local,(1-ramp(0.39f,0.66f,d))*(1-ramp(0.87f,1.f,log.age)));
+        }
+        float focus=mix(0.18f+1.18f*local,1.f,ramp(0.25f,0.80f,fuelLeft));
+        float fuel = std::min(1.0f, vent.strength * pulse * supply * intensity)*supplyScale*focus;
+        float dust=0;
+        if (burn.sinceDust<2.0) {
+            float distance=std::abs(vent.x-970.f)/760.f;
+            float delay=0.38f*distance+0.07f*std::sin(float(phase)*3);
+            dust=flare(float(burn.sinceDust)-delay)*(1-ramp(0.35f,1.f,distance));
+            // Feed individual jets, letting advection carry the hot gas up.
+            fuel+=dust*(0.38f+0.60f*pulse)*(vent.layer==2 ? 0.47f : 1.f);
+        }
         float sway = float(0.66*std::sin(phase*5 + t*9.3) + 0.47*std::sin(phase + t*16));
         float r = vent.radius * width / hearth::width;
         float cx = vent.x * width / hearth::width + sway * r*0.45f;
@@ -113,7 +147,7 @@ void Fire::inject() {
                 float mask = shape * (1 - 0.067f*(y-cy)*(y-cy));
                 float power = std::max(0.0f, mask)*fuel;
                 c.gas[vent.layer] = std::max(c.gas[vent.layer], power);
-                c.v += power * 0.23f;
+                c.v += power * (0.23f+0.22f*dust);
                 c.u += (sway - dx * 0.5f) * power * 0.40f;
             }
         }
@@ -152,8 +186,9 @@ void Fire::project() {
 
 void Fire::shedCinders(const hearth::Stack& previous) {
     if (sparkRate<=0) return;
-    for (int i=0; i<4; ++i) {
+    for (int i=0; i<Burn::capacity; ++i) {
         const auto& log=stack.logs[i];
+        if (log.age>=1 || log.age<0.04f) continue;
         // A slipping piece dislodges more embers than undisturbed bark.
         // Scale by distance so changing the burn rate doesn't multiply a burst.
         float loss=previous.logs[i].y-log.y;
@@ -199,6 +234,25 @@ void Fire::driftSparks() {
     particles.erase(std::remove_if(particles.begin(), particles.end(),
         [](const Spark& s) { return s.life <= 0 || s.y >= height || s.y < 0; }), particles.end());
 
+    if (burn.sinceDust<0.16 && sparkRate>0) {
+        // A loose handful fans out and falls into the draft before catching.
+        int n=int(4*sparkRate+random());
+        for (int i=0;i<n && particles.size()<128;++i) {
+            float life=0.15f+0.17f*random();
+            particles.push_back({width*(0.34f+0.19f*random()),height*(0.55f+0.15f*random()),
+                0.35f+random()*2.1f,-0.35f-1.1f*random(),life,life,0.75f+random(),true});
+        }
+    }
+    if (burn.sinceDust<1.6 && sparkRate>0) {
+        int n=int(3.2f*flare(float(burn.sinceDust))*sparkRate+random());
+        for (int i=0;i<n && particles.size()<128;++i) {
+            float x=width*(0.5f+0.48f*(random()-0.5f));
+            float life=0.26f+0.65f*random();
+            float y=stack.sourceHeight(1,x*hearth::width/width)*height/hearth::height;
+            particles.push_back({x,y,
+                (x/width-0.5f)*3+random()-0.5f,1.1f+random()*1.9f,life,life,0.6f+random()*1.4f});
+        }
+    }
     if (random() < 0.27f * intensity * sparkRate) {
         const Vent& vent = vents[rng() % std::size(vents)];
         int n = random() < 0.07f ? int(4 + random()*12) : 1;
@@ -215,7 +269,7 @@ void Fire::advance() {
     ++tick;
     burnTime += step * intensity;
     auto previous=stack;
-    stack.update(burnTime,fuelLeft);
+    stack.update(burnTime,burn);
     advect();
     inject();
     project();

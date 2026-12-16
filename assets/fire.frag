@@ -2,8 +2,8 @@ in vec2 uv;
 out vec4 color;
 uniform sampler2D hearth;
 uniform sampler2D wood;
-uniform vec4 poses[4];
-uniform vec4 surfaces[4];
+uniform vec4 poses[5];
+uniform vec4 surfaces[5];
 uniform sampler2D field;
 uniform sampler2D letter;
 uniform vec4 hidden; // center, ink height and strength of a single letter
@@ -78,7 +78,14 @@ float timber(vec2 pixel, vec4 pose, vec4 surface, float light, float pulse,
     float vein = smoothstep(0.39,0.83,hot + 0.36*(grain-0.5)) * cracks;
     body += vec3(0.59,0.198,0.042)*(0.26+0.74*charred)*vein;
     body += vec3(0.69,0.24,0.038)*coalLight*(0.30+0.75*glow)*(0.44+0.66*grain);
-    base = mix(base,body,cover);
+    // At first only reflected light touches the split wood. Heat creeps
+    // up from the underside at different rates along the grain.
+    float ignition = smoothstep(0.02,0.09,age) *
+                     smoothstep(0.021,0.24,age - 0.05*pos.y + 0.06*(patchiness.g-0.5));
+    vec3 raw = bark.rgb * vec3(1.08,0.84,0.62) * (0.49+0.75*light+0.16*pos.y);
+    raw += vec3(0.13,0.065,0.023)*(0.4+grain+0.4*light);
+    raw += vec3(0.17,0.072,0.018)*rim*light;
+    base = mix(base,mix(raw,body,ignition),cover);
     return cover;
 }
 
@@ -112,7 +119,8 @@ void main() {
     vec3 visible = vec3(1.0);
     if (uv.y<0.58) {
         vec2 pixel = uv * vec2(1939.0,811.0);
-        for (int i=0;i<4;++i) {
+        for (int i=0;i<5;++i) {
+            if (surfaces[i].w>=1.0) continue;
             float cover = timber(pixel,poses[i],surfaces[i],light,pulse-0.5,base);
             visible.r *= 1.0-cover;
             if (i>=2) visible.g *= 1.0-cover;

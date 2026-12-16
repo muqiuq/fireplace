@@ -27,8 +27,11 @@ function paired(ready) {
     editSchedule(false);
     screenState = null;
     $('screenPanel').hidden = true;
+    $('startupPanel').hidden = true;
     $('track').replaceChildren();
     $('uploadStatus').textContent = '';
+    $('buttonSetup').open = false;
+    $('buttonUrl').value = '';
     updates.clear();
     $('login').hidden = true;
     $('show').className = 'primary';
@@ -65,6 +68,8 @@ async function request(path, data) {
   if (path==='login' && response.status===500) throw Error('Can’t save the pairing on the fireplace. Check storage permissions.');
   if (path==='logout' && response.status===500) throw Error('Couldn’t sign out. Check storage permissions on the fireplace.');
   if (path==='screen' && response.status===500) throw Error('Can’t save the schedule on the Pi.');
+  if (path==='settings' && data.name==='autostart' && response.status===500)
+    throw Error('Can’t save startup settings. Check the Pi user’s autostart folder and permissions.');
   if (path==='settings' && response.status===409) throw Error('Add wood to light the fire.');
   if (response.status === 404) throw Error('That message has expired or was removed.');
   if (response.status === 409) throw Error('All 32 message slots are in use. Remove a message first.');
@@ -199,6 +204,11 @@ async function refresh() {
     $('online').querySelector("span").textContent = 'Connected';
     updateBurn(state);
     updateScreen(state.screen);
+    $('startupPanel').hidden = state.autostart===undefined;
+    $('autostart').disabled = state.autostart===null;
+    $('autostart').setAttribute('aria-checked',state.autostart===1);
+    $('startupError').textContent = state.autostart===null ?
+      'Check the Pi’s autostart folder. Fireplace can’t manage its startup entry.' : '';
     updateMusic(state.music,state.audioAvailable);
     state.musicVolume = state.music?.volume ?? 0;
     for (const [key] of ranges) {
@@ -210,7 +220,13 @@ async function refresh() {
     $('pause').querySelector('b').textContent = state.paused ? 'Resume' : 'Pause';
     $('fullscreen').setAttribute('aria-checked',!!state.fullscreen);
     $('crackle').disabled = $('volume').disabled = !state.audioAvailable;
-    soundStatus();
+    soundStatus(state);
+    const resets = state.crackleRecoveries;
+    const recovery = $('soundRecovery');
+    recovery.hidden = !resets;
+    const notice = resets ? 'Crackle restarted automatically ' +
+      (resets===1 ? 'once' : resets+' times') + ' since startup.' : '';
+    if (recovery.textContent!==notice) recovery.textContent = notice;
     updateList(state.messages);
   } catch (e) {
     $('online').classList.add('off');
@@ -257,10 +273,12 @@ function icon(key) {
 function paint(slider) {
   slider.style.setProperty('--fill',100*(slider.value-slider.min)/(slider.max-slider.min)+'%');
 }
-function soundStatus() {
+function soundStatus(state) {
   const muted = !$('volume').valueAsNumber || !$('crackle').valueAsNumber;
+  const seconds = Math.floor(state?.crackleQuietMs/1000);
   $('soundStatus').textContent = $('volume').disabled ? 'Audio unavailable' :
-    !fireOn ? 'Fire off' : muted ? 'Muted' : $('pause').classList.contains('paused') ? 'Paused' : '';
+    !fireOn ? 'Fire off' : muted ? 'Muted' : $('pause').classList.contains('paused') ? 'Paused' :
+    !state ? '' : seconds>=2 ? 'Quiet for '+seconds+'s' : 'Active';
 }
 for (const [key,title,min,max] of ranges) {
   const div = document.createElement('div');
@@ -332,6 +350,7 @@ async function screenCommand(data) {
 }
 $('screenOn').onclick = () => screenCommand({action:'power',value:1});
 $('screenOff').onclick = () => screenCommand({action:'power',value:0});
+$('autostart').onclick = () => setValue('autostart',$('autostart').getAttribute('aria-checked')==='true'?0:1);
 $('editScreen').onclick = () => editSchedule($('screenForm').hidden);
 $('cancelScreen').onclick = () => editSchedule(false);
 $('screenForm').oninput = () => $('sleepTime').setCustomValidity('');
@@ -355,16 +374,63 @@ function updateBurn(state) {
   $('power').disabled = !state.fuel;
   $('pause').disabled = !fireOn;
   $('mode').value = state.manual;
-  $('wood').hidden = !state.manual && !!state.fuel;
+  $('wood').hidden = false;
   $('burnTime').hidden = !state.manual;
   $('burnMinutes').value = state.burnMinutes;
+  $('logCount').textContent = state.logs ? state.logs+' of '+state.logLimit+' logs' : 'Out of wood';
+  $('addWood').textContent = state.logs>=state.logLimit ? '+ Sawdust' : '+ Add log';
+  $('fuel').hidden = $('woodStatus').hidden = !state.manual || !state.fuel;
   $('fuel').value = state.fuel;
-  $('woodStatus').textContent = state.fuel ? Math.ceil(state.fuel)+'% · '+duration(state.woodRemaining)+' left' : 'Out of wood';
+  $('woodStatus').textContent = Math.ceil(state.fuel)+'% · '+duration(state.woodRemaining)+' left';
 }
 $('power').onclick = () => setValue('power',Number(!fireOn));
 $('mode').onchange = () => setValue('manual',$('mode').value);
 $('burnMinutes').onchange = () => setValue('burnMinutes',$('burnMinutes').value);
-$('addWood').onclick = () => setValue('addWood',1);
+$('addWood').onclick = async () => {
+  $('addWood').disabled = true;
+  ++version;
+  ++pending;
+  try { await request('add-log',{}); }
+  catch (e) { report(e); }
+  finally { --pending; $('addWood').disabled = false; refresh(); }
+};
+
+let buttonRequest=0;
+async function buttonUrl(action) {
+  const id=++buttonRequest;
+  const field=$('buttonUrl');
+  field.value='';
+  field.hidden=$('copyButton').disabled=$('renewButton').disabled=true;
+  $('buttonInfo').textContent='';
+  if (!$('buttonSetup').open) return;
+  try {
+    const data=await request('button',{action});
+    if (id!==buttonRequest || !connection) return;
+    field.value=data.url;
+    field.hidden=$('copyButton').disabled=false;
+    if (action==='rotate') $('buttonInfo').textContent='Old URL disabled. Update your button.';
+  } catch (e) {
+    if (id===buttonRequest) $('buttonInfo').textContent='Could not load the URL. Check storage permissions and reconnect.';
+  } finally { if (id===buttonRequest) $('renewButton').disabled=false; }
+}
+$('buttonSetup').ontoggle = () => buttonUrl('show');
+$('renewButton').onclick = () => {
+  if (window.confirm('Disable the current URL? Any button using it will need the new URL.')) buttonUrl('rotate');
+};
+$('copyButton').onclick = async () => {
+  const field=$('buttonUrl');
+  field.focus();
+  field.select();
+  let copied=false;
+  try {
+    await navigator.clipboard.writeText(field.value);
+    copied=true;
+  } catch {
+    // Plain HTTP may lack the Clipboard API, and some browsers deny access.
+    try { copied=document.execCommand('copy'); } catch {}
+  }
+  $('buttonInfo').textContent=copied ? 'URL copied.' : 'Select and copy the URL above.';
+};
 
 function updateMusic(m,available) {
   $('music').hidden = !m;

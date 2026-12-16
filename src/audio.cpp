@@ -42,22 +42,36 @@ void Crackle::burst() {
     }
 }
 
-void Crackle::render(float* output,int frames,int activity,int volume) {
-    float amount=activity*0.01f;
-    double rate=(0.45*amount+4.2*amount*amount)/sampleRate;
+namespace {
+constexpr double maxInterval=1.83;
+double burstRate(int activity) {
+    // Keep the original cadence from the default intensity upwards. Below
+    // it, interpolate down to a maximum gap of 30 seconds at 1%.
+    constexpr auto rate=[](double a) { return 0.45*a+4.2*a*a; };
+    constexpr double slowest=maxInterval/30;
+    if (activity<16) return slowest+(rate(0.16)-slowest)*(activity-1)/15;
+    return rate(activity*0.01);
+}
+}
+
+bool Crackle::render(float* output,int frames,int activity,int volume) {
+    double rate=burstRate(activity);
+    double step=rate/sampleRate;
     float target=activity ? volume*0.01f : 0;
+    bool signal=false;
     for (int i=0;i<frames;++i) {
         // Smooth changes over a few milliseconds, including pause and mute.
         gain+=0.004f*(target-gain);
         if (!target && gain<0.00001f) {
             gain=0;
             grains={};
+            untilBurst=0;
             std::fill(output+2*i,output+2*frames,0.f);
-            return;
+            break;
         }
-        if (target && (untilBurst-=rate)<=0) {
+        if (target && (untilBurst-=step)<=0) {
             burst();
-            untilBurst=0.18+1.65*random();
+            untilBurst=0.18+(maxInterval-0.18)*random();
         }
         float left=0, right=0;
         for (auto& g:grains) {
@@ -77,7 +91,29 @@ void Crackle::render(float* output,int frames,int activity,int volume) {
         }
         output[2*i]=gain*std::clamp(left,-0.95f,0.95f);
         output[2*i+1]=gain*std::clamp(right,-0.95f,0.95f);
+        // Inspect both channels before MP3 playback can mask a silent effect.
+        if (!std::isfinite(output[2*i]) || !std::isfinite(output[2*i+1])) {
+            std::fill(output,output+2*frames,0.f);
+            *this=Crackle(randomState);
+            return true;
+        }
+        if (std::max(std::abs(output[2*i]),std::abs(output[2*i+1]))>0.001f*target) signal=true;
     }
+    if (!target || signal) {
+        quietFrames=0;
+        quietFraction=0;
+    } else {
+        // Allow the longest natural gap plus a second for the soft attack.
+        // Accumulate fractions so a slider change or burning wood cannot
+        // retroactively turn a normal quiet interval into a fault.
+        quietFrames+=frames;
+        quietFraction+=double(frames)/sampleRate/(maxInterval/rate+1);
+        if (quietFraction>=1) {
+            *this=Crackle(randomState);
+            return true;
+        }
+    }
+    return false;
 }
 
 FireAudio::FireAudio(Music* library)
@@ -106,7 +142,11 @@ void FireAudio::set(int amount,int level) {
 
 void SDLCALL FireAudio::mix(void* userdata,Uint8* bytes,int length) {
     auto& player=*static_cast<FireAudio*>(userdata);
-    player.crackle.render(reinterpret_cast<float*>(bytes),length/(2*sizeof(float)),
-        player.activity.load(std::memory_order_relaxed),player.volume.load(std::memory_order_relaxed));
-    if (player.music) player.music->mix(reinterpret_cast<float*>(bytes),length/(2*sizeof(float)));
+    auto* output=reinterpret_cast<float*>(bytes);
+    int frames=length/(2*sizeof(float));
+    if (player.crackle.render(output,frames,player.activity.load(std::memory_order_relaxed),
+                              player.volume.load(std::memory_order_relaxed)))
+        player.resets.fetch_add(1,std::memory_order_relaxed);
+    player.quiet.store(player.crackle.quietMs(),std::memory_order_relaxed);
+    if (player.music) player.music->mix(output,frames);
 }

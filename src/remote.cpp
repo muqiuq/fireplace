@@ -1,4 +1,5 @@
 #include "remote.hpp"
+#include "autostart.hpp"
 #include "music.hpp"
 #include "pairings.hpp"
 #include "screen.hpp"
@@ -7,8 +8,10 @@
 
 #include <arpa/inet.h>
 #include <ifaddrs.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <sys/random.h>
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <charconv>
@@ -72,6 +75,43 @@ std::string randomSecret(bool digits) {
     return value;
 }
 
+// This credential grants one action, independently of browser sessions.
+// Keep the URL stable through restarts. Publish a complete file atomically.
+std::string buttonToken(const std::filesystem::path& home,bool create=false,bool rotate=false) {
+    if (home.empty()) return {};
+    auto file=home/"button.token";
+    if (!rotate) {
+        int fd=open(file.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
+        if (fd>=0) {
+            struct stat info{};
+            std::string value(64,' ');
+            bool ok=fstat(fd,&info)==0 && S_ISREG(info.st_mode) && info.st_uid==geteuid()
+                && !(info.st_mode&0077) && info.st_size==64 && read(fd,value.data(),64)==64
+                && value.find_first_not_of("0123456789abcdef")==std::string::npos;
+            close(fd);
+            return ok ? value : std::string{};
+        }
+        if (!create || errno!=ENOENT) return {};
+    }
+    std::error_code error;
+    std::filesystem::create_directories(home,error);
+    if (error) return {};
+    auto value=randomSecret(false);
+    auto tmp=(home/".button-XXXXXX").string();
+    int fd=mkstemp(tmp.data());
+    if (fd<0) return {};
+    bool written=write(fd,value.data(),64)==64;
+    if (close(fd)==0 && written) {
+        if (rotate && rename(tmp.c_str(),file.c_str())==0) return value;
+        if (!rotate && link(tmp.c_str(),file.c_str())==0) {
+            unlink(tmp.c_str());
+            return value;
+        }
+    }
+    unlink(tmp.c_str());
+    return {};
+}
+
 int number(const Request& req, const std::string& key, int low, int high) {
     auto v=req.get_param_value(key);
     int result;
@@ -110,17 +150,21 @@ struct Remote::Impl {
     Messages messages;
     Music* music=nullptr;
     ScreenPower* screen=nullptr;
+    const Autostart* autostart=nullptr;
     Clock::time_point pinUntil{}, blockedUntil{}, last=Clock::now();
     int failures=0, nextMessage=1, nextOwner=1;
+    int crackleQuietMs=0;
+    unsigned crackleRecoveries=0;
     struct Session { Clock::time_point expires; int owner; };
     std::map<std::string,Session> sessions;
     Pairings pairings;
+    std::filesystem::path home;
     std::map<std::string,int> pairedOwners;
     std::string url;
     httplib::Server server;
     std::thread worker;
 
-    explicit Impl(const std::filesystem::path& home) : pairings(home) {}
+    explicit Impl(const std::filesystem::path& home) : pairings(home),home(home) {}
 
     ~Impl() {
         if (worker.joinable()) {
@@ -153,6 +197,30 @@ struct Remote::Impl {
         if (req.path=="/api/messages" && req.get_header_value("X-Fireplace-Renew")=="1")
             setPairingCookie(res,secret);
         return {it->second,std::move(digest)};
+    }
+
+    void addLog(Response* res=nullptr) {
+        bool added=display.burn.addWood();
+        display.paused=false;
+        if (res) json(*res,std::string("{\"effect\":\"")+(added ? "log" : "sawdust")+
+                      "\",\"logs\":"+std::to_string(display.burn.count())+"}");
+    }
+
+    void press(const Request& req,Response& res) {
+        if ((req.method!="GET" && req.method!="POST") || req.target!=req.path ||
+            req.has_header("Purpose") || req.has_header("Sec-Purpose")) {
+            res.status=403;
+            return;
+        }
+        std::lock_guard<std::mutex> guard(lock);
+        auto key=buttonToken(home);
+        if (key.empty()) { res.status=403; return; }
+        auto supplied=req.matches[1].str();
+        unsigned mismatch=0;
+        for (size_t i=0;i<key.size();++i) mismatch|=key[i]^supplied[i];
+        if (mismatch) { res.status=403; return; }
+        expire(Clock::now());
+        addLog(&res);
     }
 
     void api(const Request& req,Response& res) {
@@ -208,7 +276,19 @@ struct Remote::Impl {
         if (!owner) { res.status=401; return; }
         int id=number(req,"id",1,std::numeric_limits<int>::max());
         auto item=messages.find(id);
-        if (req.path=="/api/logout") {
+        if (req.path=="/api/button") {
+            auto action=req.get_param_value("action");
+            if (action!="show" && action!="rotate") { res.status=400; return; }
+            auto key=buttonToken(home,true,action=="rotate");
+            if (key.empty()) { res.status=500; return; }
+            auto base=req.local_addr=="127.0.0.1" ? url :
+                "http://"+req.local_addr+":"+std::to_string(req.local_port);
+            json(res,"{\"url\":\""+base+"/button/add-log/"+key+"\"}");
+            return;
+        } else if (req.path=="/api/add-log") {
+            addLog(&res);
+            return;
+        } else if (req.path=="/api/logout") {
             if (pairing.empty()) sessions.erase(req.get_header_value("Authorization"));
             else {
                 if (!pairings.revoke(pairing)) { res.status=500; return; }
@@ -231,11 +311,12 @@ struct Remote::Impl {
                 if (v) display.paused=false;
             } else if (name=="manual" && v>=0 && v<=1) {
                 display.burn.manual=v;
-                if (!v && display.burn.fuel>0) display.burn.fuel=1;
             } else if (name=="burnMinutes" && v>=1 && v<=120) display.burn.minutes=v;
             else if (name=="addWood" && v==1) {
-                display.burn.addWood();
-                display.paused=false;
+                addLog();
+            } else if (name=="autostart" && v>=0 && v<=1) {
+                if (!autostart) { res.status=403; return; }
+                if (!autostart->set(v==1)) { res.status=500; return; }
             } else if (name=="fullscreen" && v>=0 && v<=1) {
                 display.fullscreen=v;
                 fullscreenPending=true;
@@ -297,12 +378,19 @@ struct Remote::Impl {
             out<<"{\"heat\":"<<display.heat<<",\"speed\":"<<display.speed
                <<",\"brightness\":"<<display.brightness<<",\"sparks\":"<<display.sparks
                <<",\"volume\":"<<display.volume<<",\"crackle\":"<<display.crackle
+               <<",\"crackleActivity\":"<<display.crackleActivity()
+               <<",\"crackleQuietMs\":"<<crackleQuietMs<<",\"crackleRecoveries\":"<<crackleRecoveries
                <<",\"audioAvailable\":"<<display.audioAvailable<<",\"fullscreen\":"<<display.fullscreen
                <<",\"paused\":"<<display.paused
                <<",\"power\":"<<burn.power<<",\"manual\":"<<burn.manual
+               <<",\"logs\":"<<burn.count()<<",\"logLimit\":"<<Burn::capacity
                <<",\"burnMinutes\":"<<burn.minutes<<",\"fuel\":"<<burn.fuel*100
                <<",\"woodRemaining\":"<<std::ceil(burn.fuel*burn.fullSeconds(display.heat,display.speed));
             if (screen) out<<",\"screen\":"<<screen->status();
+            if (autostart) {
+                auto enabled=autostart->enabled();
+                out<<",\"autostart\":"<<(!enabled ? "null" : *enabled ? "1" : "0");
+            }
             if (music) out<<",\"music\":"<<music->status();
             if (req.path=="/api/state") {
                 // Keep the original status response free of message text.
@@ -366,7 +454,8 @@ struct Remote::Impl {
             if (!localNetwork(req.remote_addr) ||
                 (host!=req.local_addr+suffix && host!="localhost"+suffix) ||
                 (!origin.empty() && origin!="http://"+host) ||
-                (req.method=="POST" && (req.get_header_value("X-Fireplace")!="1" ||
+                (req.method=="POST" && req.path.find("/button/add-log/")!=0 &&
+                 (req.get_header_value("X-Fireplace")!="1" ||
                  req.target!=req.path || (upload ? type!="audio/mpeg" : type.find("application/x-www-form-urlencoded")!=0)))) {
                 res.status=403;
                 return httplib::Server::HandlerResponse::Handled;
@@ -388,7 +477,10 @@ struct Remote::Impl {
         auto handle=[this](const Request& req,Response& res){api(req,res);};
         server.Get("/api/state",handle);
         server.Get("/api/messages",handle);
-        server.Post("/api/(pin|login|logout|settings|message|manage|clear|music|screen)",handle);
+        server.Post("/api/(pin|login|logout|settings|message|manage|clear|music|screen|button|add-log)",handle);
+        auto button=[this](const Request& req,Response& res){press(req,res);};
+        server.Get("/button/add-log/([a-f0-9]{64})",button);
+        server.Post("/button/add-log/([a-f0-9]{64})",button);
         server.Post("/api/upload",[this](const Request& req,Response& res,const httplib::ContentReader& read) {
             {
                 std::lock_guard<std::mutex> guard(lock);
@@ -418,8 +510,10 @@ struct Remote::Impl {
 };
 
 Remote::Remote(const std::string& assets,int port,float heat,bool loopback,Music* music,
-               ScreenPower* screen,const std::filesystem::path& home) : impl(new Impl(home)) {
+               ScreenPower* screen,const std::filesystem::path& home,const Autostart* autostart)
+               : impl(new Impl(home)) {
     impl->screen=screen;
+    impl->autostart=autostart;
     impl->music=music;
     impl->display.heat=int(std::round(heat*100));
     if (port) impl->serve(assets,port,loopback);
@@ -450,9 +544,11 @@ void Remote::toggleFullscreen() {
     impl->fullscreenPending=true;
 }
 
-bool Remote::syncWindow(bool fullscreen,bool audioAvailable) {
+bool Remote::syncWindow(bool fullscreen,bool audioAvailable,int quietMs,unsigned recoveries) {
     std::lock_guard<std::mutex> guard(impl->lock);
     impl->display.audioAvailable=audioAvailable;
+    impl->crackleQuietMs=quietMs;
+    impl->crackleRecoveries=recoveries;
     // Consume each request once. Read native changes (including unsuccessful
     // transitions) back from SDL instead of forcing the window every frame.
     if (!impl->fullscreenPending) impl->display.fullscreen=fullscreen;

@@ -1,5 +1,6 @@
 #include "fire.hpp"
 #include "audio.hpp"
+#include "autostart.hpp"
 #include "music.hpp"
 #include "renderer.hpp"
 #include "screen.hpp"
@@ -188,12 +189,20 @@ void run(Options options) {
     std::optional<FireAudio> audio;
     if (!snapshot) audio.emplace(music);
     std::unique_ptr<ScreenPower> screen;
+    std::optional<Autostart> autostart;
 #ifdef __linux__
-    if (online && desktop::raspberryPi())
+    if (online && desktop::raspberryPi()) {
         screen=std::make_unique<ScreenPower>(home.empty() ? home : home/"screen.conf",desktop::screenPower);
+        std::filesystem::path config;
+        if (auto xdg=std::getenv("XDG_CONFIG_HOME")) config=xdg;
+        if (!config.is_absolute()) config=home.parent_path()/".config";
+        std::error_code error;
+        auto executable=std::filesystem::read_symlink("/proc/self/exe",error);
+        autostart.emplace(config,executable,options.port,options.loopback);
+    }
 #endif
-    Remote remote(assets,snapshot ? 0 : options.port,fire.heat(),options.loopback,music,screen.get(),home);
-    unsigned loads=0;
+    Remote remote(assets,snapshot ? 0 : options.port,fire.heat(),options.loopback,music,screen.get(),home,
+                  autostart ? &*autostart : nullptr);
     SDL_Rect windowed{SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,options.width,options.height};
     // A Pi may start fullscreen on a panel smaller than the default window.
     SDL_Rect bounds{};
@@ -205,7 +214,8 @@ void run(Options options) {
     }
     auto syncWindow=[&] {
         bool actual=SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN;
-        bool desired=remote.syncWindow(actual,audio && audio->available());
+        bool desired=remote.syncWindow(actual,audio && audio->available(),
+                                       audio ? audio->quietMs() : 0,audio ? audio->recoveries() : 0);
         if (desired!=actual) {
             if (desired) {
                 SDL_GetWindowPosition(window,&windowed.x,&windowed.y);
@@ -263,9 +273,7 @@ void run(Options options) {
         }
         syncWindow();
         auto state=remote.state();
-        float fuel=float(state.burn.fuel);
-        if (audio) audio->set(state.paused || !state.burn.power ? 0 :
-                              int(state.crackle*std::sqrt(fuel)),state.volume);
+        if (audio) audio->set(state.crackleActivity(),state.volume);
         int width, height;
         SDL_GL_GetDrawableSize(window,&width,&height);
         if ((screen && screen->asleep()) || width<=0 || height<=0 || (SDL_GetWindowFlags(window)&SDL_WINDOW_MINIMIZED)) {
@@ -280,12 +288,8 @@ void run(Options options) {
             state.pin=url.empty() ? "Remote off" : url;
         if (!state.pin.empty() && state.pin.size()==6) state.pin.insert(3," ");
         fire.setHeat(state.heat*0.01f);
-        if (loads!=state.burn.loads) {
-            loads=state.burn.loads;
-            fire.addWood();
-        }
-        fire.setFuel(fuel);
-        fire.setSparks(state.sparks*0.01f*fuel);
+        fire.setBurn(state.burn);
+        fire.setSparks(state.sparks*0.01f*state.burn.level());
         if (state.burn.power && !state.paused) {
             if (snapshot) accumulator += frames ? 1.0/options.fps : 0.0;
             // Avoid catching up an entire debugger stop after continuing.

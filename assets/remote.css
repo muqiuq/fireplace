@@ -211,8 +211,15 @@ select { font:inherit; font-size:14px; color:#ffebd6; background:#191411; border
 #burnTime { margin-bottom:8px }
 #burnTime label { font-size:14px; color:var(--muted) }
 #burnMinutes { flex-shrink:0 }
-#addWood { min-height:40px; font-size:15px }
-#wood .time { width:60% }
+#addWood { min-height:40px; color:var(--gold); background:#362518; border-color:#916039; flex-shrink:0 }
+#wood .time { flex:1 }
+#logCount { font-size:15px; font-weight:500; color:#f2e7dd }
+#buttonSetup { font-size:14px; margin-top:10px }
+#buttonSetup summary { cursor:pointer; color:var(--muted); padding:6px 0 }
+#buttonSetup[open] summary { color:var(--gold) }
+#buttonUrl { width:100%; padding:10px; margin-top:12px; font:14px monospace }
+#buttonSetup button { min-height:40px; font-size:14px }
+#renewButton { color:var(--muted) }
 #media { display:grid; gap:24px; grid-template-columns:minmax(0,1fr) }
 #music { padding:22px 26px }
 #music .now,#noMusic,#uploadStatus:not(:empty) { margin-top:16px }
@@ -248,6 +255,10 @@ select { font:inherit; font-size:14px; color:#ffebd6; background:#191411; border
 }
 
 #screenPanel { border-top:1px solid var(--line); margin-top:14px; padding-top:15px }
+#startupPanel { border-top:1px solid var(--line); margin-top:14px; padding-bottom:4px }
+#autostart { margin-top:5px }
+#autostart:disabled { cursor:default; opacity:.65 }
+#startupError { text-align:left; font-size:14px }
 #screenTitle { display:flex; align-items:center; gap:10px; font-size:16px }
 #screenTitle .icon { color:var(--gold) }
 .screenButtons { display:flex; border:1px solid #544337; padding:3px; border-radius:12px; background:#171310 }

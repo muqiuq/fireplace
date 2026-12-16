@@ -2,10 +2,10 @@
 
 [Back to the README](../README.md) · [Installation](../README.md#-installation) · [Development](development.md)
 
-- **Fire** · [Controls](#fire-controls) · [Wood and burn time](#wood-and-burn-time) · [Keyboard shortcuts](#keyboard-controls)
+- **Fire** · [Controls](#fire-controls) · [Wood and burn time](#wood-and-burn-time) · [External button](#external-button) · [Keyboard shortcuts](#keyboard-controls)
 - **Audio** · [Fire sounds](#fire-sounds) · [Music](#music)
 - **Messages** · [Effects](#message-effects) · [Timing](#message-timing) · [Queue and privacy](#message-queue)
-- **Remote and display** · [Pairing](#pairing) · [Raspberry Pi screen](#raspberry-pi-screen) · [Network and privacy](#network-and-privacy)
+- **Remote and display** · [Pairing](#pairing) · [Raspberry Pi startup](#raspberry-pi-startup) · [Raspberry Pi screen](#raspberry-pi-screen) · [Network and privacy](#network-and-privacy)
 
 ## Fire
 
@@ -31,11 +31,33 @@ Screen standby leaves the fire in its current state. To save the remaining wood 
 **Continuous** is the default. Four logs char and settle into the coals. At normal heat and speed, the larger
 shifts happen over the first 18 minutes. The charred cores keep burning as cracks glow, cool and shed embers.
 
-Choose **Burn down** to let the fire go out on its own. A full load lasts 20 minutes at 100% intensity and speed
-by default. Choose a load duration from 1 minute to 2 hours. Raising either intensity or speed consumes wood faster.
-The remote shows the percentage of wood left and an estimate of the time remaining.
+Choose **Burn down** to let the fire go out on its own. The starting four logs last 20 minutes at normal
+intensity and speed. Choose a duration from 1 minute to 2 hours. Raising either intensity or speed consumes
+wood faster. Switching to **Continuous** holds the remaining fuel until you switch back.
 
-Tap **Add wood** to light a fresh load at any time. Once the last embers fade, the hearth stays dark until you add wood.
+**Add log** puts one fresh piece on the fire. The flames dip, rise as the bark catches and settle again.
+Older logs keep their char and burn away independently. Each new log adds a quarter of the selected time.
+With the default settings, adding a fifth log at startup takes the fire from 20 to 25 minutes (125%).
+Once all the wood is gone, the hearth stays dark until you add another log.
+
+At five logs, the control changes to **Sawdust**. A handful of fine particles catches in the draft and the
+flames surge briefly. This adds no burn time. When a piece burns away, the next press adds wood again.
+
+### External button
+
+1. Pair with Fireplace and open **Fire controls → External button** on the remote.
+2. Select **Copy URL**. The address contains a secret token generated for this fireplace.
+3. Configure your button to send one HTTP **POST** to that URL per press. Leave the body empty.
+   Buttons that only support **GET** can use the same address. No PIN, cookies or extra headers are needed.
+
+Each successful request performs the same action as **Add log** or **Sawdust**, including resuming a paused
+fire or relighting one that is off. The response contains the effect and current log count, for example
+`{"effect":"log","logs":5}`. Opening the URL in a browser also counts as a press.
+
+Keep the URL private and use a trusted local network. HTTP sends the token in clear text. It grants only the
+button action and survives restarts and browser sign-out. **Replace URL** immediately disables the old token.
+If the computer's IP address or port changes, copy the updated URL to your button. The token is stored in
+`~/.fireplace/button.token`. The button cannot reach a remote started with `--local-only` from another device.
 
 ### Keyboard controls
 
@@ -56,6 +78,19 @@ Use `--heat 0.5` for a low burn or `--heat 1.4` for a vigorous fire. Run the exe
 
 In **Fire sounds**, adjust **Crackle intensity** to hear more or fewer clusters of soft ticks and sizzles.
 **Volume** changes their loudness. Set either slider to zero to mute the fire.
+
+**Burn down** spaces the clusters farther apart as the wood runs out. A lit, unpaused fire with both sliders
+above zero still produces crackle. The longest scheduled gap is about 30 seconds at minimum intensity,
+10 seconds at the default and less than half a second at 100%.
+
+**Active** means Fireplace recently generated a crackle signal. **Quiet for …** shows the gap between sounds.
+If silence lasts longer than the maximum gap plus a second, Fireplace restarts the crackle generator and shows
+the restart count since launch. Music keeps playing. Pausing, muting or switching off the fire suspends the check.
+
+The indicator measures the sound before mixing in music. If it shows **Active** but you hear only music,
+pause the music briefly to check whether it masks the crackle. For diagnostics, the paired browser can open
+`/api/state` to see the effective intensity (`crackleActivity`), silence in milliseconds (`crackleQuietMs`)
+and automatic restart count (`crackleRecoveries`).
 
 [Listen to the 30-second sample](crackle.m4a). The first 18 seconds use the defaults of 16% intensity and 22% volume.
 The last 12 seconds use 70% intensity and 50% volume.
@@ -137,6 +172,21 @@ address, pair again. Private browsing can discard the cookie when you close the 
 
 Fireplace stores pairing hashes in `~/.fireplace/pairings/` on the fireplace computer. To disconnect every browser,
 quit Fireplace, remove that directory and relaunch the app.
+
+### Raspberry Pi startup
+
+On a Raspberry Pi, open the paired remote and turn on **Open after reboot** below **Daily schedule**.
+The switch starts off. Fireplace opens whenever the current user signs in to the graphical desktop.
+Turning the switch off leaves the current fire running and removes the startup entry.
+
+For unattended restarts, the Pi must boot to the desktop with desktop auto-login enabled.
+Fireplace leaves these [Raspberry Pi OS settings](https://www.raspberrypi.com/documentation/computers/configuration.html)
+unchanged. With auto-login enabled, anyone with physical access can use that account.
+
+The switch manages `~/.config/autostart/local.fireplace.app.desktop` (or the equivalent under
+`$XDG_CONFIG_HOME`). The launcher uses the current executable and retains the configured web port and
+`--local-only` setting. Turn the switch off before moving a portable installation, then enable it again
+from the new location.
 
 ### Raspberry Pi screen
 
