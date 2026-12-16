@@ -1,0 +1,131 @@
+# Building and debugging Fireplace
+
+[Back to the README](../README.md) · [Features in detail](features.md) · [Artwork](artwork.md)
+
+## Packages
+
+Run the build commands from the project root. On macOS, install the Xcode Command Line Tools and Homebrew,
+then run `brew install sdl2 libpng`. On Raspberry Pi OS, [install the build dependencies](#build-on-the-pi).
+
+| Command | Output |
+| --- | --- |
+| `./build.sh` | A Mac app on macOS or a Debian package and portable archive on Linux |
+| `./build.sh pi` | The Pi package and archive, using Docker when building on macOS |
+| `./build.sh all` | Both platforms on a Mac with Docker running |
+
+The first Docker build downloads an ARM64 Debian toolchain. The resulting files are in `build/`.
+
+- **Fireplace.app** bundles the runtime libraries, artwork and shaders. It is signed locally for the build machine’s
+  architecture. Double-click it in Finder or move it to Applications.
+- **fireplace-arm64.deb** includes the executable, assets, icon and launcher for the 64-bit Pi desktop.
+  [Install the package](../README.md#raspberry-pi-4) to add Fireplace to the applications menu.
+- **fireplace-linux-aarch64.tar.gz** runs on a 64-bit Pi desktop with the runtime libraries installed.
+
+### Build on the Pi
+
+```sh
+sudo apt update
+sudo apt install build-essential libsdl2-dev libgles-dev libpng-dev libpango1.0-dev \
+  libwayland-dev libwayland-bin libx11-dev libxext-dev pkg-config fonts-dejavu-core
+./build.sh
+sudo apt install ./build/fireplace-$(dpkg --print-architecture).deb
+```
+
+To create just the archive for the current Linux architecture, run `make package`.
+
+### Portable archive
+
+Copy `build/fireplace-linux-aarch64.tar.gz` to a 64-bit Raspberry Pi OS desktop. From the folder containing the archive, run
+
+```sh
+tar -xzf fireplace-linux-aarch64.tar.gz
+./fireplace/fireplace
+```
+
+Keep the executable and its `assets` directory together. The binary needs SDL2, libpng16, Pango/Cairo,
+DejaVu fonts, the GLES runtime, libwayland-client, libX11 and libXext. The build dependencies above also install
+the runtime libraries.
+
+## Display and performance
+
+The Mac app starts in a resizable 1434 × 600 window. On ARM Linux the app opens fullscreen at the desktop
+resolution, targets 30 fps and renders at up to 1280 pixels wide to limit the shader workload. A 3440 × 1440
+ultrawide shows almost the entire hearth. On a 16:9 screen, Fireplace crops the sides to preserve the proportions
+of the logs. The app asks SDL to keep the display awake while running.
+
+Use a graphical desktop with hardware-accelerated OpenGL ES 3.0 on the Pi. To measure performance after a source
+build, run
+
+```sh
+./build/release/fireplace --frames 300
+```
+
+Check the GPU name printed at startup. If it says `llvmpipe`, the system is rendering in software.
+If performance falls below 30 fps, try `--max-width 960`. For finer detail, try `--max-width 1600` or
+`--max-width 0` for native resolution.
+
+## Debug on macOS
+
+Open this folder in VS Code with the Microsoft C/C++ extension and press **F5**. The launch task builds an
+unoptimized executable with symbols. To debug directly in Terminal, run
+
+```sh
+make -j4 debug
+lldb -- build/debug/fireplace --windowed
+```
+
+```text
+(lldb) breakpoint set -n Fire::advance
+(lldb) run
+(lldb) frame variable tick
+(lldb) breakpoint disable 1
+(lldb) continue
+```
+
+When running from the build tree, edit `assets/fire.frag` and press **R** to see changes immediately. The Finder app
+uses a private copy of the assets, so rebuild it with `make app` to pick up changes.
+
+## Verification
+
+- `make test` checks the simulation, fuel consumption, daily and overnight screen schedules, remote API, lettering,
+  crackle, MP3 uploads and playback without opening a window or playing through speakers. The remote test uses
+  loopback only. Run `build/release/test_remote --expiry` to also test the full 60-second PIN expiration.
+- `make smoke` exercises the graphics path at two aspect ratios and writes PNGs under `build/release/`. It needs a
+  display session.
+- `make sanitize` runs both checks with AddressSanitizer and UndefinedBehaviorSanitizer.
+
+For a repeatable frame at a chosen size, use
+
+```sh
+./build/release/fireplace --snapshot build/fire.png --size 3440x1440 --max-width 0 --fps 30 --frames 60
+```
+
+Snapshot mode advances at the chosen frame interval and saves the final frame. It skips audio and the web remote.
+It uses a hidden SDL window and still needs a graphics context.
+
+## Rendering
+
+`src/fire.cpp` moves three layers of burning gas through a 288 × 120 velocity field at 60 simulation steps per
+second. The solver applies buoyancy, pressure correction and vorticity confinement. Sparks sample the same flow. A
+blurred copy of the gas field drives reflected light on the hearth.
+
+`src/hearth.cpp` tracks the position, angle, grain and age of each piece of wood. Each log pivots about its lower
+end as its supports crumble. The front piece also settles with the wood under it. Hot fragments fall through the
+updraft and cool in the ash. The flame sources follow the receding stack. `assets/fire.frag` uses the wood grain and
+a separate erosion pattern to reveal glowing fissures, form ash and burn away the edges. The remaining wood blocks
+flames behind it. macOS uses desktop OpenGL and Linux uses OpenGL ES. See [artwork notes](artwork.md) for the
+generated source assets and prompts.
+
+MP3 playback uses David Reid’s dr_mp3 0.7.4, included with its license in `src/vendor/dr_mp3.h`. The remote uses
+cpp-httplib 0.28.0, included under its MIT license in `src/vendor/`. The app rasterizes text with Core Text on macOS
+and Pango/Cairo on Linux. Glyph coverage depends on installed fonts. The 40-character limit counts Unicode code
+points, so a combined emoji may take multiple places.
+
+## Versioning
+
+`VERSION` supplies the version for the executable, Mac bundle and Linux packages. Increase only its last number once
+per change set. To see the built version, run `build/release/fireplace --version`.
+
+After cloning, run `git config --local core.hooksPath .githooks` to enable automatic patch bumps for commits in this
+checkout. To build the new version before committing, increment the patch in `VERSION` and stage it with the rest of
+your changes. The hook skips a bump that is already staged. Rebuilding alone keeps the version unchanged.

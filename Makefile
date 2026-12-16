@@ -97,6 +97,7 @@ app: $(PROGRAM) build/Fireplace.icns
 	cp $(ASSETS) $(APP)/Resources/assets
 	cp build/Fireplace.icns $(APP)/Resources/
 	sed 's/@VERSION@/$(VERSION)/g; s/@BUILD@/$(MAC_BUILD)/g' macos/Info.plist > $(APP)/Info.plist
+	install -m644 LICENSE $(APP)/Resources/LICENSE
 	install -m644 src/vendor/httplib.LICENSE $(APP)/Resources/httplib.LICENSE
 	sh macos/bundle.sh build/Fireplace.app
 
@@ -112,11 +113,13 @@ build/Fireplace.icns: macos/icon.png
 else
 .PHONY: package deb
 package: $(PROGRAM)
-	mkdir -p build/fireplace/assets build/fireplace/docs
+	mkdir -p build/fireplace/assets build/fireplace/docs build/fireplace/macos
 	cp $(PROGRAM) build/fireplace/
 	cp $(ASSETS) build/fireplace/assets/
-	cp docs/artwork.md docs/preview.png docs/remote.png docs/remote-mobile.png docs/screen.png docs/messages.png docs/crackle.m4a build/fireplace/docs/
-	cp VERSION README.md $(POWER_XML) src/vendor/httplib.LICENSE build/fireplace/
+	cp macos/icon.png build/fireplace/macos/
+	cp docs/artwork.md docs/features.md docs/development.md docs/preview.png \
+	   docs/remote.png docs/remote-mobile.png docs/screen.png docs/messages.png docs/crackle.m4a build/fireplace/docs/
+	cp VERSION README.md LICENSE $(POWER_XML) src/vendor/httplib.LICENSE build/fireplace/
 	tar -C build -czf build/fireplace-linux-$(shell uname -m).tar.gz fireplace
 
 DEBROOT := build/deb
@@ -127,6 +130,7 @@ deb: $(PROGRAM)
 	install -m755 $(PROGRAM) $(DEBROOT)/usr/lib/fireplace/fireplace
 	install -m644 $(ASSETS) $(DEBROOT)/usr/lib/fireplace/assets/
 	install -Dm644 $(POWER_XML) $(DEBROOT)/usr/share/doc/fireplace/$(notdir $(POWER_XML))
+	install -Dm644 LICENSE $(DEBROOT)/usr/share/doc/fireplace/copyright
 	install -Dm644 src/vendor/httplib.LICENSE $(DEBROOT)/usr/share/doc/fireplace/httplib.LICENSE
 	install -Dm644 linux/fireplace.desktop $(DEBROOT)/usr/share/applications/fireplace.desktop
 	install -Dm644 macos/icon.png $(DEBROOT)/usr/share/pixmaps/fireplace.png

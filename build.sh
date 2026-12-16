@@ -51,9 +51,9 @@ build_pi() {
     # can't accidentally reuse macOS object files.
     mkdir -p build
     docker build --platform linux/arm64 -t fireplace-pi-builder:bookworm - < linux/Dockerfile
-    COPYFILE_DISABLE=1 tar --format=ustar -cf - src assets docs/artwork.md docs/preview.png \
+    COPYFILE_DISABLE=1 tar --format=ustar -cf - src assets docs/artwork.md docs/features.md docs/development.md docs/preview.png \
         docs/remote.png docs/remote-mobile.png docs/screen.png docs/messages.png docs/crackle.m4a \
-        macos/icon.png linux Makefile VERSION README.md |
+        macos/icon.png linux Makefile VERSION README.md LICENSE |
         docker run --rm -i --platform linux/arm64 --user 1000:1000 \
             fireplace-pi-builder:bookworm sh -ec '
             cd "$(mktemp -d)"
