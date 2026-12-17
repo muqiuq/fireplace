@@ -490,6 +490,10 @@ $('cleanUp').onclick = () => chemicalCommand($('cleanUp'),{action:'clear'});
 // The list contains only availability and enabled flags. Fetch a private URL
 // only when requested and discard it when the row or window closes.
 const endpointGroups = [
+  ['Automation','output',[
+    ['status','Current status · GET','Returns JSON with power, paused, logs, fuel, sound, music, screen and messageCount. Message text and PINs stay private.'],
+    ['message','Send message · POST','Use application/x-www-form-urlencoded with text (1–40 characters), effect (flames, embers or smoke), seconds (1–14400) or minutes (1–240), and frequency (1–100%). Only text is required. Defaults are flames, 60 seconds and 100%.']
+  ]],
   ['Fire','heat',[
     ['add-log','Add log','At five logs, another press adds sawdust.'],
     ['fire-on','Fire on','Resume the fire. If the hearth is empty, add a log first.'],
@@ -531,17 +535,22 @@ function homeAssistantPackage(urls) {
     '# In configuration.yaml, merge the following into your Home Assistant configuration:',
     '# homeassistant:',
     '#   packages: !include_dir_named packages',
-    '# GET is the default. For POST, add method: post beside the relevant url.',
+    '# Status uses GET. Messages use POST with URL-encoded form data.',
     '',
     'rest_command:'
   ];
   const command=key=>'fireplace_'+(key==='add-log' ? 'fire_add_log' : key.replaceAll('-','_'));
   for (const key of ['screen-on','screen-off','music-on','music-off','music-next','music-volume',
-                     'fire-on','fire-off','add-log','chemicals-clear']) {
+                     'fire-on','fire-off','add-log','chemicals-clear','status','message']) {
     if (!urls[key]) continue;
     const url=key==='music-volume'
       ? urls[key].replace(/\d+$/, '{{ [[volume | int, 0] | max, 100] | min }}') : urls[key];
     lines.push('  '+command(key)+':','    url: '+JSON.stringify(url));
+    if (key==='message') {
+      lines.push('    method: post','    content_type: application/x-www-form-urlencoded',
+        '    payload: >-', "      {{ {'text': text | default(''), 'effect': effect | default('flames'),",
+        "          'seconds': seconds | default(60), 'frequency': frequency | default(100)} | urlencode }}");
+    }
   }
 
   // A partially enabled pair still exposes its REST command, but no broken switch.
@@ -580,6 +589,31 @@ function homeAssistantPackage(urls) {
   return lines.join('\n')+'\n';
 }
 
+function showAutomationExample() {
+  const kind=$('haExample').value;
+  const read=['action: rest_command.fireplace_status','response_variable: fireplace'];
+  const send=['action: rest_command.fireplace_message','data:','  text: "Welcome home!"',
+              '  effect: flames','  seconds: 60','  frequency: 100'];
+  const lines=kind==='status' ? read : kind==='message' ? send : [
+    'alias: Evening fireplace greeting','triggers:','  - trigger: time','    at: "19:00:00"',
+    'actions:',
+    '  - '+read[0],'    '+read[1],
+    '  - condition: template','    value_template: >-',
+    '      {{ fireplace.status == 200 and fireplace.content.power == 1',
+    '         and fireplace.content.paused == 0 }}',
+    '  - '+send[0],...send.slice(1).map(line=>'    '+line)
+  ];
+  $('haExampleHint').textContent=(kind==='both'
+    ? 'Paste into a new automation in YAML mode. Change the time and greeting.'
+    : 'Paste into a single action in YAML mode.')+(kind==='status'
+    ? ' Later actions can read {{ fireplace.content.logs }} or {{ fireplace.content.fuel }}.'
+    : ' Use up to 40 characters and choose flames, embers or smoke. Frequency is the percentage of time visible.');
+  $('haSnippet').value=lines.join('\n')+'\n';
+  $('haSnippet').scrollTop=$('haSnippet').scrollLeft=0;
+  $('haCopied').textContent='';
+}
+$('haExample').onchange=showAutomationExample;
+
 async function loadHomeAssistant(create) {
   const id=++endpointRequest;
   $('haToggle').setAttribute('aria-expanded','true');
@@ -602,6 +636,13 @@ async function loadHomeAssistant(create) {
     $('haCreate').hidden=count===available.length;
     if (count) {
       $('haExport').hidden=false;
+      const examples=$('haExample');
+      $('haExamples').hidden=!urls.status && !urls.message;
+      for (const option of examples.options) {
+        option.disabled=option.value==='both' ? !urls.status || !urls.message : !urls[option.value];
+      }
+      examples.value=urls.status && urls.message ? 'both' : urls.message ? 'message' : 'status';
+      if (!$('haExamples').hidden) showAutomationExample();
       $('haYaml').value=homeAssistantPackage(urls);
       $('haYaml').scrollTop=$('haYaml').scrollLeft=0;
       if (available.some(url=>url && url.startsWith('http://127.0.0.1:')))
@@ -745,6 +786,7 @@ async function copyEndpointText(field,status,label) {
 }
 $('copyButton').onclick=()=>copyEndpointText($('buttonUrl'),$('buttonInfo'),'URL');
 $('haCopy').onclick=()=>copyEndpointText($('haYaml'),$('haStatus'),'YAML');
+$('haCopyExample').onclick=()=>copyEndpointText($('haSnippet'),$('haCopied'),'Example');
 
 function clock(seconds) {
   if (!(seconds>=0)) return '';

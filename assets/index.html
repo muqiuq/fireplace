@@ -295,7 +295,7 @@
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
     </button>
   </div>
-  <div class="muted">Send a GET or an empty POST from your button or automation. Keep each URL private. Opening it runs the action.</div>
+  <div class="muted">Keep each URL private. Use GET for status and POST with form data for messages. Other buttons accept GET or an empty POST.</div>
   <div id="endpointStatus" class="muted" role="status"></div>
   <section id="haPanel" hidden>
     <button id="haToggle" aria-expanded="false" aria-controls="haBody">
@@ -318,6 +318,19 @@
           <pre>homeassistant:
   packages: !include_dir_named packages</pre>
           Switches and volume show the last values set in Home Assistant. Changes made elsewhere won’t sync back.
+        </details>
+        <details id="haExamples" hidden>
+          <summary>Automation examples</summary>
+          <label for="haExample">After installing the package, choose an example</label>
+          <select id="haExample">
+            <option value="both">Evening message if the fire is on</option>
+            <option value="message">Send a message</option>
+            <option value="status">Read current status</option>
+          </select>
+          <div id="haExampleHint"></div>
+          <textarea id="haSnippet" aria-label="Automation YAML" rows="9" wrap="off" readonly spellcheck="false" autocomplete="off"></textarea>
+          <button id="haCopyExample">Copy example</button>
+          <div id="haCopied" role="status"></div>
         </details>
         <label class="sr" for="haYaml">Home Assistant package YAML</label>
         <textarea id="haYaml" rows="12" wrap="off" readonly spellcheck="false" autocomplete="off"></textarea>

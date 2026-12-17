@@ -490,7 +490,7 @@ int main(int argc, char**) {
           "package preview leaves revoked URLs disabled");
     auto exported=post("button","action=export&create=1")->body;
     for (auto control:{"screen-on","screen-off","music-on","music-off","music-next","music-volume",
-                       "fire-on","fire-off","add-log"})
+                       "fire-on","fire-off","add-log","chemicals-clear","status","message"})
         check(exported.find("\""+std::string(control)+"\":\""+remote.address()+endpoint(control)+"\"")
               !=std::string::npos,"package uses each scoped URL");
     check(endpoint("fire-on")==fireOn && endpoint("fire-off")!=rotated && client.Get(rotated)->status==403 &&
@@ -499,6 +499,45 @@ int main(int argc, char**) {
     auto overview=post("button","action=list")->body;
     check(overview.find(R"("fire-on":1)")!=std::string::npos && overview.find(fireOn.substr(16))==std::string::npos &&
           list()->body.find(fireOn.substr(16))==std::string::npos,"no secrets in overview or polling");
+    auto statusUrl=endpoint("status"),messageUrl=endpoint("message");
+    auto send=[&](const std::string& body) {
+        return client.Post(messageUrl,body,"application/x-www-form-urlencoded; charset=utf-8");
+    };
+    auto wrongMethod=client.Get(messageUrl);
+    check(wrongMethod->status==405 && wrongMethod->get_header_value("Allow")=="POST" &&
+          client.Post(statusUrl)->status==405 && client.Get(statusUrl+"/1")->status==400 &&
+          client.Post(messageUrl,"text=Hello","text/plain")->status==415,"automation methods and content type");
+    check(client.Get("/button/status/"+messageUrl.substr(messageUrl.rfind('/')+1))->status==403 &&
+          client.Post("/button/message/"+statusUrl.substr(statusUrl.rfind('/')+1),"text=Hello",
+                      "application/x-www-form-urlencoded")->status==403,"status and message grants are independent");
+    for (auto invalid:{"","text=+++","text=%ff","text=12345678901234567890123456789012345678901",
+                      "text=X&id=1","text=X&effect=fog","text=X&frequency=0","text=X&frequency=101",
+                      "text=X&seconds=0","text=X&minutes=241","text=X&minutes=1&seconds=40",
+                      "text=X&text=Y","text=X&duration=15"})
+        check(send(invalid)->status==400,"reject invalid external message");
+    auto sent=send("text=Gr%C3%BCezi+%26+%2B");
+    check(sent->status==201 && sent->body.find("{\"id\":")==0 && sent->body.find("Gr")==std::string::npos &&
+          remote.state().flames.message=="Grüezi & +" && remote.state().flames.remaining>0,
+          "send a private UTF-8 message with defaults");
+    check(send("text=Secret&effect=smoke&minutes=240&frequency=25")->status==201 &&
+          send("text=Third&effect=embers&seconds=10")->status==201 && remote.state().smoke.message=="Secret" &&
+          remote.state().embers.message=="Third","external message timing and effects");
+    auto snapshot=client.Get(statusUrl);
+    check(snapshot->status==200 && snapshot->get_header_value("Content-Type")=="application/json" &&
+          snapshot->body.find(R"("messageCount":3)")!=std::string::npos &&
+          snapshot->body.find(R"("power":1)")!=std::string::npos && snapshot->body.find(R"("logs":5)")!=std::string::npos &&
+          snapshot->body.find(R"("music":{)")!=std::string::npos && snapshot->body.find(R"("screen":{)")!=std::string::npos &&
+          snapshot->body.find("Secret")==std::string::npos && snapshot->body.find("\"messages\"")==std::string::npos &&
+          snapshot->body.find("\"pin\"")==std::string::npos && snapshot->body.find("/button/")==std::string::npos &&
+          list()->body.find("\"text\"")==std::string::npos,"status and paired browsers omit automation message text");
+    check(client.Get(endpoint("fire-off"))->status==204 && client.Get(statusUrl)->body.find(R"("power":0)")!=std::string::npos &&
+          client.Get(fireOn)->status==204,"status follows actual fire power");
+    for (size_t i=3;i<Messages::limit;++i) check(send("text=Queued")->status==201,"fill automation queue");
+    check(send("text=Full")->status==409 && post("clear")->status==204 &&
+          client.Get(statusUrl)->body.find(R"("messageCount":0)")!=std::string::npos,"shared message limit and clear");
+    check(endpoint("status","rotate")!=statusUrl && client.Get(statusUrl)->status==403 &&
+          post("button","action=revoke&control=message")->status==204 && send("text=Blocked")->status==403,
+          "invalidate automation URLs");
     check(client.Post(endpoint("screen-off"))->status==202,"screen off by URL");
     waitFor([&]{return screen.asleep();},"hardware display sleep");
     check(remote.state().burn.power && client.Get(endpoint("screen-on"))->status==202,"independent screen power");

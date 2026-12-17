@@ -82,7 +82,7 @@ std::string randomSecret(bool digits) {
 // Each URL grants one action. Keep the original add-log file for existing buttons.
 constexpr const char* controls[]={"add-log","fire-on","fire-off","music-on","music-off",
                                  "music-next","music-volume","screen-on","screen-off",
-                                 "chemicals-clear"};
+                                 "chemicals-clear","status","message"};
 
 std::filesystem::path buttonFile(const std::filesystem::path& home,const std::string& control) {
     if (home.empty() || std::find(std::begin(controls),std::end(controls),control)==std::end(controls))
@@ -349,6 +349,106 @@ struct Remote::Impl {
         json(res,"{\"url\":"+jsonString(buttonUrl(control,key))+"}");
     }
 
+    // Only a paired viewer may receive a message list or see their own text.
+    void status(Response& res,int viewer=0) {
+        std::ostringstream out;
+        const auto& burn=display.burn;
+        out<<"{\"heat\":"<<display.heat<<",\"speed\":"<<display.speed
+           <<",\"brightness\":"<<display.brightness<<",\"sparks\":"<<display.sparks
+           <<",\"volume\":"<<display.volume<<",\"crackle\":"<<display.crackle
+           <<",\"crackleActivity\":"<<display.crackleActivity()
+           <<",\"crackleQuietMs\":"<<crackleQuietMs<<",\"crackleRecoveries\":"<<crackleRecoveries
+           <<",\"audioAvailable\":"<<display.audioAvailable<<",\"fullscreen\":"<<display.fullscreen
+           <<",\"paused\":"<<display.paused
+           <<",\"power\":"<<burn.power<<",\"manual\":"<<burn.manual
+           <<",\"logs\":"<<burn.count()<<",\"logLimit\":"<<Burn::capacity
+           <<",\"burnMinutes\":"<<burn.minutes<<",\"fuel\":"<<burn.fuel*100
+           <<",\"woodRemaining\":"<<std::ceil(burn.fuel*burn.fullSeconds(display.heat,display.speed));
+        const auto& chemistry=display.chemistry;
+        out<<",\"chemicals\":{\"capacity\":"<<int(Chemistry::capacity)<<",\"load\":"<<chemistry.used()
+           <<",\"items\":[";
+        bool listed=false;
+        for (int k=0; k<Chemistry::kinds; ++k) {
+            double scoops=chemistry.charges[k].scoops;
+            if (scoops<=0) continue;
+            if (listed) out<<',';
+            listed=true;
+            out<<"{\"name\":\""<<Chemistry::table[k].key<<"\",\"scoops\":"<<std::ceil(scoops*100)/100
+               <<",\"seconds\":"<<std::ceil(chemistry.secondsLeft(k,display.heat,display.speed))<<'}';
+        }
+        out<<"]}";
+        if (screen) out<<",\"screen\":"<<screen->status();
+        if (autostart) {
+            auto enabled=autostart->enabled();
+            out<<",\"autostart\":"<<(!enabled ? "null" : *enabled ? "1" : "0");
+        }
+        if (music) out<<",\"music\":"<<music->status();
+        if (ytdlp) out<<",\"ytdlp\":{\"revision\":"<<ytdlp->revision()<<'}';
+        if (!viewer) {
+            // Keep the original status response free of message text.
+            auto last=messages.items.empty() ? nullptr : &messages.items.back();
+            out<<",\"messageCount\":"<<messages.items.size()
+               <<",\"remaining\":"<<(last ? std::ceil(last->schedule.seconds-last->elapsed) : 0)
+               <<",\"frequency\":"<<(last ? last->schedule.frequency : 100)<<"}";
+        } else {
+            out<<",\"messages\":[";
+            bool first=true;
+            for (const auto& m:messages.items) {
+                if (!first) out<<',';
+                first=false;
+                const char* style=m.effect==Effect::Flames ? "flames" :
+                                  m.effect==Effect::Embers ? "embers" : "smoke";
+                out<<"{\"id\":"<<m.id<<",\"effect\":\""<<style<<"\",\"status\":\""<<m.status()
+                   <<"\",\"seconds\":"<<m.schedule.seconds<<",\"frequency\":"<<m.schedule.frequency
+                   <<",\"remaining\":"<<std::ceil(m.schedule.seconds-m.elapsed);
+                // Other paired devices can operate the timer without
+                // receiving the sender's secret text or its session key.
+                if (m.owner==viewer) out<<",\"text\":"<<std::quoted(m.text);
+                out<<'}';
+            }
+            out<<"]}";
+        }
+        json(res,out.str());
+    }
+
+    // Owner zero is reserved for write-only automation messages. No browser
+    // can claim their text, and the URL cannot edit existing messages.
+    void submitMessage(const Request& req,Response& res,int owner) {
+        auto text=req.get_param_value("text");
+        auto effect=req.get_param_value("effect");
+        if (!owner && !req.has_param("effect")) effect="flames";
+        int seconds=60;
+        if (req.has_param("minutes")) {
+            if (req.has_param("seconds")) { res.status=400; return; }
+            seconds=60*number(req,"minutes",1,240);
+        } else if (owner || req.has_param("seconds")) seconds=number(req,"seconds",1,14400);
+        int frequency=req.has_param("frequency") ? number(req,"frequency",1,100) : 100;
+        int characters=visibleLength(text,40);
+        if (seconds<=0 || frequency<=0 || !characters) { res.status=400; return; }
+        Effect style;
+        if (effect=="flames") style=Effect::Flames;
+        else if (effect=="embers") style=Effect::Embers;
+        else if (effect=="smoke") style=Effect::Smoke;
+        else { res.status=400; return; }
+        int id;
+        if (req.has_param("id")) {
+            if (!owner) { res.status=400; return; }
+            id=number(req,"id",1,std::numeric_limits<int>::max());
+            auto item=messages.find(id);
+            if (!item) { res.status=404; return; }
+            if (item->owner!=owner) { res.status=403; return; }
+        } else {
+            if (messages.items.size()>=Messages::limit) { res.status=409; return; }
+            id=nextMessage++;
+        }
+        messages.put({id,owner,std::move(text),style,characters,seconds,frequency});
+        if (owner) res.status=204;
+        else {
+            res.status=201;
+            json(res,"{\"id\":"+std::to_string(id)+"}");
+        }
+    }
+
     void press(const Request& req,Response& res) {
         if ((req.method!="GET" && req.method!="POST") || req.target!=req.path ||
             req.has_header("Purpose") || req.has_header("Sec-Purpose")) {
@@ -367,6 +467,27 @@ struct Remote::Impl {
         if (!supported(control)) { res.status=503; return; }
         if (control!="music-volume" && !suffix.empty()) { res.status=400; return; }
         expire(Clock::now());
+        if (control=="status" || control=="message") {
+            const char* method=control=="status" ? "GET" : "POST";
+            if (req.method!=method) {
+                res.status=405;
+                res.set_header("Allow",method);
+                return;
+            }
+            if (control=="status") { status(res); return; }
+            auto type=req.get_header_value("Content-Type");
+            if (type.substr(0,type.find(';'))!="application/x-www-form-urlencoded") {
+                res.status=415;
+                return;
+            }
+            for (const auto& field:req.params) {
+                const auto& name=field.first;
+                if ((name!="text" && name!="effect" && name!="minutes" && name!="seconds" && name!="frequency")
+                    || req.get_param_value_count(name)!=1) { res.status=400; return; }
+            }
+            submitMessage(req,res,0);
+            return;
+        }
         if (control=="add-log") { addLog(&res); return; }
         if (control=="fire-on" || control=="fire-off") { firePower(control=="fire-on",res); return; }
         if (control=="chemicals-clear") {
@@ -449,8 +570,6 @@ struct Remote::Impl {
 
         auto [owner,pairing]=authenticate(req,res,now);
         if (!owner) { res.status=401; return; }
-        int id=number(req,"id",1,std::numeric_limits<int>::max());
-        auto item=messages.find(id);
         if (req.path=="/api/button") {
             manageButton(req,res);
             return;
@@ -509,29 +628,11 @@ struct Remote::Impl {
                 if (!screen->configure({enabled==1,on,off})) { res.status=500; return; }
             } else { res.status=400; return; }
         } else if (req.path=="/api/message") {
-            auto text=req.get_param_value("text");
-            auto effect=req.get_param_value("effect");
-            // Keep older remotes that send seconds working across an upgrade.
-            if (req.has_param("minutes")==req.has_param("seconds")) { res.status=400; return; }
-            int seconds=req.has_param("minutes") ? 60*number(req,"minutes",1,240)
-                                                 : number(req,"seconds",1,14400);
-            int frequency=req.has_param("frequency") ? number(req,"frequency",1,100) : 100;
-            int characters=visibleLength(text,40);
-            if (seconds<=0 || frequency<=0 || !characters) { res.status=400; return; }
-            Effect style;
-            if (effect=="flames") style=Effect::Flames;
-            else if (effect=="embers") style=Effect::Embers;
-            else if (effect=="smoke") style=Effect::Smoke;
-            else { res.status=400; return; }
-            if (req.has_param("id")) {
-                if (!item) { res.status=404; return; }
-                if (item->owner!=owner) { res.status=403; return; }
-            } else {
-                if (messages.items.size()>=Messages::limit) { res.status=409; return; }
-                id=nextMessage++;
-            }
-            messages.put({id,owner,std::move(text),style,characters,seconds,frequency});
+            submitMessage(req,res,owner);
+            return;
         } else if (req.path=="/api/manage") {
+            int id=number(req,"id",1,std::numeric_limits<int>::max());
+            auto item=messages.find(id);
             if (!item) { res.status=404; return; }
             auto action=req.get_param_value("action");
             if (action=="remove") messages.remove(id);
@@ -540,63 +641,7 @@ struct Remote::Impl {
         } else if (req.path=="/api/clear") {
             messages.items.clear();
         } else if (req.path=="/api/state" || req.path=="/api/messages") {
-            std::ostringstream out;
-            const auto& burn=display.burn;
-            out<<"{\"heat\":"<<display.heat<<",\"speed\":"<<display.speed
-               <<",\"brightness\":"<<display.brightness<<",\"sparks\":"<<display.sparks
-               <<",\"volume\":"<<display.volume<<",\"crackle\":"<<display.crackle
-               <<",\"crackleActivity\":"<<display.crackleActivity()
-               <<",\"crackleQuietMs\":"<<crackleQuietMs<<",\"crackleRecoveries\":"<<crackleRecoveries
-               <<",\"audioAvailable\":"<<display.audioAvailable<<",\"fullscreen\":"<<display.fullscreen
-               <<",\"paused\":"<<display.paused
-               <<",\"power\":"<<burn.power<<",\"manual\":"<<burn.manual
-               <<",\"logs\":"<<burn.count()<<",\"logLimit\":"<<Burn::capacity
-               <<",\"burnMinutes\":"<<burn.minutes<<",\"fuel\":"<<burn.fuel*100
-               <<",\"woodRemaining\":"<<std::ceil(burn.fuel*burn.fullSeconds(display.heat,display.speed));
-            const auto& chemistry=display.chemistry;
-            out<<",\"chemicals\":{\"capacity\":"<<int(Chemistry::capacity)<<",\"load\":"<<chemistry.used()
-               <<",\"items\":[";
-            bool listed=false;
-            for (int k=0; k<Chemistry::kinds; ++k) {
-                double scoops=chemistry.charges[k].scoops;
-                if (scoops<=0) continue;
-                if (listed) out<<',';
-                listed=true;
-                out<<"{\"name\":\""<<Chemistry::table[k].key<<"\",\"scoops\":"<<std::ceil(scoops*100)/100
-                   <<",\"seconds\":"<<std::ceil(chemistry.secondsLeft(k,display.heat,display.speed))<<'}';
-            }
-            out<<"]}";
-            if (screen) out<<",\"screen\":"<<screen->status();
-            if (autostart) {
-                auto enabled=autostart->enabled();
-                out<<",\"autostart\":"<<(!enabled ? "null" : *enabled ? "1" : "0");
-            }
-            if (music) out<<",\"music\":"<<music->status();
-            if (ytdlp) out<<",\"ytdlp\":{\"revision\":"<<ytdlp->revision()<<'}';
-            if (req.path=="/api/state") {
-                // Keep the original status response free of message text.
-                auto last=messages.items.empty() ? nullptr : &messages.items.back();
-                out<<",\"remaining\":"<<(last ? std::ceil(last->schedule.seconds-last->elapsed) : 0)
-                   <<",\"frequency\":"<<(last ? last->schedule.frequency : 100)<<"}";
-            } else {
-                out<<",\"messages\":[";
-                bool first=true;
-                for (const auto& m:messages.items) {
-                    if (!first) out<<',';
-                    first=false;
-                    const char* style=m.effect==Effect::Flames ? "flames" :
-                                      m.effect==Effect::Embers ? "embers" : "smoke";
-                    out<<"{\"id\":"<<m.id<<",\"effect\":\""<<style<<"\",\"status\":\""<<m.status()
-                       <<"\",\"seconds\":"<<m.schedule.seconds<<",\"frequency\":"<<m.schedule.frequency
-                       <<",\"remaining\":"<<std::ceil(m.schedule.seconds-m.elapsed);
-                    // Other paired devices can operate the timer without
-                    // receiving the sender's secret text or its session key.
-                    if (m.owner==owner) out<<",\"text\":"<<std::quoted(m.text);
-                    out<<'}';
-                }
-                out<<"]}";
-            }
-            json(res,out.str());
+            status(res,req.path=="/api/messages" ? owner : 0);
             return;
         } else { res.status=404; return; }
         res.status=204;

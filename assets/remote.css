@@ -279,7 +279,8 @@ select { font:inherit; font-size:14px; color:#ffebd6; background:#191411; border
 #haExport details { margin-top:12px; font-size:14px; color:var(--muted); overflow-wrap:anywhere }
 #haExport summary { cursor:pointer; color:#ffe2c9; margin-bottom:6px }
 #haExport pre { overflow:auto; font-size:13px; color:#ffe2c9 }
-#haYaml { font:13px/1.55 ui-monospace,Menlo,monospace; background:#100d0b; padding:12px; max-height:38dvh; white-space:pre; overflow:auto; resize:vertical }
+#haExample { display:block; width:100%; margin:8px 0; padding:8px; color:#fff3e7; background:#251f1a; border:1px solid #504239; border-radius:8px; font-size:15px }
+#haYaml,#haSnippet { font:13px/1.55 ui-monospace,Menlo,monospace; background:#100d0b; padding:12px; max-height:38dvh; white-space:pre; overflow:auto; resize:vertical }
 #haStatus:not(:empty) { margin-top:8px; color:var(--gold) }
 @media(max-width:540px) {
   #endpointDialog { padding:0 16px 16px }

@@ -71,13 +71,15 @@ Fireplace only simulates these colors. Don’t throw chemicals into a real fire.
 ### HTTP endpoints
 
 1. Pair with Fireplace, then select **HTTP endpoints** below the log count. The window groups actions by
-   fire, music and screen. Each action has its own private token. Existing add-log URLs still work.
+   automation, fire, music and screen. Each action has its own private token. Existing add-log URLs still work.
 2. Select **Create URL** or **Show URL** for an action. For music volume, choose a whole percentage.
-3. Select **Copy URL** and configure your button or automation to send one empty HTTP **POST** per press.
-   **GET** also works. No PIN, cookie or extra headers are required. Opening the URL runs the action.
+3. Select **Copy URL**. Use **GET** for status and **POST** with form data for messages.
+   Other actions accept either **GET** or an empty **POST**. The URL itself grants access to that action.
 
 | Action | URL path | What happens |
 | --- | --- | --- |
+| Current status | `/button/status/<token>` | GET returns a JSON snapshot. |
+| Send message | `/button/message/<token>` | POST adds a message to the shared queue. |
 | Add log | `/button/add-log/<token>` | Adds a log or tosses sawdust at five logs. Resumes a paused fire or relights one that is off. |
 | Fire on | `/button/fire-on/<token>` | Resumes the fire using the remaining wood. Add a log first if the hearth is empty. |
 | Fire off | `/button/fire-off/<token>` | Holds the remaining wood and leaves music playing. |
@@ -90,8 +92,8 @@ Fireplace only simulates these colors. Don’t throw chemicals into a real fire.
 | Clean up colors | `/button/chemicals-clear/<token>` | Removes all chemicals. The flames return to their natural color within seconds. |
 
 Screen requests return HTTP 202 while the Pi applies the change. The next scheduled switch still takes effect.
-Add log returns HTTP 200 with the effect and log count, such as `{"effect":"log","logs":5}`. Other successful
-actions return HTTP 204. Invalid volume values return 400. An empty hearth or queue can return 409.
+Add log returns HTTP 200 with the effect and log count, such as `{"effect":"log","logs":5}`. Fire, color and
+music controls return HTTP 204. Invalid volume values return 400. An empty hearth or queue can return 409.
 
 **Replace URL** invalidates the selected token and creates a new one. **Disable** revokes it without creating
 a replacement. Replacing or disabling the music volume URL affects every percentage using that token.
@@ -100,6 +102,29 @@ Other actions keep their URLs. Tokens survive restarts and browser sign-out.
 Use only on a trusted local network. HTTP sends these tokens in clear text. Keep the URLs out of shared logs
 and messages. If the fireplace computer changes address or port, copy the updated URLs. External devices cannot
 reach a remote started with `--local-only`.
+
+#### Read status and send messages
+
+Use the two URLs under **Automation**. For example, with the URLs stored in `STATUS_URL` and `MESSAGE_URL`,
+run these commands on your local network.
+
+```sh
+curl "$STATUS_URL"
+curl "$MESSAGE_URL" --data-urlencode 'text=Welcome home!' \
+  --data 'effect=embers&seconds=90&frequency=50'
+```
+
+Status returns HTTP 200 and JSON. Read `power`, `paused` and `manual` as 0 or 1. Check `logs`, `fuel`
+(percent), `woodRemaining` (seconds), `heat`, `chemicals`, `messageCount` and sound settings.
+When available, `music` includes playback state and current track details, and `screen` includes power and
+schedule settings. Status omits message text, PINs and access tokens.
+
+Send messages as `application/x-www-form-urlencoded`. The only required field is `text` (1–40 characters).
+Choose `effect` from `flames` (default), `embers` or `smoke`. Set either `seconds` (1–14400) or `minutes`
+(1–240). The default is 60 seconds. Set `frequency` to 1–100 for the percentage of time visible (default 100).
+Success returns HTTP 201 and a message ID such as `{"id":7}`. Invalid fields return 400, a full queue returns
+409 and unsupported content types return 415. Paired browsers can pause, resume or remove these messages
+without seeing their text. The message URL only adds new messages.
 
 ### Home Assistant
 
@@ -135,6 +160,36 @@ its on and off URLs. Screen controls appear only on Raspberry Pi.
 The switches and volume control are optimistic. They show the last setting sent by Home Assistant.
 Changes made in Fireplace or by a schedule won’t sync back. Keep the file private because its URLs
 contain access tokens. Replace it and restart Home Assistant after changing an endpoint, address or port.
+
+#### Automation examples
+
+Enable **Current status** and **Send message**, then install the updated package. Open **HTTP endpoints →
+Home Assistant → Automation examples** to copy individual actions or this complete automation into the
+Home Assistant YAML editor. The automation checks live status at 19:00 and sends a greeting if the fire is running.
+
+```yaml
+alias: Evening fireplace greeting
+triggers:
+  - trigger: time
+    at: "19:00:00"
+actions:
+  - action: rest_command.fireplace_status
+    response_variable: fireplace
+  - condition: template
+    value_template: >-
+      {{ fireplace.status == 200 and fireplace.content.power == 1
+         and fireplace.content.paused == 0 }}
+  - action: rest_command.fireplace_message
+    data:
+      text: "Welcome home!"
+      effect: flames
+      seconds: 60
+      frequency: 100
+```
+
+Use `fireplace.content.logs` or `fireplace.content.fuel` in later conditions. The message action accepts
+`text`, `effect`, `seconds` and `frequency`. Home Assistant stores the text in the automation, so keep
+sensitive greetings out of shared configurations.
 
 ### Keyboard controls
 

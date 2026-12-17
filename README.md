@@ -26,10 +26,10 @@ Listen to the coals crackle, put on a song, or hide a message in the flames.
   or relight the hearth after the last embers fade.
 - **[Flame colors](docs/features.md#flame-colors)** from five chemicals turn the flames crimson, yellow, green,
   blue or lilac for up to about 10 minutes. **Clean up** brings back the natural fire.
-- **[HTTP endpoints](docs/features.md#http-endpoints)** let buttons and automations add logs, control the fire,
+- **[HTTP endpoints](docs/features.md#http-endpoints)** let buttons and automations read live status, send messages, add logs, control the fire,
   clean up flame colors, play music, set its volume and switch the Raspberry Pi screen on or off.
-- **[Home Assistant](docs/features.md#home-assistant)** adds switches, buttons and a music volume control
-  with a single `fireplace.yaml` package downloaded from the web remote.
+- **[Home Assistant](docs/features.md#home-assistant)** adds switches, buttons, a music volume control and
+  REST commands. Download `fireplace.yaml` and copy automation examples from the web remote.
 
 ### 🎵 Sound and music
 
