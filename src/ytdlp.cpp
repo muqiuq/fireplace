@@ -4,6 +4,7 @@
 #include "process.hpp"
 #include "store.hpp"
 #include "text.hpp"
+#include "video_library.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -112,7 +113,8 @@ struct Log {
 struct Job {
     int id=0;
     std::string url, title, state="queued", error;
-    int track=0;
+    bool video=false;             // Saved in the video library instead of as MP3
+    int track=0;                  // ID in the library it was added to
     double done=-1, total=-1;
     int eta=-1;
     long long finished=0;
@@ -211,6 +213,7 @@ struct Ytdlp::Impl {
             job.error=cleanText(store::decode(f[4]));
             job.track=int(store::number(f[5]));
             job.finished=store::number(f[6]);
+            job.video=f.size()>7 && f[7]=="video";
             static const std::set<std::string> states{"queued","downloading","converting","added","duplicate","failed","canceled"};
             if (job.id<=0 || !validUrl(job.url) || !states.count(job.state)) continue;
             // Interrupted by quitting. Start again on this launch.
@@ -227,7 +230,8 @@ struct Ytdlp::Impl {
         out<<"fireplace-ytdlp-jobs\t1\t"<<nextJob<<'\n';
         for (const auto& j:jobs)
             out<<j.id<<'\t'<<store::encode(j.url)<<'\t'<<j.state<<'\t'<<store::encode(j.title)<<'\t'
-               <<store::encode(j.error)<<'\t'<<j.track<<'\t'<<j.finished<<'\n';
+               <<store::encode(j.error)<<'\t'<<j.track<<'\t'<<j.finished
+               <<'\t'<<(j.video ? "video" : "audio")<<'\n';
         if (ensureFolder(folder)) store::write(folder/"jobs.tsv",out.str());
     }
 
@@ -259,25 +263,7 @@ struct Ytdlp::Impl {
     }
 
     std::vector<fs::path> searchPath() const {
-        if (!options.search.empty()) return options.search;
-        std::vector<fs::path> dirs;
-        if (auto path=std::getenv("PATH"))
-            for (const auto& dir:store::split(path,':')) if (!dir.empty() && dir[0]=='/') dirs.emplace_back(dir);
-        for (const char* dir:{"/opt/homebrew/bin","/usr/local/bin","/usr/bin","/bin"}) dirs.emplace_back(dir);
-        if (auto home=std::getenv("HOME")) dirs.push_back(fs::path(home)/".deno/bin");
-        std::vector<fs::path> unique;
-        for (const auto& dir:dirs)
-            if (std::find(unique.begin(),unique.end(),dir)==unique.end()) unique.push_back(dir);
-        return unique;
-    }
-
-    static std::string locate(const std::vector<fs::path>& dirs,const char* name) {
-        for (const auto& dir:dirs) {
-            auto file=dir/name;
-            std::error_code error;
-            if (fs::is_regular_file(file,error) && access(file.c_str(),X_OK)==0) return file.string();
-        }
-        return {};
+        return options.search.empty() ? toolFolders() : options.search;
     }
 
     std::vector<std::string> environment() const {
@@ -307,24 +293,24 @@ struct Ytdlp::Impl {
 
     void detect() {
         auto dirs=searchPath();
-        Tool ff{"ffmpeg",locate(dirs,"ffmpeg"),"",false}, probe{"ffprobe",locate(dirs,"ffprobe"),"",false};
+        Tool ff{"ffmpeg",findTool(dirs,"ffmpeg"),"",false}, probe{"ffprobe",findTool(dirs,"ffprobe"),"",false};
         ff.ok=!ff.path.empty();
         probe.ok=!probe.path.empty();
         // yt-dlp prefers Deno and needs at least 2.3. Node works from 22.
         Tool js;
-        if (auto deno=locate(dirs,"deno"); !deno.empty()) {
+        if (auto deno=findTool(dirs,"deno"); !deno.empty()) {
             js={"deno",deno,version(deno,"--version"),false};
             js.ok=atLeast(js.version,2,3);
         }
         if (!js.ok) {
-            if (auto node=locate(dirs,"node"); !node.empty()) {
+            if (auto node=findTool(dirs,"node"); !node.empty()) {
                 Tool n{"node",node,version(node,"--version"),false};
                 n.ok=atLeast(n.version,22,0);
                 if (n.ok || js.path.empty()) js=n;
             }
         }
         if (!js.ok) {
-            if (auto qjs=locate(dirs,"qjs"); !qjs.empty()) js={"quickjs",qjs,"",true};
+            if (auto qjs=findTool(dirs,"qjs"); !qjs.empty()) js={"quickjs",qjs,"",true};
         }
         std::lock_guard<std::mutex> guard(mutex);
         if (!detected || !(ff==ffmpeg) || !(probe==ffprobe) || !(js==runtime)) {
@@ -503,6 +489,59 @@ struct Ytdlp::Impl {
         int track=0;
     };
 
+    // Check the finished file with ffprobe and move it into the video library.
+    Outcome importVideo(const fs::path& work,const std::string& probe,const std::string& key,
+                        const std::string& fallback,const std::string& url) {
+        Outcome out;
+        out.state="failed";
+        fs::path file;
+        std::error_code error;
+        for (fs::directory_iterator it(work,error),end; !error && it!=end; it.increment(error))
+            if (it->path().stem()=="video" && VideoLibrary::supported(it->path().extension().string())) file=it->path();
+        if (file.empty()) {
+            out.error="yt-dlp finished without a video. Live streams and videos over four hours are skipped.";
+            return out;
+        }
+        ProcessOptions run;
+        run.argv={probe,"-v","error","-select_streams","v:0","-show_entries",
+                  "stream=codec_type:format=duration:format_tags=title,artist","-of","default=noprint_wrappers=1",
+                  "file:"+file.string()};
+        run.environment=environment();
+        run.timeout=60s;
+        note("$ "+shellQuote(run.argv));
+        Video video;
+        bool picture=false;
+        auto result=runProcess(run,[&](const std::string& raw){
+            auto line=cleanText(raw);
+            note(line);
+            auto equals=line.find('=');
+            if (equals==std::string::npos) return;
+            auto name=lower(line.substr(0,equals)), value=line.substr(equals+1);
+            if (name=="codec_type" && value=="video") picture=true;
+            else if (name=="duration" && amount(value)>0) video.duration=int(amount(value)+0.5);
+            else if (name=="tag:title") video.title=value;
+            else if (name=="tag:artist") video.channel=value;
+        },[this]{ return canceled(); });
+        note(result.describe());
+        if (!result.succeeded() || !picture) {
+            out.error="The downloaded file has no picture that Fireplace can play.";
+            return out;
+        }
+        if (video.title.empty()) video.title=fallback;
+        video.source=key;
+        video.url=url;
+        auto [status,id]=options.videos->import(file,video);
+        if (status!=204) {
+            out.error="Fireplace can't add the video to "+options.videos->folder().string()+".";
+            return out;
+        }
+        out.state="added";
+        out.track=id;
+        out.title=options.videos->video(id)->title;
+        note("Fireplace: added "+options.videos->video(id)->file+" to the video library.");
+        return out;
+    }
+
     Outcome download(const Job& job) {
         Outcome out;
         auto fail=[&](const std::string& message) {
@@ -529,19 +568,21 @@ struct Ytdlp::Impl {
             probe=ffprobe;
             js=runtime;
         }
-        if (!ff.ok || !probe.ok) return fail("ffmpeg and ffprobe are required to create MP3 files. Install them and try again.");
+        if (!ff.ok || !probe.ok) return fail("ffmpeg and ffprobe are required to save music and videos. Install them and try again.");
         std::error_code error;
-        auto space=fs::space(library.folder(),error);
-        if (error) space=fs::space(library.folder().parent_path(),error);
-        if (!error && space.available<options.minimumFree)
-            return fail("Less than "+std::to_string(options.minimumFree>>20)+" MB of disk space is free.");
+        const auto& target=job.video ? options.videos->folder() : library.folder();
+        auto minimum=job.video ? options.minimumFreeVideo : options.minimumFree;
+        auto space=fs::space(target,error);
+        if (error) space=fs::space(target.parent_path(),error);
+        if (!error && space.available<minimum)
+            return fail("Less than "+std::to_string(minimum>>20)+" MB of disk space is free.");
         fs::remove_all(work,error);
         error.clear();
         if (!ensureFolder(folder/"tmp") || !ensureFolder(folder/"work") ||
             (fs::create_directories(work/"tmp",error),error))
             return fail("Fireplace can't create a work folder in "+folder.string()+".");
         // yt-dlp skips anything listed here and appends the key of a new download.
-        auto known=library.sources();
+        auto known=job.video ? options.videos->sources() : library.sources();
         std::string archive;
         for (const auto& key:known) archive+=key+"\n";
         if (!store::write(work/"archive.txt",archive)) return fail("Fireplace can't write the download archive.");
@@ -550,23 +591,28 @@ struct Ytdlp::Impl {
             "--progress-template","download:[fireplace] %(progress.downloaded_bytes)s "
                 "%(progress.total_bytes,progress.total_bytes_estimate)s %(progress.eta)s %(info.title)s",
             "--progress-template","postprocess:[fireplace-post] %(progress.postprocessor)s %(progress.status)s",
-            "--no-playlist","--match-filters","!is_live & duration<=?7200",
+            "--no-playlist","--match-filters",job.video ? "!is_live & duration<=?14400" : "!is_live & duration<=?7200",
             "--socket-timeout","30","--no-mtime","--download-archive",(work/"archive.txt").string(),
-            "-f","bestaudio/best","-x","--audio-format","mp3","--audio-quality","2","--embed-metadata",
-            "--ffmpeg-location",fs::path(ff.path).parent_path().string()};
+            "--embed-metadata","--ffmpeg-location",fs::path(ff.path).parent_path().string()};
+        if (job.video) {
+            // The largest picture the display can use, in a format that decodes quickly.
+            argv.insert(argv.end(),{"-f","bv*+ba/b","-S","res:"+std::to_string(options.videoHeight)+",fps:"+
+                std::to_string(options.videoFps)+",vcodec:h264,acodec:aac","--merge-output-format","mp4/mkv"});
+        } else argv.insert(argv.end(),{"-f","bestaudio/best","-x","--audio-format","mp3","--audio-quality","2"});
         if (js.ok) {
             argv.insert(argv.end(),{"--no-js-runtimes","--js-runtimes",js.name+":"+js.path});
         }
         argv.insert(argv.end(),{"--cache-dir",(folder/"cache").string(),"-P",work.string(),
-                                "-P","temp:"+(work/"tmp").string(),"-o","audio.%(ext)s","--",job.url});
+                                "-P","temp:"+(work/"tmp").string(),"-o",job.video ? "video.%(ext)s" : "audio.%(ext)s","--",job.url});
         note("$ "+shellQuote(argv));
         ProcessOptions run;
         run.argv=argv;
         run.environment=environment();
         run.directory=work;
-        run.timeout=options.timeout;
+        run.timeout=job.video ? options.videoTimeout : options.timeout;
         std::string progress, firstError, last;
-        bool archived=false;
+        bool archived=false, full=false;
+        auto checked=std::chrono::steady_clock::now();
         auto result=runProcess(run,[&](const std::string& raw){
             auto line=cleanText(raw);
             if (startsWith(line,"[fireplace] ")) {
@@ -603,8 +649,16 @@ struct Ytdlp::Impl {
             if (!line.empty()) last=line;
             live.add(line);
         },[&]{
+            // The size is often unknown in advance. Never fill the disk.
+            auto now=std::chrono::steady_clock::now();
+            if (job.video && now-checked>2s) {
+                checked=now;
+                std::error_code failed;
+                auto left=fs::space(work,failed);
+                full=!failed && left.available<options.reserve;
+            }
             std::lock_guard<std::mutex> guard(mutex);
-            return quit || cancel==job.id;
+            return full || quit || cancel==job.id;
         });
         if (!progress.empty()) note(progress);
         note(result.describe());
@@ -612,13 +666,14 @@ struct Ytdlp::Impl {
             out.state="queued";
             return out;
         }
+        if (full) return fail("Stopped because the disk is almost full. Delete some videos and try again.");
         if (result.canceled) {
             out.state="canceled";
             return out;
         }
-        if (result.timedOut) return fail("Stopped after "+std::to_string(options.timeout.count()/60)+" minutes.");
+        if (result.timedOut) return fail("Stopped after "+std::to_string(run.timeout.count()/60)+" minutes.");
         auto mp3=work/"audio.mp3";
-        if (result.succeeded() && fs::exists(mp3,error)) {
+        if (result.succeeded() && !archived && (job.video || fs::exists(mp3,error))) {
             std::string key;
             std::set<std::string> before(known.begin(),known.end());
             for (const auto& line:store::split(readFile(work/"archive.txt"),'\n'))
@@ -629,6 +684,7 @@ struct Ytdlp::Impl {
                 auto it=find(job.id);
                 fallback=it!=jobs.end() && !it->title.empty() ? it->title : job.url;
             }
+            if (job.video) return importVideo(work,probe.path,key,fallback,job.url);
             auto [status,id]=library.import(mp3,fallback,{key,job.url});
             if (status==204) {
                 auto track=library.track(id);
@@ -767,13 +823,17 @@ bool Ytdlp::setSource(const std::string& url) {
 void Ytdlp::detect() { impl->detect(); }
 unsigned Ytdlp::revision() const { return impl->changes.load(); }
 
-Ytdlp::Reply Ytdlp::command(const std::string& action,const std::string& idText,const std::string& url) {
+Ytdlp::Reply Ytdlp::command(const std::string& action,const std::string& idText,const std::string& url,
+                            const std::string& kind) {
     auto& p=*impl;
     if (action=="detect") {
         p.detect();
         return {204,{}};
     }
     int id=int(store::number(idText));
+    if (!kind.empty() && kind!="audio" && kind!="video") return {400,{}};
+    bool video=kind=="video";
+    if (video && !p.options.videos) return {503,{}};
     std::lock_guard<std::mutex> guard(p.mutex);
     if (action=="install" || action=="update" || action=="check") {
         if (p.source.empty() || (action=="update" && p.release.tag.empty())) return {412,{}};
@@ -801,13 +861,14 @@ Ytdlp::Reply Ytdlp::command(const std::string& action,const std::string& idText,
     if (action=="queue") {
         if (!validUrl(url)) return {400,{}};
         if (p.release.tag.empty()) return {412,{}};
-        if (std::any_of(p.jobs.begin(),p.jobs.end(),[&](const Job& j){ return j.active() && j.url==url; }))
+        if (std::any_of(p.jobs.begin(),p.jobs.end(),[&](const Job& j){ return j.active() && j.url==url && j.video==video; }))
             return {409,{}};
         if (size_t(std::count_if(p.jobs.begin(),p.jobs.end(),[](const Job& j){ return j.active(); }))>=queueLimit)
             return {429,{}};
         Job job;
         job.id=p.nextJob++;
         job.url=url;
+        job.video=video;
         p.jobs.push_back(job);
         p.prune();
         p.saveJobs();
@@ -817,9 +878,11 @@ Ytdlp::Reply Ytdlp::command(const std::string& action,const std::string& idText,
     }
     if (action=="clear") {
         std::error_code error;
+        // Without a kind, clear music and videos.
+        auto finished=[&](const Job& j){ return !j.active() && (kind.empty() || j.video==video); };
         for (const auto& j:p.jobs)
-            if (!j.active()) fs::remove(p.folder/"logs"/(std::to_string(j.id)+".log"),error);
-        p.jobs.erase(std::remove_if(p.jobs.begin(),p.jobs.end(),[](const Job& j){ return !j.active(); }),p.jobs.end());
+            if (finished(j)) fs::remove(p.folder/"logs"/(std::to_string(j.id)+".log"),error);
+        p.jobs.erase(std::remove_if(p.jobs.begin(),p.jobs.end(),finished),p.jobs.end());
         p.saveJobs();
         p.changed();
         return {204,{}};
@@ -877,7 +940,7 @@ std::string Ytdlp::status() {
         out<<(first ? "" : ",")<<"{\"id\":"<<j.id<<",\"url\":"<<jsonString(j.url)<<",\"title\":"<<jsonString(j.title)
            <<",\"state\":"<<jsonString(j.state)<<",\"error\":"<<jsonString(j.error)<<",\"track\":"<<j.track
            <<",\"done\":"<<(long long)j.done<<",\"total\":"<<(long long)j.total<<",\"eta\":"<<j.eta
-           <<",\"finished\":"<<j.finished<<'}';
+           <<",\"finished\":"<<j.finished<<",\"kind\":\""<<(j.video ? "video" : "audio")<<"\"}";
         first=false;
     }
     out<<"],\"queueLimit\":"<<queueLimit<<'}';

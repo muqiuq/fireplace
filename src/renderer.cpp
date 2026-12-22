@@ -66,6 +66,21 @@ void main() {
     color = vec4((hot*core + hue*0.5*halo*halo)*abs(local.z),1.0);
 }
 )";
+// BT.709 limited range. The decoder converts every video to it.
+constexpr auto videoFragment = R"(
+in vec2 uv;
+out vec4 color;
+uniform sampler2D luma;
+uniform sampler2D blue;
+uniform sampler2D red;
+void main() {
+    vec2 p = vec2(uv.x,1.0-uv.y);
+    float y = 1.16438*(texture(luma,p).r-0.062745);
+    float u = texture(blue,p).r-0.501961;
+    float v = texture(red,p).r-0.501961;
+    color = vec4(clamp(vec3(y+1.79274*v,y-0.21325*u-0.53291*v,y+2.11240*u),0.0,1.0),1.0);
+}
+)";
 constexpr auto chemistryDefine = "#define CHEMISTRY\n";
 
 std::string readFile(const std::string& path) {
@@ -212,6 +227,8 @@ Renderer::~Renderer() {
     glDeleteProgram(sparkProgram);
     glDeleteProgram(colorSparkProgram);
     glDeleteProgram(labelProgram);
+    glDeleteProgram(videoProgram);
+    glDeleteTextures(3,planes);
     glDeleteTextures(1,&note.texture);
     glDeleteTextures(1,&embers.texture);
     glDeleteTextures(1,&smoke.texture);
@@ -333,6 +350,52 @@ void Renderer::draw(Fire& fire, int width, int height, int limit, const DisplayS
         glBlitFramebuffer(0,0,w,h,0,0,width,height,GL_COLOR_BUFFER_BIT,GL_LINEAR);
         glBindFramebuffer(GL_READ_FRAMEBUFFER,0);
     }
+    if (auto err = glGetError()) throw std::runtime_error("GL error " + std::to_string(err));
+}
+
+void Renderer::drawVideo(const VideoFrame& frame,int width,int height,const std::string& label) {
+    constexpr int unit=6; // Units 0 to 5 belong to the fire and its lettering.
+    if (!videoProgram) {
+        videoProgram=linkProgram(vertexSource,videoFragment);
+        glUseProgram(videoProgram);
+        glUniform2f(glGetUniformLocation(videoProgram,"crop"),1,1);
+        int i=0;
+        for (const char* name:{"luma","blue","red"}) glUniform1i(glGetUniformLocation(videoProgram,name),unit+i++);
+        glGenTextures(3,planes);
+    }
+    bool resized=videoWidth!=frame.width || videoHeight!=frame.height;
+    // A paused or slower video repeats pictures. Upload each one once.
+    bool upload=uploaded!=frame.serial;
+    glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+    const auto* data=frame.data.get();
+    for (int i=0; i<3; ++i) {
+        int w=i ? frame.width/2 : frame.width, h=i ? frame.height/2 : frame.height;
+        glActiveTexture(GL_TEXTURE0+unit+i);
+        glBindTexture(GL_TEXTURE_2D,planes[i]);
+        if (resized) {
+            glTexImage2D(GL_TEXTURE_2D,0,GL_R8,w,h,0,GL_RED,GL_UNSIGNED_BYTE,data);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        } else if (upload) glTexSubImage2D(GL_TEXTURE_2D,0,0,0,w,h,GL_RED,GL_UNSIGNED_BYTE,data);
+        data+=size_t(w)*h;
+    }
+    glPixelStorei(GL_UNPACK_ALIGNMENT,4);
+    videoWidth=frame.width;
+    videoHeight=frame.height;
+    uploaded=frame.serial;
+    // Show the whole picture with black bars where the shapes differ.
+    double scale=std::min(double(width)/frame.width,double(height)/frame.height);
+    int w=std::max(1,int(std::lround(frame.width*scale))), h=std::max(1,int(std::lround(frame.height*scale)));
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    glViewport(0,0,width,height);
+    glClearColor(0,0,0,1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glViewport((width-w)/2,(height-h)/2,w,h);
+    glUseProgram(videoProgram);
+    glDrawArrays(GL_TRIANGLES,0,3);
+    drawLabel(pairing,label,Effect::Plain,0.77f,0,1,width,height);
     if (auto err = glGetError()) throw std::runtime_error("GL error " + std::to_string(err));
 }
 

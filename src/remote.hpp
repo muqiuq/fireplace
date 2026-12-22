@@ -15,6 +15,8 @@ class ScreenPower;
 class Autostart;
 class Library;
 class Ytdlp;
+class VideoLibrary;
+class VideoPlayer;
 
 struct DisplayState {
     Burn burn;
@@ -40,7 +42,8 @@ public:
     Remote(const std::string& assets, int port, float heat, bool loopback = false,
            Music* music = nullptr, ScreenPower* screen = nullptr,
            const std::filesystem::path& home = {},const Autostart* autostart = nullptr,
-           Library* library = nullptr,Ytdlp* ytdlp = nullptr);
+           Library* library = nullptr,Ytdlp* ytdlp = nullptr,
+           VideoLibrary* videos = nullptr,VideoPlayer* video = nullptr);
     ~Remote();
     DisplayState state();
     void changeHeat(int delta);

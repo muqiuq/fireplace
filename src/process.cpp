@@ -1,9 +1,12 @@
 #include "process.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <csignal>
+#include <cstdlib>
 #include <fcntl.h>
 #include <poll.h>
+#include <sstream>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <thread>
@@ -39,11 +42,10 @@ std::string shellQuote(const std::vector<std::string>& argv) {
     return out;
 }
 
-ProcessResult runProcess(const ProcessOptions& options,
-                         const std::function<void(const std::string&)>& line,
-                         const std::function<bool()>& canceled) {
-    ProcessResult result;
-    if (options.argv.empty() || options.argv[0].empty() || options.argv[0][0]!='/') return result;
+namespace {
+// Start a child with the given stdout and stderr. Returns -1 on failure.
+pid_t launch(const ProcessOptions& options,int out,int err) {
+    if (options.argv.empty() || options.argv[0].empty() || options.argv[0][0]!='/') return -1;
     // Prepare everything the child needs before forking. Between fork and
     // exec, a multithreaded parent's child may only call async-signal-safe functions.
     std::vector<char*> args, env;
@@ -56,23 +58,15 @@ ProcessResult runProcess(const ProcessOptions& options,
     long limit=sysconf(_SC_OPEN_MAX);
     if (limit<0 || limit>65536) limit=65536;
     int niceness=options.niceness;
-    int fds[2];
-    if (pipe(fds)!=0) return result;
-    fcntl(fds[0],F_SETFD,FD_CLOEXEC);
-    fcntl(fds[1],F_SETFD,FD_CLOEXEC);
     pid_t pid=fork();
-    if (pid<0) {
-        close(fds[0]);
-        close(fds[1]);
-        return result;
-    }
+    if (pid<0) return -1;
     if (pid==0) {
         setpgid(0,0);
         if (niceness) setpriority(PRIO_PROCESS,0,niceness);
         int null=open("/dev/null",O_RDONLY);
         if (null>=0) dup2(null,0);
-        dup2(fds[1],1);
-        dup2(fds[1],2);
+        dup2(out,1);
+        dup2(err,2);
         // The remote's listening socket and the audio device must not outlive Fireplace in a child.
         for (int fd=3; fd<limit; ++fd) close(fd);
         signal(SIGPIPE,SIG_DFL);
@@ -87,10 +81,32 @@ ProcessResult runProcess(const ProcessOptions& options,
         _exit(127);
     }
     setpgid(pid,pid);
+    return pid;
+}
+
+bool openPipe(int (&fds)[2]) {
+    if (pipe(fds)!=0) return false;
+    fcntl(fds[0],F_SETFD,FD_CLOEXEC);
+    fcntl(fds[1],F_SETFD,FD_CLOEXEC);
+    fcntl(fds[0],F_SETFL,fcntl(fds[0],F_GETFL)|O_NONBLOCK);
+    return true;
+}
+} // namespace
+
+ProcessResult runProcess(const ProcessOptions& options,
+                         const std::function<void(const std::string&)>& line,
+                         const std::function<bool()>& canceled) {
+    ProcessResult result;
+    int fds[2];
+    if (!openPipe(fds)) return result;
+    pid_t pid=launch(options,fds[1],fds[1]);
     close(fds[1]);
+    if (pid<0) {
+        close(fds[0]);
+        return result;
+    }
     result.started=true;
     int fd=fds[0];
-    fcntl(fd,F_SETFL,fcntl(fd,F_GETFL)|O_NONBLOCK);
 
     std::string pending;
     bool carriage=false;
@@ -172,4 +188,92 @@ ProcessResult runProcess(const ProcessOptions& options,
     if (WIFEXITED(status)) result.status=WEXITSTATUS(status);
     else if (WIFSIGNALED(status)) result.signal=WTERMSIG(status);
     return result;
+}
+
+ProcessStream::ProcessStream(const ProcessOptions& options) {
+    int data[2], messages[2];
+    if (!openPipe(data)) return;
+    if (!openPipe(messages)) {
+        close(data[0]);
+        close(data[1]);
+        return;
+    }
+#ifdef F_SETPIPE_SZ
+    // Fewer wakeups for raw video. The default pipe holds only 64 KB.
+    fcntl(data[0],F_SETPIPE_SZ,1<<20);
+#endif
+    pid=launch(options,data[1],messages[1]);
+    close(data[1]);
+    close(messages[1]);
+    out=data[0];
+    err=messages[0];
+}
+
+ProcessStream::~ProcessStream() {
+    if (out>=0) close(out);
+    if (err>=0) close(err);
+    if (pid<=0) return;
+    kill(-pid,SIGKILL);
+    int status=0;
+    while (waitpid(pid,&status,0)<0 && errno==EINTR) {}
+}
+
+void ProcessStream::drain() {
+    char buffer[4096];
+    while (err>=0) {
+        ssize_t n=::read(err,buffer,sizeof buffer);
+        if (n>0) {
+            tail.append(buffer,size_t(n));
+            if (tail.size()>4096) tail.erase(0,tail.size()-4096);
+        } else if (n<0 && errno==EINTR) continue;
+        else {
+            if (n==0 || errno!=EAGAIN) {
+                close(err);
+                err=-1;
+            }
+            return;
+        }
+    }
+}
+
+size_t ProcessStream::read(void* data,size_t size,const std::function<bool()>& canceled) {
+    while (out>=0 && !canceled()) {
+        ssize_t n=::read(out,data,size);
+        if (n>0) return size_t(n);
+        if (n<0 && errno==EINTR) continue;
+        if (n<0 && errno==EAGAIN) {
+            // Keep stderr empty too. A child blocked on it would stop decoding.
+            pollfd p[2]{{out,POLLIN,0},{err,POLLIN,0}};
+            if (poll(p,err>=0 ? 2 : 1,50)>0) drain();
+            continue;
+        }
+        close(out);
+        out=-1;
+    }
+    drain();
+    return 0;
+}
+
+std::vector<std::filesystem::path> toolFolders() {
+    std::vector<std::filesystem::path> folders;
+    auto add=[&](std::filesystem::path folder) {
+        if (std::find(folders.begin(),folders.end(),folder)==folders.end()) folders.push_back(std::move(folder));
+    };
+    if (auto path=std::getenv("PATH")) {
+        std::istringstream list(path);
+        std::string item;
+        while (std::getline(list,item,':')) if (!item.empty() && item[0]=='/') add(item);
+    }
+    for (const char* item:{"/opt/homebrew/bin","/usr/local/bin","/usr/bin","/bin"}) add(item);
+    if (auto home=std::getenv("HOME")) add(std::filesystem::path(home)/".deno/bin");
+    return folders;
+}
+
+std::string findTool(const std::vector<std::filesystem::path>& folders,const char* name) {
+    for (const auto& folder:folders) {
+        auto file=folder/name;
+        std::error_code error;
+        if (std::filesystem::is_regular_file(file,error) && access(file.c_str(),X_OK)==0) return file.string();
+    }
+    return {};
 }

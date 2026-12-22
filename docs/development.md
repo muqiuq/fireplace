@@ -55,7 +55,7 @@ tar -xzf fireplace-linux-aarch64.tar.gz
 
 Keep the executable and its `assets` directory together. The binary needs SDL2, libpng16, GLib, Pango/Cairo,
 DejaVu fonts, the GLES runtime, libwayland-client, libX11 and libXext. The build dependencies above also install
-the runtime libraries. yt-dlp downloads also need `curl` and, for MP3 conversion, `ffmpeg`.
+the runtime libraries. yt-dlp downloads also need `curl` and `ffmpeg`. Playing videos needs `ffmpeg`.
 
 ## Display and performance
 
@@ -99,9 +99,9 @@ uses a private copy of the assets, so rebuild it with `make app` to pick up chan
 ## Verification
 
 - `make test` checks the simulation, fuel consumption, flame colors, daily and overnight screen schedules, remote API, persistent pairing, lettering,
-  crackle, MP3 uploads and playback, ID3 tags, the library index, playlists and the yt-dlp installer and download queue
+  crackle, MP3 uploads and playback, ID3 tags, the library index, playlists, the yt-dlp installer and download queue, the video library and video playback
   without opening a window or playing through speakers. The yt-dlp tests use a fake `curl` and a fake yt-dlp script
-  and never touch the network. The remote test uses
+  and never touch the network. The video tests use a fake ffmpeg script. The remote test uses
   loopback only. Run `build/release/test_remote --expiry` to also test the full 60-second PIN expiration.
 - `make smoke` exercises the graphics path at two aspect ratios and with flame colors, and writes PNGs under
   `build/release/`. It needs a display session.
@@ -141,6 +141,11 @@ indexes the music folder and reads ID3 tags with `src/id3.cpp`. `src/ytdlp.cpp` 
 cpp-httplib 0.28.0, included under its MIT license in `src/vendor/`. The app rasterizes text with Core Text on macOS
 and Pango/Cairo on Linux. Glyph coverage depends on installed fonts. The 40-character limit counts Unicode code
 points, so a combined emoji may take multiple places.
+
+Videos play through two `ffmpeg` child processes that `src/video.cpp` starts for each video and each seek: one sends
+pictures as YUV4MPEG, the other sound as 48 kHz samples. The samples taken by the audio callback drive the clock, and
+without a sound device a steady clock takes over. `Renderer::drawVideo` converts the pictures to RGB in a shader.
+Fireplace links no video decoder. `src/video_library.cpp` keeps the index.
 
 ## Versioning
 

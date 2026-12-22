@@ -8,6 +8,7 @@ let pending = 0, version = 0;
 // Library, playback and yt-dlp state. Details load only when a revision changes.
 let library = {revision:-1,tracks:[],playlists:[]}, tracksById = new Map();
 let music = null, musicAt = 0, audioAvailable = false;
+let videos = {revision:-1,videos:[]}, video = null, videoAt = 0;
 let yt = {revision:-1}, editingSource = false, codeDeadline = 0;
 // The library dialog shows a tab or one artist, album or playlist inside it.
 let view = {tab:'tracks',detail:null}, selecting = false, selection = new Set(), addingTo = null;
@@ -17,7 +18,7 @@ const ranges = [
   ['heat', 'Intensity', 50, 140], ['brightness', 'Brightness', 30, 125],
   ['speed', 'Speed', 50, 150], ['sparks', 'Sparks', 0, 200],
   ['crackle', 'Crackle intensity', 0, 100], ['volume', 'Volume', 0, 100],
-  ['musicVolume', 'Music volume', 0, 100]
+  ['musicVolume', 'Music volume', 0, 100], ['videoVolume', 'Video volume', 0, 100]
 ];
 
 function paired(ready) {
@@ -36,10 +37,11 @@ function paired(ready) {
     screenState = null;
     $('screenPanel').hidden = true;
     $('startupPanel').hidden = true;
-    for (const id of ['libraryDialog','trackMenu','trackEditor','playlistPicker','outputDialog']) $(id).close();
+    for (const id of ['libraryDialog','videoDialog','trackMenu','trackEditor','playlistPicker','outputDialog']) $(id).close();
     library = {revision:-1,tracks:[],playlists:[]};
     tracksById = new Map();
-    music = null;
+    music = video = null;
+    videos = {revision:-1,videos:[]};
     yt = {revision:-1};
     editingSource = false;
     view = {tab:'tracks',detail:null};
@@ -47,8 +49,9 @@ function paired(ready) {
     selection.clear();
     addingTo = null;
     resetSource();
-    for (const id of ['nextList','jobs','items','tools']) $(id).replaceChildren();
+    for (const id of ['nextList','jobs','items','tools','videoList','videoJobs']) $(id).replaceChildren();
     $('uploadStatus').textContent = $('ytdlpMessage').textContent = $('videoUrl').value = '';
+    $('videoMessage').textContent = $('videoLibraryError').textContent = $('videoSource').value = $('videoSearch').value = '';
     $('endpointDialog').close();
     collapseEndpoint();
     updates.clear();
@@ -81,7 +84,7 @@ async function request(path, data, errors={}) {
   try { response = await fetch('/api/'+path,options); }
   catch { throw Error('Can’t reach the fire. Check your connection and try again.'); }
   if (errors[response.status] && response.status!==401) throw Error(errors[response.status]);
-  const media = /^(library|playlist|ytdlp|music)/.test(path);
+  const media = /^(library|playlist|ytdlp|music|video)/.test(path);
   if (path==='upload') {
     if (response.status===409) throw Error('Already in your library.');
     if (response.status===415) throw Error('Can’t decode this MP3.');
@@ -177,6 +180,7 @@ function updateTimers() {
     node.querySelector('progress').value = 100*left/m.seconds;
   }
   updateElapsed();
+  updateVideoElapsed();
   updateCode();
 }
 
@@ -236,6 +240,9 @@ async function refresh() {
     $('autostart').setAttribute('aria-checked',state.autostart===1);
     $('startupError').textContent = state.autostart===null ?
       'Check the Pi’s autostart folder. Fireplace can’t manage its startup entry.' : '';
+    updateVideo(state.video);
+    state.videoVolume = state.video?.volume ?? 0;
+    if (state.video && state.video.libraryRevision!==videos.revision) loadVideos();
     updateMusic(state.music,state.audioAvailable);
     state.musicVolume = state.music?.volume ?? 0;
     if (state.music && state.music.libraryRevision!==library.revision) loadLibrary();
@@ -313,7 +320,7 @@ function soundStatus(state) {
   const muted = !$('volume').valueAsNumber || !$('crackle').valueAsNumber;
   const seconds = Math.floor(state?.crackleQuietMs/1000);
   $('soundStatus').textContent = $('volume').disabled ? 'Audio unavailable' :
-    !fireOn ? 'Fire off' : muted ? 'Muted' : $('pause').classList.contains('paused') ? 'Paused' :
+    video?.active ? 'Waiting for the video' : !fireOn ? 'Fire off' : muted ? 'Muted' : $('pause').classList.contains('paused') ? 'Paused' :
     !state ? '' : seconds>=2 ? 'Quiet for '+seconds+'s' : 'Active';
 }
 for (const [key,title,min,max] of ranges) {
@@ -322,9 +329,9 @@ for (const [key,title,min,max] of ranges) {
   div.innerHTML = '<div class="row"><label for="'+key+'">'+title+'</label>'+
     '<output for="'+key+'" id="'+key+'Value"></output></div>'+
     '<input type="range" id="'+key+'" min="'+min+'" max="'+max+'" step="1">';
-  div.querySelector('label').insertAdjacentHTML('afterbegin',icon(key==='musicVolume'?'volume':key));
+  div.querySelector('label').insertAdjacentHTML('afterbegin',icon(key.endsWith('Volume')?'volume':key));
   const sound = key==='crackle' || key==='volume';
-  $(key==='musicVolume'?'player':sound?'sound':'picture').append(div);
+  $(key==='musicVolume'?'player':key==='videoVolume'?'videoNow':sound?'sound':'picture').append(div);
   $(key).oninput = e => {
     paint(e.target);
     $(key+'Value').value = e.target.value + '%';
@@ -816,6 +823,7 @@ function updateMusic(m,available) {
   $('nowTitle').textContent = m.title || (count ? 'Choose a track' : 'This playlist is empty');
   $('nowArtist').textContent = m.artist || '';
   $('musicStatus').textContent = !available ? 'Audio unavailable' : m.failed ? 'Can’t play this file' :
+    m.playing && video?.active ? 'Waiting for the video' :
     m.playing ? 'Playing' : m.paused ? 'Paused' : 'Stopped';
   $('play').disabled = !available || !count;
   $('musicVolume').disabled = !available;
@@ -831,12 +839,12 @@ function updateMusic(m,available) {
   updateQueue();
   updateElapsed();
 }
-// The position slider follows playback unless someone is dragging it.
-let seeking = false;
+// The position sliders follow playback unless someone is dragging them.
+let trackSeek = null, videoSeek = null;
 function updateElapsed() {
   if (!music) return;
   let elapsed = music.elapsed || 0;
-  if (music.playing) elapsed += (performance.now()-musicAt)/1000;
+  if (music.playing && !video?.active) elapsed += (performance.now()-musicAt)/1000;
   const total = music.duration>0 ? music.duration : 0;
   if (total) elapsed = Math.min(elapsed,total);
   const slider = $('trackPosition');
@@ -844,39 +852,43 @@ function updateElapsed() {
   slider.disabled = !total || !music.current;
   slider.max = total || 1;
   $('total').textContent = total ? clock(total) : '';
-  if (seeking) return;
+  if (trackSeek.active) return;
   slider.value = elapsed;
   paint(slider);
   const text = clock(elapsed);
   if ($('elapsed').textContent!==text) $('elapsed').textContent = text;
   slider.setAttribute('aria-valuetext',text+(total ? ' of '+clock(total) : ''));
 }
-{
-  const slider = $('trackPosition');
+// `commit` sends the new position and resolves once the state reflects it.
+function seekBar(slider,label,commit,update) {
+  const state = {active:false};
   let committing = false;
   // A click on the current position fires no change event. Let go after it.
-  const release = () => setTimeout(() => { if (!committing) seeking = false; },0);
-  slider.addEventListener('pointerdown',() => { seeking = true; });
+  const release = () => setTimeout(() => { if (!committing) state.active = false; },0);
+  slider.addEventListener('pointerdown',() => { state.active = true; });
   slider.addEventListener('pointerup',release);
   slider.addEventListener('pointercancel',release);
   slider.addEventListener('blur',release);
   slider.oninput = () => {
-    seeking = true;
+    state.active = true;
     paint(slider);
-    $('elapsed').textContent = clock(slider.valueAsNumber);
+    label.textContent = clock(slider.valueAsNumber);
   };
   slider.onchange = async () => {
-    const position = slider.valueAsNumber;
-    seeking = committing = true;
-    if (await musicCommand('seek',Math.round(position*1000)) && music) {
-      // Show the new position at once instead of waiting for the next status.
-      music.elapsed = position;
-      musicAt = performance.now();
-    }
-    seeking = committing = false;
-    updateElapsed();
+    state.active = committing = true;
+    await commit(slider.valueAsNumber);
+    state.active = committing = false;
+    update();
   };
+  return state;
 }
+trackSeek = seekBar($('trackPosition'),$('elapsed'),async position => {
+  if (await musicCommand('seek',Math.round(position*1000)) && music) {
+    // Show the new position at once instead of waiting for the next status.
+    music.elapsed = position;
+    musicAt = performance.now();
+  }
+},updateElapsed);
 function sourceLabel(source) {
   if (!source || source==='library') return 'Whole library';
   if (source.startsWith('artist:')) return 'Artist · '+(source.slice(7) || 'Unknown artist');
@@ -1753,6 +1765,8 @@ function resetSource() {
   $('sourceCode').value = '';
   $('sourceSubmit').textContent = 'Install';
 }
+const activeJobs = ['queued','downloading','converting'];
+const videoJobLabels = {converting:'Finishing the video',added:'Added to your videos',duplicate:'Already in your videos'};
 const jobLabels = {queued:'Queued',downloading:'Downloading',converting:'Converting to MP3',added:'Added to your library',
                    duplicate:'Already in your library',failed:'Failed',canceled:'Canceled'};
 function renderYtdlp(s) {
@@ -1782,6 +1796,9 @@ function renderYtdlp(s) {
   $('retryInstall').hidden = installed || !s.source;
   renderTools(s);
   $('queueForm').hidden = !installed;
+  $('videoSource').disabled = $('videoQueue').disabled = !installed;
+  $('videoHint').textContent = installed ? 'Saved in your video library. Only download content you have the right to download.' :
+    'Install yt-dlp under “yt-dlp downloads” first.';
   renderJobs(s.jobs);
 }
 function renderTools(s) {
@@ -1801,7 +1818,7 @@ function renderTools(s) {
   if (!s.detected) return $('tools').replaceChildren();
   for (const name of ['ffmpeg','ffprobe']) {
     if (t[name]) add('ok',name,t[name].path);
-    else add('missing',name,'required to create MP3s. Install it with “brew install ffmpeg” on a Mac or “sudo apt install ffmpeg” on the Pi.');
+    else add('missing',name,'required to save and play downloads. Install it with “brew install ffmpeg” on a Mac or “sudo apt install ffmpeg” on the Pi.');
   }
   const js = t.runtime;
   if (js && js.ok) add('ok','JavaScript runtime',[js.name,js.version].filter(Boolean).join(' ')+' · '+js.path);
@@ -1816,11 +1833,23 @@ function renderTools(s) {
   rows.push(again);
   $('tools').replaceChildren(...rows);
 }
-function renderJobs(jobs) {
-  const list = [...jobs].reverse();
+// Music and videos share one queue. Each card lists its own downloads.
+function renderJobs(all) {
+  jobList(all,'audio',$('jobs'));
+  jobList(all,'video',$('videoJobs'));
+  const finished = kind => all.some(j=>(j.kind || 'audio')===kind && !activeJobs.includes(j.state));
+  const count = all.filter(j=>j.kind!=='video').length;
+  $('jobSummary').hidden = !count;
+  $('jobCount').textContent = plural(count,'download');
+  $('clearJobs').disabled = !finished('audio');
+  $('clearVideoJobs').hidden = !finished('video');
+}
+function jobList(all,kind,target) {
+  const movie = kind==='video', message = movie ? 'videoMessage' : 'ytdlpMessage';
+  const list = all.filter(j=>(j.kind || 'audio')===kind).reverse();
   let position = 0;
-  const queuePositions = new Map(jobs.filter(j=>j.state==='queued').map(j=>[j.id,++position]));
-  $('jobs').replaceChildren(...list.map(j=>{
+  const queuePositions = new Map(all.filter(j=>j.state==='queued').map(j=>[j.id,++position]));
+  target.replaceChildren(...list.map(j=>{
     const item = document.createElement('li');
     item.dataset.state = j.state;
     const info = document.createElement('div');
@@ -1830,7 +1859,7 @@ function renderJobs(jobs) {
     title.textContent = j.title || j.url;
     const line = document.createElement('span');
     line.className = 'muted sub';
-    let detail = jobLabels[j.state] || j.state;
+    let detail = (movie && videoJobLabels[j.state]) || jobLabels[j.state] || j.state;
     if (j.state==='queued') detail += ' · '+queuePositions.get(j.id)+' in line';
     if (j.state==='downloading' && j.total>0) {
       detail += ' · '+Math.floor(100*j.done/j.total)+'% of '+size(j.total)+(j.eta>0 ? ' · '+clock(j.eta)+' left' : '');
@@ -1857,30 +1886,28 @@ function renderJobs(jobs) {
       b.setAttribute('aria-label',label+': '+title.textContent);
       actions.append(b);
     };
-    const active = ['queued','downloading','converting'].includes(j.state);
-    if (j.state==='added' && tracksById.has(j.track)) button('resume','Play',() => musicCommand('play',j.track));
+    const active = activeJobs.includes(j.state);
+    if (movie && j.state==='added' && videos.videos.some(v=>v.id===j.track))
+      button('resume','Play on the fire',() => videoCommand({action:'play',id:j.track}));
+    if (!movie && j.state==='added' && tracksById.has(j.track)) button('resume','Play',() => musicCommand('play',j.track));
     if (j.state!=='queued') button('output','Show output',() => showOutput(j.id,title.textContent));
-    if (active) button('cancel','Cancel',() => ytCommand({action:'cancel',id:j.id},{409:'This download already finished.'}));
+    if (active) button('cancel','Cancel',() => ytCommand({action:'cancel',id:j.id},{409:'This download already finished.'},message));
     else {
-      button('retry','Try again',() => ytCommand({action:'retry',id:j.id},{412:'Install yt-dlp first.'}));
-      button('remove','Remove from list',() => ytCommand({action:'remove',id:j.id}));
+      button('retry','Try again',() => ytCommand({action:'retry',id:j.id},{412:'Install yt-dlp first.'},message));
+      button('remove','Remove from list',() => ytCommand({action:'remove',id:j.id},{},message));
     }
     item.append(info,actions);
     return item;
   }));
-  const finished = jobs.filter(j=>!['queued','downloading','converting'].includes(j.state)).length;
-  $('jobSummary').hidden = !jobs.length;
-  $('jobCount').textContent = jobs.length+' download'+(jobs.length===1 ? '' : 's');
-  $('clearJobs').disabled = !finished;
 }
 // Returns the response, or undefined after showing the error.
-async function ytCommand(data,errors={}) {
+async function ytCommand(data,errors={},target='ytdlpMessage') {
   ++pending;
   ++version;
-  $('ytdlpMessage').textContent = '';
+  $(target).textContent = '';
   try { return await request('ytdlp',data,{404:'This download is no longer in the list.',
                                            409:'Another yt-dlp task is running. Try again when it finishes.',...errors}); }
-  catch (e) { $('ytdlpMessage').textContent = e.message; return undefined; }
+  catch (e) { $(target).textContent = e.message; return undefined; }
   finally { --pending; loadYtdlp(); refresh(); }
 }
 function updateCode() {
@@ -1945,19 +1972,141 @@ $('checkUpdates').onclick = () => ytCommand({action:'check'},{412:'Enter the yt-
 $('updateYtdlp').onclick = () => ytCommand({action:'update'},{412:'Install yt-dlp first.'});
 $('retryInstall').onclick = () => ytCommand({action:'install'},{412:'Enter the yt-dlp GitHub address first.'});
 $('removeYtdlp').onclick = () => confirmAction('Remove yt-dlp?',
-  'Fireplace deletes the installed yt-dlp and forgets its GitHub address. Your music and the download list stay.',
+  'Fireplace deletes the installed yt-dlp and forgets its GitHub address. Your music, videos and the download list stay.',
   'Remove',() => ytCommand({action:'uninstall'}));
-$('clearJobs').onclick = () => ytCommand({action:'clear'});
+$('clearJobs').onclick = () => ytCommand({action:'clear',kind:'audio'});
 $('ytdlpTaskLog').onclick = () => showOutput(0,'Last install or update check');
-$('queueForm').onsubmit = async event => {
+const queueErrors = {400:'Enter a full http or https URL.',409:'This URL is already in the queue.',412:'Install yt-dlp first.',
+  413:'This URL is too long.',429:'The queue is full. Wait for some downloads to finish.'};
+async function queueUrl(kind,field,button,target) {
+  button.disabled = true;
+  const queued = await ytCommand({action:'queue',kind,url:field.value.trim()},queueErrors,target);
+  button.disabled = false;
+  if (queued!==undefined) field.value = '';
+}
+$('queueForm').onsubmit = event => {
   event.preventDefault();
-  $('queueButton').disabled = true;
-  const queued = await ytCommand({action:'queue',url:$('videoUrl').value.trim()},
-    {400:'Enter a full http or https URL.',409:'This URL is already in the queue.',412:'Install yt-dlp first.',
-     413:'This URL is too long.',429:'The queue is full. Wait for some downloads to finish.'});
-  $('queueButton').disabled = false;
-  if (queued!==undefined) $('videoUrl').value = '';
+  queueUrl('audio',$('videoUrl'),$('queueButton'),'ytdlpMessage');
 };
+
+// Videos: a searchable library, and controls for the one open on the fireplace.
+$('videoForm').onsubmit = event => {
+  event.preventDefault();
+  queueUrl('video',$('videoSource'),$('videoQueue'),'videoMessage');
+};
+$('clearVideoJobs').onclick = () => ytCommand({action:'clear',kind:'video'},{},'videoMessage');
+let videosLoading = false;
+async function loadVideos() {
+  if (videosLoading) return;
+  videosLoading = true;
+  const session = connection;
+  try {
+    const data = await request('videos');
+    if (session!==connection || !data) return;
+    videos = data;
+    renderVideos();
+    if (yt.jobs) renderJobs(yt.jobs);
+  } catch (e) { if (session===connection) report(e); }
+  finally { videosLoading = false; }
+}
+function renderVideos() {
+  const words = lower($('videoSearch').value).split(/\s+/).filter(Boolean);
+  const all = videos.videos;
+  const shown = all.filter(v=>{
+    const where = lower(v.title+' '+v.channel);
+    return words.every(word=>where.includes(word));
+  }).sort((a,b)=>b.added-a.added || b.id-a.id);
+  $('videoSearch').hidden = !all.length;
+  $('videoUsage').textContent = all.length ? all.length+(all.length===1 ? ' video · ' : ' videos · ')+size(videos.bytes)+(videos.free!=null ? ' · '+size(videos.free)+' free' : '') : '';
+  $('noVideos').hidden = shown.length>0;
+  $('noVideos').textContent = all.length ? 'No videos match your search.' : 'No videos yet. Download one to watch it on the fireplace.';
+  $('videoList').replaceChildren(...shown.map(v=>{
+    const item = document.createElement('li');
+    item.dataset.id = v.id;
+    item.classList.toggle('current',video?.current===v.id);
+    const main = document.createElement('button');
+    main.className = 'info';
+    main.title = 'Play on the fire';
+    main.append(labels(v.title,[v.channel,v.duration>=0 ? clock(v.duration) : '',size(v.size)].filter(Boolean).join(' · ')));
+    main.onclick = async () => {
+      if (await videoCommand({action:'play',id:v.id})) $('videoDialog').close();
+    };
+    const remove = iconButton(document.createElement('button'),'remove','Delete '+v.title,() =>
+      confirmAction('Delete video?','“'+v.title+'” will be deleted from the fireplace.','Delete',
+                    () => videoCommand({action:'delete',id:v.id})));
+    remove.className = 'iconBtn';
+    item.append(main,remove);
+    return item;
+  }));
+}
+$('videoSearch').oninput = renderVideos;
+$('openVideos').onclick = () => {
+  videoError('');
+  renderVideos();
+  $('videoDialog').showModal();
+  loadVideos();
+};
+$('closeVideos').onclick = () => $('videoDialog').close();
+// The open library covers the card, so errors appear in whichever is visible.
+function videoError(text) {
+  const inside = $('videoDialog').open;
+  $('videoLibraryError').textContent = inside ? text : '';
+  $('videoMessage').textContent = inside ? '' : text;
+}
+function updateVideo(v) {
+  $('videos').hidden = !v;
+  if (!v) return;
+  video = v;
+  videoAt = performance.now();
+  $('videoNow').hidden = !v.active;
+  $('videoTitle').textContent = v.title;
+  $('videoStatus').textContent = v.loading ? 'Loading…' : v.paused ? 'Paused' : 'Playing on the fireplace';
+  const action = v.paused ? 'resume' : 'pause';
+  if ($('videoPlay').dataset.action!==action) {
+    $('videoPlay').dataset.action = action;
+    iconButton($('videoPlay'),action,v.paused ? 'Resume video' : 'Pause video');
+  }
+  // Playback errors arrive with the status, after the command has succeeded.
+  if (v.error && v.error!==$('videos').dataset.error) videoError('Can’t play “'+v.title+'”. '+v.error);
+  $('videos').dataset.error = v.error;
+  for (const row of $('videoList').children) row.classList.toggle('current',Number(row.dataset.id)===v.current);
+  updateVideoElapsed();
+}
+function updateVideoElapsed() {
+  if (!video?.active || videoSeek.active) return;
+  const total = video.duration>0 ? video.duration : 0, slider = $('videoPosition');
+  let elapsed = video.elapsed;
+  if (video.playing && !video.loading) elapsed += (performance.now()-videoAt)/1000;
+  if (total) elapsed = Math.min(elapsed,total);
+  slider.disabled = !total;
+  slider.max = total || 1;
+  slider.value = elapsed;
+  paint(slider);
+  const text = clock(elapsed);
+  if ($('videoElapsed').textContent!==text) $('videoElapsed').textContent = text;
+  $('videoTotal').textContent = total ? clock(total) : '';
+  slider.setAttribute('aria-valuetext',text+(total ? ' of '+clock(total) : ''));
+}
+async function videoCommand(data) {
+  ++pending;
+  ++version;
+  videoError('');
+  try {
+    await request('video',data,{404:'This video is no longer in the library.',409:'The video has already ended.',
+      412:'Install ffmpeg on the fireplace computer to play videos.',500:'Fireplace can’t delete this file. Check the videos folder’s permissions.',
+      503:'Videos aren’t available on this fireplace.'});
+    return true;
+  } catch (e) { videoError(e.message); return false; }
+  finally { --pending; refresh(); }
+}
+$('videoPlay').onclick = () => videoCommand({action:$('videoPlay').dataset.action});
+$('videoStop').onclick = () => videoCommand({action:'stop'});
+videoSeek = seekBar($('videoPosition'),$('videoElapsed'),async position => {
+  if (await videoCommand({action:'seek',value:Math.round(position*1000)}) && video) {
+    video.elapsed = position;
+    videoAt = performance.now();
+  }
+},updateVideoElapsed);
 
 async function loadOutput() {
   const id = outputJob;

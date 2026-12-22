@@ -41,6 +41,11 @@ Listen to the coals crackle, put on a song, or hide a message in the flames.
 - **[yt-dlp downloads](docs/features.md#yt-dlp-downloads)** save audio from a URL as MP3 in the background.
   Fireplace installs yt-dlp from the GitHub address you enter and shows the full output if a download fails.
 
+### 🎬 Videos
+
+- **[Watch videos on the fireplace](docs/features.md#videos)** with sound. Download them from a URL with yt-dlp, search
+  your library and control playback from your phone. The fire waits and returns when the video ends.
+
 ### 💌 Secret messages
 
 - **[Hide a note](docs/features.md#message-effects)** one letter at a time in a flame, spell it out in the embers
@@ -117,7 +122,7 @@ per second, independently of the display frame rate.
 ```sh
 make run           # Launch from the source tree
 make -j4 debug     # Build with debug symbols
-make test          # Check the simulation, remote, schedules, text and audio
+make test          # Check the simulation, remote, schedules, text, audio and video
 make smoke         # Render two test frames at different aspect ratios
 make sanitize      # Run both checks with sanitizers
 ```

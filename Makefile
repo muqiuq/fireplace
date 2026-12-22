@@ -4,7 +4,7 @@ CONFIG ?= release
 OUT := build/$(CONFIG)
 PROGRAM := $(OUT)/fireplace
 SOURCES := src/main.cpp src/screen.cpp src/autostart.cpp src/audio.cpp src/music.cpp src/fire.cpp src/hearth.cpp src/renderer.cpp src/remote.cpp src/pairings.cpp src/messages.cpp src/lettering.cpp \
-           src/library.cpp src/id3.cpp src/digest.cpp src/process.cpp src/ytdlp.cpp
+           src/library.cpp src/id3.cpp src/digest.cpp src/process.cpp src/ytdlp.cpp src/video_library.cpp src/video.cpp
 OBJECTS := $(SOURCES:src/%.cpp=$(OUT)/%.o)
 CPPFLAGS += $(shell sdl2-config --cflags) $(shell libpng-config --cflags)
 CXXFLAGS += -std=c++17 -Wall -Wextra -Wpedantic -MMD -MP
@@ -62,7 +62,8 @@ $(OUT)/test_fire: $(OUT)/test_fire.o $(OUT)/fire.o $(OUT)/hearth.o
 $(OUT)/test_remote.o: tests/test_remote.cpp | $(OUT)
 	$(CXX) -Isrc $(CXXFLAGS) -O0 -c $< -o $@
 $(OUT)/test_remote: $(OUT)/test_remote.o $(OUT)/remote.o $(OUT)/pairings.o $(OUT)/screen.o $(OUT)/autostart.o $(OUT)/messages.o \
-                    $(OUT)/music.o $(OUT)/library.o $(OUT)/id3.o $(OUT)/digest.o $(OUT)/process.o $(OUT)/ytdlp.o
+                    $(OUT)/music.o $(OUT)/library.o $(OUT)/id3.o $(OUT)/digest.o $(OUT)/process.o $(OUT)/ytdlp.o \
+                    $(OUT)/video_library.o $(OUT)/video.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/test_lettering.o: tests/test_lettering.cpp | $(OUT)
 	$(CXX) -Isrc $(CXXFLAGS) -c $< -o $@
@@ -70,23 +71,31 @@ $(OUT)/test_lettering: $(OUT)/test_lettering.o $(OUT)/lettering.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/test_audio.o: tests/test_audio.cpp | $(OUT)
 	$(CXX) -Isrc $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
-$(OUT)/test_audio: $(OUT)/test_audio.o $(OUT)/audio.o $(OUT)/music.o $(OUT)/library.o $(OUT)/id3.o $(OUT)/digest.o
+$(OUT)/test_audio: $(OUT)/test_audio.o $(OUT)/audio.o $(OUT)/music.o $(OUT)/library.o $(OUT)/id3.o $(OUT)/digest.o \
+                   $(OUT)/video.o $(OUT)/video_library.o $(OUT)/process.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/test_library.o: tests/test_library.cpp | $(OUT)
 	$(CXX) -Isrc $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
-$(OUT)/test_library: $(OUT)/test_library.o $(OUT)/audio.o $(OUT)/music.o $(OUT)/library.o $(OUT)/id3.o $(OUT)/digest.o
+$(OUT)/test_library: $(OUT)/test_library.o $(OUT)/audio.o $(OUT)/music.o $(OUT)/library.o $(OUT)/id3.o $(OUT)/digest.o \
+                     $(OUT)/video.o $(OUT)/video_library.o $(OUT)/process.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/test_ytdlp.o: tests/test_ytdlp.cpp | $(OUT)
 	$(CXX) -Isrc $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
-$(OUT)/test_ytdlp: $(OUT)/test_ytdlp.o $(OUT)/ytdlp.o $(OUT)/process.o $(OUT)/music.o $(OUT)/library.o $(OUT)/id3.o $(OUT)/digest.o
+$(OUT)/test_ytdlp: $(OUT)/test_ytdlp.o $(OUT)/ytdlp.o $(OUT)/process.o $(OUT)/music.o $(OUT)/library.o $(OUT)/id3.o $(OUT)/digest.o \
+                   $(OUT)/video_library.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
-test: $(OUT)/test_fire $(OUT)/test_remote $(OUT)/test_lettering $(OUT)/test_audio $(OUT)/test_library $(OUT)/test_ytdlp
+$(OUT)/test_video.o: tests/test_video.cpp | $(OUT)
+	$(CXX) -Isrc $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+$(OUT)/test_video: $(OUT)/test_video.o $(OUT)/video.o $(OUT)/video_library.o $(OUT)/process.o
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+test: $(OUT)/test_fire $(OUT)/test_remote $(OUT)/test_lettering $(OUT)/test_audio $(OUT)/test_library $(OUT)/test_ytdlp $(OUT)/test_video
 	$(OUT)/test_fire
 	$(TEST_ENV) $(OUT)/test_remote
 	$(TEST_ENV) $(OUT)/test_lettering
 	$(TEST_ENV) SDL_AUDIODRIVER=dummy $(OUT)/test_audio
 	$(TEST_ENV) SDL_AUDIODRIVER=dummy $(OUT)/test_library
 	$(TEST_ENV) $(OUT)/test_ytdlp
+	$(TEST_ENV) $(OUT)/test_video
 smoke: $(PROGRAM)
 	$(TEST_ENV) $(PROGRAM) --snapshot $(OUT)/wide.png --size 1434x600 --frames 10
 	$(TEST_ENV) $(PROGRAM) --snapshot $(OUT)/scaled.png --size 1280x720 --max-width 960 --frames 30
@@ -97,7 +106,7 @@ sanitize:
 clean:
 	rm -rf build
 -include $(OBJECTS:.o=.d) $(OUT)/test_fire.d $(OUT)/test_remote.d $(OUT)/test_lettering.d $(OUT)/test_audio.d \
-           $(OUT)/test_library.d $(OUT)/test_ytdlp.d
+           $(OUT)/test_library.d $(OUT)/test_ytdlp.d $(OUT)/test_video.d
 
 ASSETS := assets/fire.frag assets/lettering.frag assets/embers.png assets/wood.png \
           assets/index.html assets/remote.css assets/remote.js docs/preview.png

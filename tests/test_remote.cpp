@@ -3,6 +3,8 @@
 #include "library.hpp"
 #include "music.hpp"
 #include "screen.hpp"
+#include "video.hpp"
+#include "video_library.hpp"
 #include "ytdlp.hpp"
 #include <atomic>
 #include <fstream>
@@ -330,10 +332,22 @@ int main(int argc, char**) {
     offline.curl=dir+"/missing-curl";
     offline.search={dir+"/no-tools"};
     Ytdlp ytdlp(dir+"/media/yt-dlp",library,offline);
+    VideoLibrary videos(dir+"/videos",dir+"/media");
+    std::ofstream(dir+"/video.mp4")<<"x";
+    Video film;
+    film.title="A Movie";
+    film.duration=60;
+    int movie=videos.import(dir+"/video.mp4",film).second;
+    std::filesystem::create_directories(dir+"/tools");
+    std::ofstream(dir+"/tools/ffmpeg")<<"#!/bin/sh\nsleep 30\n";
+    chmod((dir+"/tools/ffmpeg").c_str(),0700);
+    VideoPlayer::Options decoder;
+    decoder.search={dir+"/tools"};
+    VideoPlayer video(videos,decoder);
     auto config=std::filesystem::path(dir)/"config";
     auto launcher=config/"autostart/local.fireplace.app.desktop";
     Autostart startup(config,"/home/pi/My Fireplace/fireplace",18080,true);
-    Remote remote("assets/",18080,1.0f,true,&music,&screen,dir+"/controls",&startup,&library,&ytdlp);
+    Remote remote("assets/",18080,1.0f,true,&music,&screen,dir+"/controls",&startup,&library,&ytdlp,&videos,&video);
     httplib::Client client(remote.address());
     httplib::Headers headers={{"X-Fireplace","1"}};
     auto post=[&](std::string path,std::string form="") {
@@ -350,6 +364,7 @@ int main(int argc, char**) {
     check(get("library")->status==401 && get("download?id=1")->status==401 && get("ytdlp")->status==401 &&
           get("ytdlp/log?id=0")->status==401 && post("library","action=rescan")->status==401 &&
           post("playlist","action=create&name=x")->status==401 && post("ytdlp","action=code")->status==401 &&
+          get("videos")->status==401 && post("video","action=play&id=1")->status==401 && !video.active() &&
           remote.state().pin.empty(),"media authorization");
     auto state=[&] {return client.Get("/api/state",headers);};
     check(client.Get("/")->status==200,"remote page");
@@ -575,6 +590,31 @@ int main(int argc, char**) {
               reopened.status().find(R"("playing":0)")!=std::string::npos,"saved music starts stopped");
     }
     checkMedia(remote,ytdlp,tone,get,post,list);
+    auto movieId=std::to_string(movie);
+    check(get("videos")->body.find(R"("title":"A Movie")")!=std::string::npos &&
+          list()->body.find(R"("video":{"active":0)")!=std::string::npos,"video listing");
+    check(post("video","action=play&id=99")->status==404 && post("video","action=play")->status==404 &&
+          post("video","action=pause")->status==409 && post("video","action=dance")->status==400,"video validation");
+    check(post("message","text=Hold&effect=smoke&seconds=60")->status==204 && setting("manual",1)==204,"burning wood");
+    screen.power(false);
+    waitFor([&]{return screen.asleep();},"sleep before the video");
+    check(post("video","action=play&id="+movieId)->status==204 && video.active(),"play video");
+    waitFor([&]{return !screen.asleep();},"a video wakes the display");
+    auto before=remote.state();
+    std::this_thread::sleep_for(50ms);
+    auto after=remote.state();
+    check(before.burn.fuel==after.burn.fuel && before.smoke.remaining==after.smoke.remaining,"a video holds the fire");
+    check(post("video","action=seek&value=x")->status==400 && post("video","action=seek&value=30000")->status==204 &&
+          post("video","action=pause")->status==204 &&
+          list()->body.find(R"("video":{"active":1,"playing":0,"paused":1)")!=std::string::npos,"video controls");
+    check(setting("videoVolume",101)==400 && setting("videoVolume",33)==204 &&
+          list()->body.find(R"("volume":33,"duration":60,"elapsed":30.0)")!=std::string::npos,"video volume");
+    check(post("video","action=stop")->status==204 && !video.active(),"stop video");
+    std::this_thread::sleep_for(50ms);
+    check(remote.state().burn.fuel<after.burn.fuel && setting("manual",0)==204 && post("clear")->status==204,
+          "the fire continues after the video");
+    check(post("video","action=play&id="+movieId)->status==204 && post("video","action=delete&id="+movieId)->status==204 &&
+          !video.active() && post("video","action=delete&id="+movieId)->status==404,"delete the open video");
     check(remote.state().crackle==16 && remote.state().volume==22,"quiet startup");
     auto dying=remote.state();
     dying.burn.manual=true;

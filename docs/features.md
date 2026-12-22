@@ -4,6 +4,7 @@
 
 - **Fire** · [Controls](#fire-controls) · [Wood and burn time](#wood-and-burn-time) · [Flame colors](#flame-colors) · [HTTP endpoints](#http-endpoints) · [Home Assistant](#home-assistant) · [Keyboard shortcuts](#keyboard-controls)
 - **Audio** · [Fire sounds](#fire-sounds) · [Music](#music) · [Playlists](#playlists) · [yt-dlp downloads](#yt-dlp-downloads)
+- **Video** · [Videos](#videos)
 - **Messages** · [Effects](#message-effects) · [Timing](#message-timing) · [Queue and privacy](#message-queue)
 - **Remote and display** · [Pairing](#pairing) · [Raspberry Pi startup](#raspberry-pi-startup) · [Raspberry Pi screen](#raspberry-pi-screen) · [Network and privacy](#network-and-privacy)
 
@@ -22,6 +23,7 @@ embers rise from the wood. Changes sync across paired devices. The fire controls
 | Pause the fire | Frozen fire | Held | Held | Continue | Silent | Continues |
 | Switch the fire off | Black | Held | Held | Held | Silent | Continues |
 | Switch the Pi screen off | Display in standby | Continues burning | Continue burning | Continue | Continues | Continues |
+| Open a [video](#videos) | The video | Held | Held | Held | Silent | Waits, then continues |
 
 Screen standby leaves the fire in its current state. To save the remaining wood overnight, switch off the fire too.
 **Show PIN** and **W** still work with the fire off.
@@ -116,7 +118,7 @@ curl "$MESSAGE_URL" --data-urlencode 'text=Welcome home!' \
 
 Status returns HTTP 200 and JSON. Read `power`, `paused` and `manual` as 0 or 1. Check `logs`, `fuel`
 (percent), `woodRemaining` (seconds), `heat`, `chemicals`, `messageCount` and sound settings.
-When available, `music` includes playback state and current track details, and `screen` includes power and
+When available, `music` and `video` include playback state and the current title, and `screen` includes power and
 schedule settings. Status omits message text, PINs and access tokens.
 
 Send messages as `application/x-www-form-urlencoded`. The only required field is `text` (1–40 characters).
@@ -198,7 +200,8 @@ sensitive greetings out of shared configurations.
 | **W** | Show the remote address for ten seconds and wake a sleeping Pi display |
 | **F** or **F11** | Toggle fullscreen |
 | **↑** or **↓** | Raise or lower the heat |
-| **Space** | Pause or resume the fire |
+| **Space** | Pause or resume the fire, or the open video |
+| **V** | Close the video and return to the fire |
 | **1**–**5** | Throw one scoop of strontium, table salt, boric acid, copper or potassium into the fire |
 | **C** | Clean up the flame colors |
 | **R** | Reload the fragment shader and keep the last working shader if compilation fails |
@@ -288,7 +291,7 @@ each.
 
 ### yt-dlp downloads
 
-Fireplace can save audio from a URL as MP3 with yt-dlp, a separate open-source downloader. Fireplace doesn't include
+Fireplace can save audio from a URL as MP3, or a whole [video](#videos), with yt-dlp, a separate open-source downloader. Fireplace doesn't include
 yt-dlp or its download address. You enter the address once and confirm it on the fire.
 
 1. Install ffmpeg on the fireplace computer: run `brew install ffmpeg` on a Mac or `sudo apt install ffmpeg` on the Pi.
@@ -320,10 +323,34 @@ The card lists ffmpeg, ffprobe and the JavaScript runtime it found. Install anyt
 
 **Check for updates** asks GitHub for the newest release, and **Update to …** installs it. Sites change often, so
 update yt-dlp when downloads start to fail. **Change source** needs a new code from the fire. **Remove** deletes
-yt-dlp and forgets the address. Your music and the download list stay. Fireplace keeps yt-dlp, the queue and the
+yt-dlp and forgets the address. Your music, videos and the download list stay. Fireplace keeps yt-dlp, the queue and the
 output of each download in `~/.fireplace/yt-dlp/`.
 
 Only download content you have the right to download.
+
+## Video
+
+### Videos
+
+Fireplace can download videos and play them on the fireplace screen with sound. They have their own library, separate
+from the music.
+
+1. Install ffmpeg and yt-dlp as described under [yt-dlp downloads](#yt-dlp-downloads).
+2. In **Videos**, paste a URL and tap **Download**. Music and videos share one download queue.
+3. Tap **Library** in **Videos** and choose a video to play it on the fireplace. Use the search field to filter by title
+   or channel.
+
+The remote can pause the video, jump to another position and change its volume. **Back to the fire** closes it. When a
+video ends, the fire returns by itself. While a video is open, the fire waits: wood, flame colors and message timers
+are held, the crackle is silent and music continues afterwards where it left off. Messages stay hidden, but a pairing
+PIN still appears. On a Raspberry Pi, starting a video wakes a sleeping screen.
+
+Videos play in up to 1080p on a Mac and 720p on the Pi. Other shapes get black bars. Live streams and videos longer
+than four hours are skipped. A download starts only while at least 2 GB of disk space is free. It stops after three
+hours or when less than 512 MB is left.
+
+The trash button deletes a video from the fireplace computer. Files stay in `~/.fireplace/videos`, and the index is
+`~/.fireplace/videos.tsv`. Fireplace lists only the videos it downloaded itself.
 
 ## Messages
 

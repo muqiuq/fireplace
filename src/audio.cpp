@@ -1,5 +1,6 @@
 #include "audio.hpp"
 #include "music.hpp"
+#include "video.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -116,8 +117,8 @@ bool Crackle::render(float* output,int frames,int activity,int volume) {
     return false;
 }
 
-FireAudio::FireAudio(Music* library)
-    : music(library), crackle(std::uint32_t(std::chrono::steady_clock::now().time_since_epoch().count())) {
+FireAudio::FireAudio(Music* songs,VideoPlayer* movie)
+    : music(songs), video(movie), crackle(std::uint32_t(std::chrono::steady_clock::now().time_since_epoch().count())) {
     SDL_AudioSpec spec{};
     spec.freq=Crackle::sampleRate;
     spec.format=AUDIO_F32SYS;
@@ -148,5 +149,6 @@ void SDLCALL FireAudio::mix(void* userdata,Uint8* bytes,int length) {
                               player.volume.load(std::memory_order_relaxed)))
         player.resets.fetch_add(1,std::memory_order_relaxed);
     player.quiet.store(player.crackle.quietMs(),std::memory_order_relaxed);
-    if (player.music) player.music->mix(output,frames);
+    if (player.video && player.video->active()) player.video->mix(output,frames);
+    else if (player.music) player.music->mix(output,frames);
 }

@@ -201,6 +201,37 @@
       </div>
       <div id="noMusic" class="muted">Your library is empty. Upload MP3s in the library or download them with yt-dlp.</div>
     </section>
+    <section class="card" id="videos" aria-labelledby="videosTitle" hidden>
+      <div class="row">
+        <h1 id="videosTitle">Videos</h1>
+        <button id="openVideos" class="outline">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h4v14H4ZM10 5h4v14h-4Zm6.5 1 3.8 13-3.8 1-3.6-13Z"/></svg>
+          Library
+        </button>
+      </div>
+      <div id="videoPlayer">
+        <div id="videoNow" hidden>
+          <div id="videoTitle" dir="auto"></div>
+          <input type="range" id="videoPosition" aria-label="Video position" min="0" max="1" step="1" value="0" disabled>
+          <div class="row muted times"><span id="videoElapsed">0:00</span><span id="videoStatus" role="status"></span><span id="videoTotal"></span></div>
+          <div class="row transport">
+            <button id="videoPlay" class="primary" aria-label="Pause video"></button>
+            <button id="videoStop" class="outline"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12v12H6Z"/></svg>Back to the fire</button>
+          </div>
+        </div>
+      </div>
+      <form id="videoForm">
+        <label for="videoSource" class="sr">URL to download as a video</label>
+        <div class="row">
+          <input id="videoSource" type="url" placeholder="Paste a video URL" required spellcheck="false" autocomplete="off" autocapitalize="off">
+          <button class="primary" id="videoQueue">Download</button>
+        </div>
+        <div class="muted" id="videoHint">Saved in your video library. Only download content you have the right to download.</div>
+      </form>
+      <ul id="videoJobs" class="list"></ul>
+      <button id="clearVideoJobs" class="small" hidden>Clear finished</button>
+      <div id="videoMessage" class="error" role="alert"></div>
+    </section>
     <section class="card" id="ytdlp" aria-labelledby="ytdlpTitle">
       <div class="row">
         <h1 id="ytdlpTitle">yt-dlp downloads</h1>
@@ -472,6 +503,23 @@
     <button id="selectDone" class="small">Done</button>
   </div>
   <div id="libraryError" class="error" role="alert"></div>
+</dialog>
+<dialog id="videoDialog" class="card wide" aria-labelledby="videoDialogTitle">
+  <div class="pane head">
+    <div class="row">
+      <h1 id="videoDialogTitle">Video library</h1>
+      <button class="iconBtn" id="closeVideos" aria-label="Close">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+      </button>
+    </div>
+    <input type="search" id="videoSearch" placeholder="Search title or channel" aria-label="Search videos" autocomplete="off">
+    <div id="videoUsage" class="muted"></div>
+  </div>
+  <div class="pane body">
+    <ul id="videoList" class="list"></ul>
+    <div id="noVideos" class="muted empty"></div>
+  </div>
+  <div id="videoLibraryError" class="error" role="alert"></div>
 </dialog>
 <dialog id="trackMenu" class="card inside" aria-labelledby="menuTitle">
   <h1 id="menuTitle" dir="auto"></h1>

@@ -1,6 +1,7 @@
 #pragma once
 #include "fire.hpp"
 #include "remote.hpp"
+#include "video.hpp"
 
 #include <string>
 
@@ -12,6 +13,8 @@ public:
     Renderer& operator=(const Renderer&) = delete;
     void reload();
     void draw(Fire& fire, int width, int height, int limit, const DisplayState& state);
+    // Fill the window with a video instead of the fire. Only the PIN stays on top.
+    void drawVideo(const VideoFrame& frame,int width,int height,const std::string& label);
     static void saveFrame(const std::string& path, int width, int height);
 private:
     void drawSparks(const Fire& fire, float sx, float sy);
@@ -39,6 +42,9 @@ private:
     // The chemistry variant renders only while colored dye remains.
     unsigned chemistryProgram = 0, colorSparkProgram = 0, active = 0;
     unsigned textures[4]{}, tintTexture = 0;
+    unsigned videoProgram = 0, planes[3]{};
+    int videoWidth = 0, videoHeight = 0;
+    unsigned long uploaded = 0;
     unsigned target = 0, framebuffer = 0;
     int targetWidth = 0, targetHeight = 0;
 };

@@ -5,6 +5,8 @@
 #include "pairings.hpp"
 #include "screen.hpp"
 #include "text.hpp"
+#include "video.hpp"
+#include "video_library.hpp"
 #include "ytdlp.hpp"
 #include "vendor/httplib.h"
 
@@ -204,6 +206,8 @@ struct Remote::Impl {
     const Autostart* autostart=nullptr;
     Library* library=nullptr;
     Ytdlp* ytdlp=nullptr;
+    VideoLibrary* videos=nullptr;
+    VideoPlayer* video=nullptr;
     Clock::time_point pinUntil{}, blockedUntil{}, last=Clock::now();
     // A separate on-screen code confirms a new yt-dlp source. It never pairs a browser.
     std::string code;
@@ -235,6 +239,9 @@ struct Remote::Impl {
         if (now>=pinUntil) display.pin.clear();
         if (now>=codeUntil) code.clear();
         double dt=std::chrono::duration<double>(now-last).count();
+        last=now;
+        // An open video hides the fire. Hold the wood, colors and message timers.
+        if (video && video->active()) return;
         // Chemicals burn only while the fire does. Message timers continue during a pause.
         bool burning=display.burn.power && !display.paused;
         double active=display.burn.advance(dt,display.heat,display.speed,display.paused);
@@ -242,7 +249,6 @@ struct Remote::Impl {
         if (burning) display.chemistry.advance(active*display.speed*0.01,display.heat);
         // They burn away with the last of the wood.
         if (!display.burn.power && display.burn.fuel<=0) display.chemistry.clear();
-        last=now;
     }
 
     // Call with lock held. Browser pairings survive app restarts. Existing
@@ -383,6 +389,7 @@ struct Remote::Impl {
             out<<",\"autostart\":"<<(!enabled ? "null" : *enabled ? "1" : "0");
         }
         if (music) out<<",\"music\":"<<music->status();
+        if (video) out<<",\"video\":"<<video->status();
         if (ytdlp) out<<",\"ytdlp\":{\"revision\":"<<ytdlp->revision()<<'}';
         if (!viewer) {
             // Keep the original status response free of message text.
@@ -595,6 +602,7 @@ struct Remote::Impl {
             else if (name=="sparks" && v>=0) display.sparks=v;
             else if (name=="crackle" && v>=0 && v<=100) display.crackle=v;
             else if (name=="musicVolume" && v>=0 && v<=100 && music) music->volume(v);
+            else if (name=="videoVolume" && v>=0 && v<=100 && video) video->volume(v);
             else if (name=="volume" && v>=0 && v<=100) display.volume=v;
             else if (name=="power" && v>=0 && v<=1) {
                 firePower(v==1,res);
@@ -668,6 +676,10 @@ struct Remote::Impl {
             downloader(req,res,action);
             return;
         }
+        if (req.path=="/api/videos" || req.path=="/api/video") {
+            movies(req,res,action);
+            return;
+        }
         if (!library) { res.status=503; return; }
         int id=number(req,"id",1,std::numeric_limits<int>::max());
         if (req.path=="/api/download") {
@@ -709,6 +721,21 @@ struct Remote::Impl {
                 res.status=from<0 || to<0 ? 400 : library->moveInPlaylist(id,size_t(from),size_t(to));
             } else res.status=400;
         }
+    }
+
+    void movies(const Request& req,Response& res,const std::string& action) {
+        if (!videos || !video) { res.status=503; return; }
+        if (req.method=="GET") { json(res,videos->json()); return; }
+        int id=number(req,"id",1,std::numeric_limits<int>::max());
+        if (action=="play") {
+            res.status=video->play(id);
+            if (res.status==204 && screen && screen->asleep()) screen->power(true);
+        } else if (action=="delete") {
+            if (id>0 && video->current()==id) video->control("stop");
+            res.status=videos->remove(id);
+        } else if (action=="pause" || action=="resume" || action=="stop" || action=="seek") {
+            res.status=video->control(action,req.get_param_value("value")) ? 204 : video->active() ? 400 : 409;
+        } else res.status=400;
     }
 
     void download(const Request& req,Response& res) {
@@ -807,7 +834,8 @@ struct Remote::Impl {
             res.status=ytdlp->command("install","","").status;
             return;
         }
-        auto reply=ytdlp->command(action,req.get_param_value("id"),req.get_param_value("url"));
+        auto reply=ytdlp->command(action,req.get_param_value("id"),req.get_param_value("url"),
+                                  req.get_param_value("kind"));
         res.status=reply.status;
         if (!reply.body.empty()) json(res,reply.body);
     }
@@ -870,8 +898,8 @@ struct Remote::Impl {
         server.Get("/api/messages",handle);
         server.Post("/api/(pin|login|logout|settings|message|manage|clear|screen|button|add-log|chemicals)",handle);
         auto media=[this](const Request& req,Response& res){this->media(req,res);};
-        server.Get("/api/(library|download|ytdlp|ytdlp/log)",media);
-        server.Post("/api/(library|playlist|music|ytdlp)",media);
+        server.Get("/api/(library|download|videos|ytdlp|ytdlp/log)",media);
+        server.Post("/api/(library|playlist|music|video|ytdlp)",media);
         auto button=[this](const Request& req,Response& res){press(req,res);};
         const char* route="/button/([a-z-]{1,24})/([a-f0-9]{64})(/[^/]{0,12})?";
         server.Get(route,button);
@@ -906,10 +934,12 @@ struct Remote::Impl {
 
 Remote::Remote(const std::string& assets,int port,float heat,bool loopback,Music* music,
                ScreenPower* screen,const std::filesystem::path& home,const Autostart* autostart,
-               Library* library,Ytdlp* ytdlp)
+               Library* library,Ytdlp* ytdlp,VideoLibrary* videos,VideoPlayer* video)
                : impl(new Impl(home)) {
     impl->library=library;
     impl->ytdlp=ytdlp;
+    impl->videos=videos;
+    impl->video=video;
     impl->screen=screen;
     impl->autostart=autostart;
     impl->music=music;

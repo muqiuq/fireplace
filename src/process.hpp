@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <sys/types.h>
 #include <vector>
 
 struct ProcessOptions {
@@ -33,3 +34,29 @@ ProcessResult runProcess(const ProcessOptions& options,
 
 // The command line as a POSIX shell would need it, for logs.
 std::string shellQuote(const std::vector<std::string>& argv);
+
+// A child whose binary stdout is read as a stream, for decoders. The same
+// rules apply: its own process group and no inherited descriptors.
+class ProcessStream {
+public:
+    explicit ProcessStream(const ProcessOptions& options);
+    // Stops the child if it is still running.
+    ~ProcessStream();
+    ProcessStream(const ProcessStream&)=delete;
+    ProcessStream& operator=(const ProcessStream&)=delete;
+    // Bytes read, or 0 at the end of the stream or once `canceled` returns true.
+    size_t read(void* data,size_t size,const std::function<bool()>& canceled);
+    // The end of what the child wrote to stderr.
+    const std::string& errors() const { return tail; }
+private:
+    void drain();
+    pid_t pid=-1;
+    int out=-1, err=-1;
+    std::string tail;
+};
+
+// Folders that may hold ffmpeg and similar tools: PATH plus the usual Homebrew
+// and Deno folders, because apps launched from Finder get a minimal PATH.
+std::vector<std::filesystem::path> toolFolders();
+// The first executable with this name, or empty.
+std::string findTool(const std::vector<std::filesystem::path>& folders,const char* name);

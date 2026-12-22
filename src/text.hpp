@@ -79,6 +79,22 @@ inline std::string truncateUtf8(std::string text,size_t limit) {
     return text;
 }
 
+// A filename stem for a downloaded title. With the extension it stays within
+// 240 characters and never starts with a dot.
+inline std::string safeFileName(const std::string& title,const std::string& extension) {
+    auto name=cleanText(title);
+    for (auto& c:name) {
+        if (c=='/' || c=='\\' || c==':') c='-';
+        else if (c=='\t') c=' ';
+    }
+    auto first=name.find_first_not_of(" .");
+    name=first==std::string::npos ? std::string{} : name.substr(first);
+    name=truncateUtf8(name,200);
+    while (!name.empty() && name.back()==' ') name.pop_back();
+    if (name.empty() || !visibleLength(name+extension,240)) name="Download";
+    return name;
+}
+
 // A JSON string literal for arbitrary text. Unlike std::quoted, this escapes
 // control characters, so metadata and process output cannot break the JSON.
 inline std::string jsonString(const std::string& text) {

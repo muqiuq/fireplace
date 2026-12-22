@@ -1,6 +1,7 @@
 #include "digest.hpp"
 #include "library.hpp"
 #include "process.hpp"
+#include "video_library.hpp"
 #include "ytdlp.hpp"
 
 #include <atomic>
@@ -128,9 +129,10 @@ struct Fixture {
 std::string fakeYtdlp(const fs::path& tone) {
     return R"sh(#!/bin/sh
 if [ "$1" = "--version" ]; then echo "2099.01.01 (fake)"; exit 0; fi
-work=""; archive=""; url=""
+work=""; archive=""; url=""; name=audio.mp3
 while [ $# -gt 0 ]; do
   case "$1" in
+    --merge-output-format) name=video.mp4; shift 2;;
     -P) case "$2" in temp:*) ;; *) work="$2";; esac; shift 2;;
     --download-archive) archive="$2"; shift 2;;
     --) url="$2"; break;;
@@ -149,7 +151,8 @@ echo "[info] $id: Downloading"
 echo "[fireplace] 1000 4000.5 3 Song $id"
 echo "[fireplace] 4000 4000 0 Song $id"
 echo "[fireplace-post] ExtractAudio started"
-cp ")sh"+tone.string()+R"sh(" "$work/audio.mp3"
+cp ")sh"+tone.string()+R"sh(" "$work/$name"
+[ "$id" = sound ] && echo sound > "$work/$name"
 echo "fake $id" >> "$archive"
 printf '\033[0;32mdone\033[0m\n'
 )sh";
@@ -347,6 +350,8 @@ cp "$here/files/$name" "$out"
         check(contains(ytdlp.status(),"its folder can be changed by other users"),"refuse an unsafe executable");
         chmod((folder/"bin").c_str(),0700);
 
+        // Videos use the same queue and a library of their own.
+        check(ytdlp.command("queue","","https://example.com/watch?v=one","video").status==503,"no video library");
         fs::remove(f.tools/"ffmpeg");
         check(ytdlp.command("retry","7","").status==204,"retry without ffmpeg");
         ytdlp.wait();
@@ -355,6 +360,61 @@ cp "$here/files/$name" "$out"
         check(ytdlp.command("uninstall","","").status==204 && !fs::exists(folder/"bin/yt-dlp") &&
               contains(ytdlp.status(),R"("release":null)") && contains(ytdlp.status(),R"("source":null)"),"remove yt-dlp");
         check(ytdlp.command("queue","","https://example.com/watch?v=three").status==412,"removed");
+    }
+    // Reinstall and download videos.
+    write(f.tools/"ffmpeg","#!/bin/sh\n",true);
+    write(f.tools/"ffprobe",R"sh(#!/bin/sh
+for file; do :; done
+if grep -q sound "${file#file:}"; then exit 0; fi
+printf 'codec_type=video\nduration=61.6\nTAG:title=A Movie\nTAG:ARTIST=Some Channel\n'
+)sh",true);
+    VideoLibrary videos(f.home/"videos",f.home);
+    options.videos=&videos;
+    options.minimumFreeVideo=options.reserve=1;
+    options.videoHeight=720;
+    options.videoFps=30;
+    {
+        Ytdlp ytdlp(folder,library,options);
+        check(ytdlp.setSource("https://github.com/owner/repo") && ytdlp.command("install","","").status==202,"reinstall");
+        ytdlp.wait();
+        ytdlp.command("clear","","");
+        auto url="https://example.com/watch?v=one";
+        check(ytdlp.command("queue","",url,"film").status==400,"unknown kind");
+        auto queued=ytdlp.command("queue","",url,"video");
+        check(queued.status==200 && ytdlp.command("queue","",url,"audio").status==200,"one URL as video and as music");
+        ytdlp.wait();
+        auto status=ytdlp.status();
+        auto id=queued.body.substr(6,queued.body.size()-7);
+        check(contains(status,"\"id\":"+id+",\"url\":\"https://example.com/watch?v=one\",\"title\":\"A Movie\",\"state\":\"added\"") &&
+              contains(status,R"("kind":"video")") && contains(status,R"("state":"duplicate")"),"separate archives");
+        auto video=videos.video(1);
+        check(video && video->title=="A Movie" && video->channel=="Some Channel" && video->duration==62 &&
+              video->source=="fake one" && video->file=="A Movie.mp4" && library.order("library")->size()==1,"video entry");
+        auto output=*ytdlp.log(std::stoi(id));
+        check(contains(output,"-S res:720,fps:30,vcodec:h264,acodec:aac") && !contains(output,"--audio-format") &&
+              contains(output,"duration<=?14400") && contains(output,"to the video library."),"video arguments");
+        check(ytdlp.command("retry",id,"").status==204,"retry a video");
+        ytdlp.wait();
+        check(!contains(ytdlp.status(),R"("state":"added")") && videos.sources().size()==1,"video already in the library");
+        check(ytdlp.command("queue","","https://example.com/watch?v=sound","video").status==200,"file without a picture");
+        ytdlp.wait();
+        check(contains(ytdlp.status(),"has no picture that Fireplace can play"),"reject files without a picture");
+        check(ytdlp.command("queue","","https://example.com/watch?v=empty","video").status==200,"no file");
+        ytdlp.wait();
+        check(contains(ytdlp.status(),"yt-dlp finished without a video."),"exit 0 without a video fails");
+        check(ytdlp.command("clear","","","audio").status==204 && !contains(ytdlp.status(),R"("kind":"audio")") &&
+              contains(ytdlp.status(),R"("kind":"video")"),"clear one kind");
+    }
+    {
+        Ytdlp ytdlp(folder,library,options);
+        check(contains(ytdlp.status(),R"("kind":"video")") && !contains(ytdlp.status(),R"("kind":"audio")"),"kind persists");
+    }
+    options.reserve=~0ull;
+    {
+        Ytdlp ytdlp(folder,library,options);
+        check(ytdlp.command("queue","","https://example.com/watch?v=hang","video").status==200,"queue with a full disk");
+        ytdlp.wait();
+        check(contains(ytdlp.status(),"the disk is almost full"),"stop before the disk is full");
     }
 }
 } // namespace

@@ -2,8 +2,10 @@
 
 // Small helpers for the tab-separated state files under ~/.fireplace.
 
+#include <cerrno>
 #include <charconv>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -76,5 +78,41 @@ inline bool write(const std::filesystem::path& path,const std::string& data) {
     if (close(fd)==0 && ok && rename(tmp.c_str(),path.c_str())==0) return true;
     unlink(tmp.c_str());
     return false;
+}
+
+// Link a finished file into a folder as "base.ext", or "base (2).ext" if that
+// name is taken, without ever replacing a file. Copies across file systems.
+// Returns the chosen name, or empty on failure.
+inline std::string publish(const std::filesystem::path& file,const std::filesystem::path& folder,
+                           const std::string& base,const std::string& extension) {
+    std::error_code error;
+    std::filesystem::create_directories(folder,error);
+    if (error) return {};
+    std::string source=file.string(), copy;
+    struct Cleanup {
+        std::string& path;
+        ~Cleanup() { if (!path.empty()) unlink(path.c_str()); }
+    } cleanup{copy};
+    for (int n=1; n<1000; ++n) {
+        auto name=n==1 ? base+extension : base+" ("+std::to_string(n)+")"+extension;
+        if (link(source.c_str(),(folder/name).c_str())==0) return name;
+        if (errno==EXDEV && copy.empty()) {
+            // The download folder is on another file system. Copy next to the target first.
+            copy=(folder/".import-XXXXXX").string();
+            int fd=mkstemp(copy.data());
+            if (fd<0) {
+                copy.clear();
+                return {};
+            }
+            close(fd);
+            std::filesystem::copy_file(file,copy,std::filesystem::copy_options::overwrite_existing,error);
+            if (error) return {};
+            source=copy;
+            --n;
+            continue;
+        }
+        if (errno!=EEXIST) return {};
+    }
+    return {};
 }
 } // namespace store

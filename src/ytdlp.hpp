@@ -8,10 +8,11 @@
 #include <vector>
 
 class Library;
+class VideoLibrary;
 
 // Installs yt-dlp from a GitHub repository the user confirmed on the fire
-// and downloads queued URLs as MP3 into the library. Fireplace ships neither
-// yt-dlp nor its address. One worker thread runs installs and downloads in turn.
+// and downloads queued URLs as MP3 into the library or as videos into the video
+// library. Fireplace ships neither yt-dlp nor its address. One worker thread runs installs and downloads in turn.
 class Ytdlp {
 public:
     struct Options {
@@ -21,6 +22,11 @@ public:
         std::vector<std::filesystem::path> search;
         unsigned long long minimumFree=512ull<<20;
         std::chrono::seconds timeout{45*60};
+        // Videos are larger. A running download stops below `reserve`.
+        VideoLibrary* videos=nullptr;
+        int videoHeight=1080, videoFps=60;
+        unsigned long long minimumFreeVideo=2ull<<30, reserve=512ull<<20;
+        std::chrono::seconds videoTimeout{3*3600};
     };
     Ytdlp(std::filesystem::path folder,Library& library);
     Ytdlp(std::filesystem::path folder,Library& library,Options options);
@@ -33,7 +39,8 @@ public:
 
     bool setSource(const std::string& url);
     struct Reply { int status=204; std::string body; };
-    Reply command(const std::string& action,const std::string& id,const std::string& url);
+    Reply command(const std::string& action,const std::string& id,const std::string& url,
+                  const std::string& kind={});
     void detect();
     std::string status();
     unsigned revision() const;

@@ -59,22 +59,6 @@ std::string stem(const std::string& file) {
     return file.size()>4 ? file.substr(0,file.size()-4) : file;
 }
 
-// A filename for a downloaded title. The result passes validName with ".mp3".
-std::string safeName(const std::string& title) {
-    auto name=cleanText(title);
-    for (auto& c:name) {
-        if (c=='/' || c=='\\' || c==':') c='-';
-        else if (c=='\t') c=' ';
-    }
-    auto first=name.find_first_not_of(" .");
-    name=first==std::string::npos ? std::string{} : name.substr(first);
-    while (!name.empty() && name.back()==' ') name.pop_back();
-    name=truncateUtf8(name,200);
-    while (!name.empty() && name.back()==' ') name.pop_back();
-    if (name.empty() || !visibleLength(name+".mp3",240)) name="Download";
-    return name;
-}
-
 struct Entry { std::string name; long long size, mtime; };
 
 std::vector<Entry> listFolder(const fs::path& folder) {
@@ -432,39 +416,11 @@ int Library::upload(const std::string& name,size_t bytes,const std::function<boo
 std::pair<int,int> Library::import(const fs::path& file,const std::string& fallbackTitle,const Origin& origin) {
     if (!decodable(file)) return {415,0};
     auto tags=readTags(file);
-    auto base=safeName(tags.title.empty() ? fallbackTitle : tags.title);
+    auto title=tags.title.empty() ? fallbackTitle : tags.title;
     if (tags.title.empty()) tags.title=field(fallbackTitle,200);
-    std::error_code ec;
-    const auto& folder=impl->folder;
-    fs::create_directories(folder,ec);
-    if (ec) return {500,0};
-    std::string source=file.string(), copy;
-    struct Cleanup {
-        std::string& path;
-        ~Cleanup() { if (!path.empty()) unlink(path.c_str()); }
-    } cleanup{copy};
-    for (int n=1; n<1000; ++n) {
-        auto name=n==1 ? base+".mp3" : base+" ("+std::to_string(n)+").mp3";
-        if (!validName(name)) return {500,0};
-        if (link(source.c_str(),(folder/name).c_str())==0) return {204,impl->adopt(name,tags,origin)};
-        if (errno==EXDEV && copy.empty()) {
-            // The download folder is on another file system. Copy next to the library first.
-            copy=(folder/".import-XXXXXX").string();
-            int fd=mkstemp(copy.data());
-            if (fd<0) {
-                copy.clear();
-                return {500,0};
-            }
-            close(fd);
-            fs::copy_file(file,copy,fs::copy_options::overwrite_existing,ec);
-            if (ec) return {500,0};
-            source=copy;
-            --n;
-            continue;
-        }
-        if (errno!=EEXIST) return {500,0};
-    }
-    return {409,0};
+    auto name=store::publish(file,impl->folder,safeFileName(title,".mp3"),".mp3");
+    if (name.empty() || !validName(name)) return {500,0};
+    return {204,impl->adopt(name,tags,origin)};
 }
 
 std::string Library::json() {

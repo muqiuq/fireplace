@@ -5,6 +5,8 @@
 #include "music.hpp"
 #include "renderer.hpp"
 #include "screen.hpp"
+#include "video.hpp"
+#include "video_library.hpp"
 #include "ytdlp.hpp"
 
 #include <SDL.h>
@@ -64,7 +66,7 @@ void help() {
   --version             Print the app version and exit
   --help                Show this text
 Keys: W show remote URL, F fullscreen, Space pause, Up/Down heat, 1-5 flame colors,
-      C clean up colors, R reload shader, Q/Esc quit
+      C clean up colors, V close video, R reload shader, Q/Esc quit
 )";
 }
 
@@ -204,18 +206,32 @@ void run(Options options) {
     auto home=dataDirectory();
     bool online=!snapshot && options.port;
     // Declared in dependency order. Destruction stops the remote first, then
-    // the downloader, playback and finally the library they all use.
+    // the downloader, playback and finally the libraries they all use.
     std::optional<Library> library;
     std::optional<Music> player;
+    std::optional<VideoLibrary> videos;
+    std::optional<VideoPlayer> video;
     std::optional<Ytdlp> ytdlp;
     if (online) {
         library.emplace(home.empty() ? home : home/"music",home);
         player.emplace(*library);
-        if (!home.empty()) ytdlp.emplace(home/"yt-dlp",*library);
+        if (!home.empty()) {
+            // Decoding and drawing larger pictures is wasted work on the Pi.
+            VideoPlayer::Options picture;
+            if (armLinux) picture={1280,720,30,{}};
+            videos.emplace(home/"videos",home);
+            video.emplace(*videos,picture);
+            Ytdlp::Options downloads;
+            downloads.videos=&*videos;
+            downloads.videoHeight=picture.height;
+            downloads.videoFps=picture.fps;
+            ytdlp.emplace(home/"yt-dlp",*library,downloads);
+        }
     }
     Music* music=player ? &*player : nullptr;
     std::optional<FireAudio> audio;
-    if (!snapshot) audio.emplace(music);
+    if (!snapshot) audio.emplace(music,video ? &*video : nullptr);
+    if (video) video->output(audio && audio->available());
     std::unique_ptr<ScreenPower> screen;
     std::optional<Autostart> autostart;
 #ifdef __linux__
@@ -230,7 +246,8 @@ void run(Options options) {
     }
 #endif
     Remote remote(assets,snapshot ? 0 : options.port,fire.heat(),options.loopback,music,screen.get(),home,
-                  autostart ? &*autostart : nullptr,library ? &*library : nullptr,ytdlp ? &*ytdlp : nullptr);
+                  autostart ? &*autostart : nullptr,library ? &*library : nullptr,ytdlp ? &*ytdlp : nullptr,
+                  videos ? &*videos : nullptr,video ? &*video : nullptr);
     SDL_Rect windowed{SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,options.width,options.height};
     // A Pi may start fullscreen on a panel smaller than the default window.
     SDL_Rect bounds{};
@@ -290,7 +307,10 @@ void run(Options options) {
                 if (screen && screen->asleep()) screen->power(true);
                 addressUntil = Clock::now()+std::chrono::seconds(10);
                 break;
-            case SDLK_SPACE: remote.togglePause(); break;
+            case SDLK_SPACE:
+                if (!video || !video->control("toggle")) remote.togglePause();
+                break;
+            case SDLK_v: if (video) video->control("stop"); break;
             case SDLK_UP: remote.changeHeat(10); break;
             case SDLK_DOWN: remote.changeHeat(-10); break;
             case SDLK_1: case SDLK_2: case SDLK_3: case SDLK_4: case SDLK_5:
@@ -306,7 +326,8 @@ void run(Options options) {
         }
         syncWindow();
         auto state=remote.state();
-        if (audio) audio->set(state.crackleActivity(),state.volume);
+        bool watching=video && video->active();
+        if (audio) audio->set(watching ? 0 : state.crackleActivity(),state.volume);
         int width, height;
         SDL_GL_GetDrawableSize(window,&width,&height);
         if ((screen && screen->asleep()) || width<=0 || height<=0 || (SDL_GetWindowFlags(window)&SDL_WINDOW_MINIMIZED)) {
@@ -320,11 +341,13 @@ void run(Options options) {
         if (now<addressUntil && state.pin.empty())
             state.pin=url.empty() ? "Remote off" : url;
         if (!state.pin.empty() && state.pin.size()==6) state.pin.insert(3," ");
+        // The fire stays on screen until the first picture is ready.
+        auto picture=watching ? video->frame() : nullptr;
         fire.setHeat(state.heat*0.01f);
         fire.setBurn(state.burn);
         fire.setChemistry(state.chemistry);
         fire.setSparks(state.sparks*0.01f*state.burn.level());
-        if (state.burn.power && !state.paused) {
+        if (state.burn.power && !state.paused && !picture) {
             if (snapshot) accumulator += frames ? 1.0/options.fps : 0.0;
             // Avoid catching up an entire debugger stop after continuing.
             else accumulator += std::min(dt,std::max(0.1,1.5/options.fps))*state.speed*0.01;
@@ -333,7 +356,8 @@ void run(Options options) {
                 accumulator -= Fire::step;
             }
         }
-        renderer.draw(fire,width,height,options.maxWidth,state);
+        if (picture) renderer.drawVideo(*picture,width,height,state.pin);
+        else renderer.draw(fire,width,height,options.maxWidth,state);
         if (!snapshot) SDL_GL_SwapWindow(window);
         if (++frames == options.frames) {
             if (snapshot) renderer.saveFrame(options.output,width,height);
