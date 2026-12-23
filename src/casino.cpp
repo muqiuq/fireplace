@@ -59,6 +59,8 @@ using Slot=SlotMachine;
 using Phase=Slot::Phase;
 using Party=Slot::Party;
 using Laid=Slot::Laid;
+using Mini=Slot::Mini;
+using Surprise=Slot::Surprise;
 constexpr float pi=3.14159265f;
 
 struct Paint { float r=1, g=1, b=1, a=1; };
@@ -96,6 +98,10 @@ std::string tenths(int value) {
     return std::to_string(value/10)+(value%10 ? "."+std::to_string(value%10) : "")+"×";
 }
 
+// The four lanes of the quick games
+constexpr Paint laneColors[]={{1,.4f,.32f,1},{.35f,.72f,1,1},{.45f,.88f,.42f,1},{.95f,.58f,1,1}};
+constexpr Paint skins[]={{1,1,1,1},{1,.72f,.55f,1},{.85f,1,.8f,1},{1,.8f,1,1}};
+
 template<size_t N> const char* pick(const char* const (&lines)[N],int n) {
     return lines[size_t(scatter(n,7)*float(N)*.9999f)];
 }
@@ -109,6 +115,7 @@ const char* remark(const Slot::View& v) {
         return found>=2;
     };
     if (v.phase==Phase::Fox) return v.shooed>=0 ? "And stay out!" : "A FOX! A FOX!";
+    if (v.phase==Phase::Ready) return "Ooh!\nA game!";
     if (v.phase==Phase::Show)
         return v.party==Party::Overrun ? "Oh no.\nI know them." : v.party==Party::Basket ? "Who has to\ncatch those?" : v.party==Party::Fry ? "Can’t we talk\nabout this?" : v.party==Party::Throw ? "I’m afraid\nof heights!" : "Not in front\nof everyone!";
     if (v.phase==Phase::Spin) {
@@ -122,6 +129,9 @@ const char* remark(const Slot::View& v) {
             return pick(lines,n);
         }
         if (v.naked) return "DON’T LOOK!";
+        constexpr const char* odd[]={"","Who sat on\nthe switch?","NOT AGAIN!","Mom said she’d\nstay at home!","Every day.\nEVERY day.",
+            "Not now, Kevin.\nI’m working.","Oh! My song!","Hey! Those are\nrelatives!","That’s Mom.\nShe’s jogging."};
+        if (v.surprise!=Surprise::None && v.elapsed>.7f) return odd[int(v.surprise)];
         constexpr const char* lines[]={"Not the pan,\nnot the pan…","I can’t look.","Round and round.\nLike my uncle.",
             "Big money!\nSmall chicken!","Say egg.\nCome on. Egg.","I have\na family."};
         return pick(lines,n);
@@ -133,7 +143,11 @@ const char* remark(const Slot::View& v) {
         if (v.party==Party::Overrun) return "My ears.\nMY EARS.";
         if (v.party==Party::Basket) return "I have yolk\neverywhere.";
         if (v.three==Slot::Feather) return "DON’T LOOK!";
-        if (v.reelWin) return "Mine!\nALL MINE!";
+        if (v.three==Slot::Corn) return "Mine!\nALL MINE!";
+        if (v.mini==Mini::Whack) return v.treatTenths>=3 ? "I never liked\nthat guy." : "We don’t even\nlook alike!";
+        if (v.mini==Mini::Race) return v.treatTenths>1 ? "That was\nmy aunt!" : "She was thinking\nabout corn.";
+        if (v.mini==Mini::Buckets) return v.treatTenths>1 ? "How did\nyou know?" : "It smells of\nfeet in there.";
+        if (v.mini==Mini::Road) return v.treatTenths>5 ? "And why did I?\nNobody knows." : "I saw a\nbumper sticker.";
         if (v.won) {
             constexpr const char* lines[]={"Winner, winner…\nwait. NO.","We’re rich!\nWell, you are.","I helped.","Buy me\nsome corn."};
             return pick(lines,n);
@@ -142,6 +156,10 @@ const char* remark(const Slot::View& v) {
         if (v.landing==Slot::Carmelo) return "Move over.\nI’m the joker!";
         if (v.landing==Slot::Rotten) return "That wasn’t me.";
         if (v.landing==Slot::Fox) return v.shooed>=0 ? "My hero!" : "Thanks\nfor nothing.";
+        if (v.pair>=0 && !v.won && !v.ringWin) {
+            constexpr const char* lines[]={"Don’t spend it\nall at once.","It’s something.\nIt’s not much.","We take\nwhat we get.","Ka-ching!\nA very small one."};
+            return pick(lines,n);
+        }
         constexpr const char* lines[]={"The fox\nrigged it.","That was\nthe good wing.","Money is just\nchicken feed.",
             "You were close.\nNot really.","Feather-light,\nhe said.","Try the other\nfinger."};
         return pick(lines,n);
@@ -360,17 +378,31 @@ struct Renderer::SlotScene {
     void basket(float x,float y,float size,int eggs);
     void overrun();
     void rain();
+    void nonsense(float bx,float stage,float cx,float floor,float big);
+    float laneX(double lane) const { return W/2+float(lane-1.5)*std::min(W*.22f,H*.42f); }
+    void clock(double left,double whole);
+    void vehicle(float x,float y,float way,int kind,float a);
+    void quick();
+    void whack();
+    void race();
+    void buckets();
+    void road();
 };
 
 void Renderer::SlotScene::board() {
     bool spinning=v.phase==Phase::Spin, fresh=v.phase==Phase::Idle && v.played;
-    float since=fresh ? at : spinning ? -1 : v.phase==Phase::Show ? at : -1;
-    bool win=since>=0 && (v.won || (fresh && (v.reelWin || v.prize>0)));
+    float since=fresh || v.phase==Phase::Show || v.phase==Phase::Ready ? at : -1;
+    bool win=since>=0 && (v.won || (fresh && (v.three==Slot::Corn || v.prize>0 || v.treatTenths>=5)));
     backdrop({.4f,.36f,.4f,1});
 
     bool tall=W<1.35f*H;
     float side=tall ? std::min(.92f*W,.56f*H) : .8f*H;
     float bx=W/2, by=tall ? .5f*H : .45f*H;
+    if (spinning && v.surprise==Surprise::Quake) for (int i=0; i<4; ++i)
+        if (float t=float(v.elapsed)-.4f-.75f*i; t>0) {
+            by+=H*.02f*std::exp(-t*7)*std::cos(t*38);
+            bx+=H*.006f*std::exp(-t*7)*std::sin(t*31);
+        }
     float step=side*.95f/6, cell=step*.92f;
     p.glow(bx,by,side*.9f,side*.9f,side*.1f,{1,.55f,.1f,.28f+.1f*std::sin(time*2)});
     p.box(bx,by,side,side,side*.045f,{.21f,.115f,.29f,1});
@@ -411,6 +443,9 @@ void Renderer::SlotScene::board() {
             if (v.landed && v.won) {
                 fill={.05f,.72f,.32f,1};
                 if (since>=0 && since<1.8f) scale=1.08f+.07f*(1-std::cos(since/.6f*2*pi));
+            } else if (v.landed && v.marks>>i&1) {
+                fill={.6f,.3f,1,1};
+                if (since>=0 && since<1.8f) scale=1.12f+.1f*(1-std::cos(since/.4f*2*pi));
             } else if (v.landed && symbol!=Slot::Cherry && symbol!=Slot::Carmelo)
                 fill=symbol==Slot::Rotten ? Paint{.45f,.62f,.16f,1} : symbol==Slot::Fox ? Paint{.85f,.3f,.1f,1} : Paint{.62f,.22f,.22f,1};
             size*=scale;
@@ -420,6 +455,14 @@ void Renderer::SlotScene::board() {
             p.box(x,y,size,size,size*.15f,fill);
         }
         p.art(symbol,x,y,picture);
+        if (v.marks>>i&1) {
+            // A quick game waits here.
+            float beat=1+.12f*std::sin(time*6+i), mx=x+size*.33f, my=y-size*.33f, m=cell*.36f*beat;
+            p.glow(mx,my,m*.4f,m*.4f,m*.8f,{.75f,.4f,1,.7f});
+            p.box(mx,my,m,m,m/2,{1,1,1,1});
+            p.box(mx,my,m*.86f,m*.86f,m/2,{.55f,.22f,.95f,1});
+            p.text("?",mx,my,cell*.27f,0,{1,1,1,1});
+        }
     };
     for (int i=0; i<Slot::fields; ++i) drawCell(i,false);
 
@@ -447,7 +490,11 @@ void Renderer::SlotScene::board() {
             p.box(x,reelY,reelW,reelH,stage*.02f,{1,.86f,.35f,1});
             p.art(Slot::Carmelo,x+stage*.01f,reelY-stage*(.04f+hop),stage*.33f,.06f*std::sin(time*4));
             p.text("WILD",x,reelY+stage*.155f,stage*.065f,0,{.75f,.2f,.1f,1});
-        } else reel(r,x,reelY,reelW,reelH,pitch,stage*(triple ? .245f+.03f*flash : .24f),kept ? Paint{1,.8f,.3f,1} : Paint{.74f,.7f,.86f,1});
+        } else {
+            bool paired=v.landed && v.pair==r.symbol && (!fresh || at<6);
+            reel(r,x,reelY,reelW,reelH,pitch,stage*(triple ? .245f+.03f*flash : paired ? .25f+.02f*std::sin(time*7) : .24f),
+                 kept || paired ? Paint{1,.8f,.3f,1} : Paint{.74f,.7f,.86f,1});
+        }
         shade(x,reelY,reelW,reelH);
         float holdY=by+stage*.29f;
         if (spinning && (v.choosing || kept)) {
@@ -460,8 +507,12 @@ void Renderer::SlotScene::board() {
     p.line(bx+stage*.485f,reelY,bx+stage*.455f,reelY,stage*.02f,{1,.3f,.2f,1});
     if (!spinning) {
         float y=by+stage*.29f;
-        const char* text=v.phase==Phase::Show ? "GAME TIME!" : v.wild ? "Carmelo counts as anything" : "3 equal = party game";
-        p.text(text,bx,y,stage*.06f,0,v.phase==Phase::Show ? yellow : muted,stage*.9f);
+        bool paired=v.pair>=0 && fresh && at<4;
+        constexpr const char* hints[]={"3 equal = party game","2 equal pay a little","? = quick game"};
+        bool soon=v.phase==Phase::Show || v.phase==Phase::Ready;
+        const char* text=v.phase==Phase::Ready ? "QUICK GAME!" : soon ? "GAME TIME!" : v.wild ? "Carmelo counts as anything" : hints[int(v.time/4)%3];
+        if (paired) p.bold("A PAIR!  +"+Slot::francs(v.reelWin),bx,y,stage*.075f,0,yellow,stage*.9f,pop(at-.15f));
+        else p.text(text,bx,y,stage*(soon ? .075f : .06f),0,soon ? yellow : muted,stage*.9f);
     } else if (v.choosing) {
         float part=float((Slot::holdUntil-v.elapsed)/(Slot::holdUntil-Slot::holdFrom));
         p.box(bx-stage*.45f*(1-part),by+stage*.365f,stage*.9f*part,stage*.018f,stage*.01f,{1,.72f,.1f,.9f});
@@ -505,7 +556,10 @@ void Renderer::SlotScene::board() {
     // The egg collection. New eggs roll over from the board.
     bool full=v.phase==Phase::Show && v.party==Party::Basket;
     float nestSize=tall ? H*.12f : std::min(H*.21f,column*.75f), ex=tall ? W*.84f : right, ey=tall ? H*.9f : H*.795f;
-    float trip=fresh || (v.phase==Phase::Show && !full) ? at/.95f : 1;
+    bool quick=v.mini!=Mini::None;
+    // Once, before anything else begins
+    bool rolls=quick ? v.phase==Phase::Ready : v.party==Party::None || v.party==Party::Basket ? fresh && v.party==Party::None : v.phase==Phase::Show;
+    float trip=rolls ? at/.95f : 1;
     int landed=v.eggs-(trip<1 ? v.added : 0);
     if (full) p.glow(ex,ey-nestSize*.3f,nestSize*.6f,nestSize*.5f,nestSize*.5f,{1,.85f,.3f,.55f+.25f*std::sin(time*8)});
     basket(ex+(full ? nestSize*.03f*std::sin(time*30) : 0),ey,nestSize,std::max(0,landed));
@@ -531,6 +585,12 @@ void Renderer::SlotScene::board() {
         hop=.05f*std::abs(std::sin(time*7));
         rock=.08f*std::sin(time*7);
         if (v.elapsed>Slot::holdFrom) pose=Squawk;
+        else if (v.surprise==Surprise::Disco) pose=Disco;
+        if (v.surprise==Surprise::Ufo) {                    // They take him along, and bring him back
+            float t=float(v.elapsed);
+            float up=smooth((t-1.2f)/.9f)*(1-smooth((t-2.8f)/.35f));
+            if (up>0) { hop=up*.75f; rock=.5f*std::sin(time*6)*up; pose=Squawk; }
+        }
     } else if (panic) {
         pose=Squawk;
         rock=.07f*std::sin(time*31);
@@ -551,6 +611,16 @@ void Renderer::SlotScene::board() {
     if (tall) bubble(words,cx+big*.6f,floor-big*.28f,unit*.036f,1,speak);
     else bubble(words,cx+big*.12f,floor-big*.97f,std::min(H*.037f,column*.095f),0,speak);
 
+    if (spinning && v.surprise!=Surprise::None) {
+        nonsense(bx,stage,cx,floor,big);
+        if (v.surprise==Surprise::Blackout) drawCell(v.light,true);
+    } else if (v.phase==Phase::Idle && v.at>8 && !tall) {
+        // While nobody plays, a chick or two have somewhere to be.
+        float t=std::fmod(time,23.f)-9;
+        for (int i=0; i<3; ++i) if (float x=W*(-.1f+.11f*(t-i*.6f)); t>0 && x>-H*.1f && x<W+H*.1f)
+            p.art(Chick,x,H*(.965f-.018f*std::abs(std::sin(time*8+i))),H*.075f,.12f*std::sin(time*8+i));
+    }
+
     Paint tone=win || (fresh && v.payout && at<6) || v.choosing ? yellow : cream;
     if (tall) p.text(v.message,W/2,by+side/2+H*.035f,unit*.055f,0,tone,W*.92f);
     else p.text(v.message,W/2,H*.93f,H*.06f,0,tone,std::max(side,W-2*column*.9f));
@@ -570,7 +640,13 @@ void Renderer::SlotScene::board() {
         } else p.text("half your price back",bx,H*.985f-unit*.02f,unit*.03f,0,muted);
     }
     if (win) confetti(since,v.payout>=5*std::max(1,v.cost) ? 110 : 60,false);
+    else if (fresh && v.pair>=0 && at<1.6f) for (int i=0; i<9; ++i) {
+        // Chicken feed
+        float a=-pi*(.15f+.7f*scatter(i,31)), far=at*H*(.5f+.4f*scatter(i,32));
+        p.art(Slot::Corn,bx+std::cos(a)*far,reelY+std::sin(a)*far+at*at*H*.75f,H*.05f,at*7+i,{1,1,1,std::min(1.f,(1.6f-at)*3)});
+    }
     if (v.phase==Phase::Show) p.box(W/2,H/2,W+4,H+4,0,{.03f,.01f,.05f,smooth((at-1.1f)/.7f)});
+    if (v.phase==Phase::Ready) p.box(W/2,H/2,W+4,H+4,0,{.1f,.03f,.16f,smooth((at-.75f)/.25f)});
 }
 
 void Renderer::SlotScene::intro() {
@@ -1152,12 +1228,399 @@ void Renderer::SlotScene::rain() {
     } else {
         int left=0;
         for (const auto& d:v.rain) left+=t<d.at;
-        p.bold(tenths(v.score),W/2,H*.37f,H*.09f,0,yellow);
+        p.bold(std::to_string(v.score)+(v.score==1 ? " egg" : " eggs"),W/2,H*.37f,H*.09f,0,yellow);
         p.bold(std::to_string(left)+" left",W/2,H*.445f,H*.036f,0,cream);
         const char* words=t<2.6f ? "Eggs? On\nMY head?!" : shock<1.2f ? "EWWWW!" : t>30 && t<33 ? "SLOWER!\nSLOWER!" : nullptr;
         bubble(words,x+size*.45f,ground-size*.7f,H*.038f,1,t<2.6f ? t-.4f : t>30 ? t-30 : shock);
     }
     banner(H*.965f,done ? yellow : cream,.04f);
+}
+
+// Things that happen while the reels turn. The reels stay readable while the player decides.
+void Renderer::SlotScene::nonsense(float bx,float stage,float cx,float floor,float big) {
+    float t=float(v.elapsed);
+    bool tall=W<1.35f*H;
+    float unit=tall ? std::min(H*.75f,W)*.6f : H;
+    switch (v.surprise) {
+    case Surprise::Blackout: {
+        float dark=smooth((t-.5f)/.12f)*(1-smooth((t-1.75f)/.4f));
+        if (dark<=0) break;
+        p.box(W/2,H/2,W+4,H+4,0,{.01f,.005f,.03f,.95f*dark});
+        for (int i=0; i<9; ++i) {                           // Somebody is always watching
+            if (t<.75f+.07f*i || std::fmod(t*1.3f+scatter(i,3),1.f)<.12f) continue;
+            float x=W*(.06f+.88f*scatter(i,41)), y=H*(.12f+.76f*scatter(i,42)), s=H*(.018f+.018f*scatter(i,43));
+            for (int e:{-1,1}) {
+                p.box(x+e*s*.75f,y,s,s*1.25f,s*.5f,{1,1,.92f,dark});
+                p.box(x+e*s*.75f+s*.15f*std::sin(time*2+i),y,s*.45f,s*.5f,s*.25f,{.05f,.02f,.05f,dark});
+            }
+        }
+        break;
+    }
+    case Surprise::Ufo: {
+        float in=smooth((t-.35f)/.8f), out=smooth((t-3.3f)/1.2f), s=std::min(big*.8f,H*.36f);
+        float x=cx+(1-in)*(-W*.4f)+out*W*1.2f, y=floor-big*1.32f-out*H*.5f+H*.012f*std::sin(time*5);
+        if (t>1.05f && t<3.15f) for (int i=0; i<48; ++i) {
+            float part=(i+.5f)/48, wide=s*(.35f+.75f*part);
+            p.box(x,y+(floor-y)*part,wide,(floor-y)/48,0,{.6f,1,.75f,(.2f+.05f*std::sin(time*14-i*.3f))*std::min(1.f,(3.15f-t)*4)});
+        }
+        p.glow(x,y+s*.08f,s*.9f,s*.1f,s*.25f,{.4f,1,.7f,.5f});
+        p.box(x,y-s*.13f,s*.46f,s*.4f,s*.2f,{.6f,.9f,1,.75f});
+        p.art(Slot::Hen,x,y-s*.15f,s*.27f,.1f*std::sin(time*7));
+        p.box(x,y,s*1.15f,s*.22f,s*.11f,{.55f,.58f,.7f,1});
+        p.box(x,y-s*.03f,s*1.05f,s*.12f,s*.06f,{.78f,.8f,.9f,1});
+        for (int i=0; i<6; ++i) p.box(x+(i-2.5f)*s*.17f,y+s*.055f,s*.055f,s*.055f,s*.03f,int(time*5+i)%3 ? Paint{.35f,.3f,.45f,1} : Paint{1,.85f,.3f,1});
+        break;
+    }
+    case Surprise::Giant: {
+        // Half a face at the edge, and it blinks at the reels.
+        float up=smooth((t-.45f)/.9f)*(1-smooth((t-4.1f)/.8f)), s=tall ? H*.55f : H*1.25f;
+        p.cut(Squawk,W+s*(.42f-.42f*up),H*(tall ? .95f : 1.02f)-H*.012f*std::abs(std::sin(time*5)),-s,s,-.05f*std::sin(time*2));
+        if (up>.9f) bubble("Did you eat?",W-s*.4f,H*(tall ? .79f : .42f),unit*.05f,-1,t-1.5f);
+        break;
+    }
+    case Surprise::Parade:
+        for (int i=0; i<14; ++i) {
+            float x=W*(-.05f+.3f*(t-.3f))-i*H*.1f, hop=std::abs(std::sin(time*11+i*1.3f)), s=i ? H*.085f : H*.16f;
+            if (x>-H*.2f && x<W+H*.2f) p.art(i ? int(Chick) : int(Crazy),x,H*(tall ? .985f : .9f)-s*(.42f+.13f*hop),s,.12f*std::sin(time*11+i));
+        }
+        break;
+    case Surprise::Parachute: {
+        float fall=std::clamp((t-.35f)/3.25f,0.f,1.f), s=unit*.2f, x=(tall ? W*.86f : bx+std::max(stage*.95f,(W/2-stage*.7f)*.62f+stage*.7f))+unit*.07f*std::sin(t*2.4f)*(1-fall);
+        float y=-H*.25f+(H*(tall ? 1.08f : 1.1f))*fall, after=t-3.6f;
+        if (after<0) p.art(Parachute,x,y-s*.95f,s*1.5f,.15f*std::sin(t*2.4f));
+        else p.cut(Parachute,x+s*.3f,H*.9f,s*1.7f,s*.45f*std::max(.25f,1-after*2),.1f);
+        p.art(after<0 ? int(Flying) : int(Proud),x,after<0 ? y : y-H*.09f*std::abs(std::sin(after*6))*std::exp(-after),s,after<0 ? .3f*std::sin(t*2.4f) : 0);
+        break;
+    }
+    case Surprise::Disco: {
+        float on=smooth((t-.3f)/.4f)*(1-smooth((t-4.2f)/.6f));
+        p.line(W/2,-H*.05f,W/2,H*(.12f*on-.06f),H*.006f,{.7f,.7f,.8f,1});
+        for (int i=0; i<16; ++i) {
+            float a=time*.9f+i*.4f;
+            constexpr Paint spots[]={{1,.35f,.6f,1},{.4f,.8f,1,1},{1,.85f,.3f,1},{.5f,1,.5f,1}};
+            float x=W*(.5f+.5f*std::sin(a+i)), y=H*(.5f+.48f*std::cos(a*1.3f+i));
+            for (float s:{.09f,.06f,.03f}) p.box(x,y,H*s,H*s,H*s/2,fade(spots[i%4],.16f*on));
+        }
+        p.art(DiscoBall,W/2,H*(.16f*on-.1f),H*.17f);
+        for (int i=0; i<8; ++i) {
+            float a=t*.5f+scatter(i,21), part=a-std::floor(a), side=i%2 ? 1.f : -1.f;
+            p.art(Note,W/2+side*(stage*.8f+(W/2-stage*.8f)*scatter(i,22)),H*(1-part),H*.065f,.4f*std::sin(time*4+i),fade(laneColors[i%4],on*std::min(1.f,3*(1-part))));
+        }
+        break;
+    }
+    case Surprise::Eggs:
+        for (int i=0; i<7; ++i) {
+            float a=t-.5f-.38f*i;
+            if (a<-.3f || a>3.2f) continue;
+            // Around the reels, never on them
+            float x=i%2 ? bx+stage*(.72f+.35f*scatter(i,51)) : bx-stage*(.72f+.35f*scatter(i,51)), y=H*(.14f+.62f*scatter(i,52));
+            x=std::clamp(x,unit*.1f,W-unit*.1f);
+            if (a<0) { float s=1+a/.3f; p.art(eggPicture(i),x+(W/2-x)*(1-s)*.5f,y+H*.3f*(1-s),unit*(.06f+.2f*s),s*9); continue; }
+            p.art(Splat,x,y+H*.05f*a*a*.6f,unit*.25f*pop(a+.05f),float(i),{1,1,1,std::min(1.f,(3.2f-a)*1.5f)});
+        }
+        break;
+    case Surprise::Quake:
+        for (int i=0; i<4; ++i) {
+            float a=t-.4f-.75f*i;
+            if (a<=0 || a>1.5f) continue;
+            for (int k=0; k<9; ++k) {                       // Dust and feathers from the ceiling
+                float x=W*scatter(i*9+k,61);
+                if (k<4) p.art(Slot::Feather,x+H*.03f*std::sin(a*8+k),H*(-.04f+.5f*a*(.6f+scatter(k,62))),H*.055f,a*5+k,{1,1,1,std::min(1.f,(1.5f-a)*2)});
+                else p.glow(x,H*(a*.5f*(.4f+scatter(k,63))),H*.01f,H*.02f,H*.035f,{.75f,.68f,.6f,.35f*(1-a/1.5f)});
+            }
+        }
+        break;
+    case Surprise::None: break;
+    }
+}
+
+// The time that is left, as a bar at the top.
+void Renderer::SlotScene::clock(double left,double whole) {
+    float part=float(std::clamp(left/whole,0.,1.));
+    p.box(W/2,H*.035f,H*.8f+H*.012f,H*.03f,H*.015f,{.05f,.03f,.08f,.6f});
+    p.box(W/2-H*.4f*(1-part),H*.035f,H*.8f*part,H*.018f,H*.009f,part<.25f ? Paint{1,.42f,.25f,1} : yellow);
+}
+
+// The quick games: a title over the scene, the game itself, and a small prize.
+void Renderer::SlotScene::quick() {
+    if (v.phase==Phase::Ready && at<Slot::titleFrom) { board(); return; }
+    p.use(pictures);
+    if (v.mini==Mini::Whack) whack();
+    else if (v.mini==Mini::Race) race();
+    else if (v.mini==Mini::Buckets) buckets();
+    else road();
+    if (v.phase==Phase::Ready) {
+        float at=this->at-float(Slot::titleFrom);
+        p.box(W/2,H/2,W+4,H+4,0,{.1f,.03f,.16f,.6f});
+        rays(W/2,H*.44f,.5f,{.85f,.6f,1,.12f});
+        constexpr const char* hints[]={"","Hit the fox. Never hit Carmelo.","Bet on one hen. Then cheer!","Don’t lose sight of him.","One hop is one lane. Look both ways!"};
+        float tag=pop(at*1.2f);
+        p.box(W/2,H*.24f,H*.42f*tag,H*.085f*tag,H*.043f*tag,{.6f,.3f,1,1});
+        p.text("QUICK GAME",W/2,H*.24f,H*.05f,0,{1,1,1,std::min(1.f,at*4)});
+        p.bold(v.message,W/2,H*.43f,H*.17f,0,yellow,W*.92f,slam(at-.05f));
+        p.bold(hints[int(v.mini)],W/2,H*.62f,H*.055f,0,fade(cream,smooth((at-.5f)/.3f)),W*.92f);
+        for (int i=0; i<3; ++i) {
+            float on=pop(at-1.1f-.4f*i), x=W/2+(i-1)*H*.1f;
+            p.box(x,H*.76f,H*.05f,H*.05f,H*.025f,{1,1,1,.2f});
+            if (on>0) p.box(x,H*.76f,H*.05f*on,H*.05f*on,H*.025f*on,i<2 ? yellow : Paint{.4f,.95f,.45f,1});
+        }
+        return;
+    }
+    bool treat=v.phase==Phase::Treat;
+    if (treat) {
+        if (v.treatTenths>=3) confetti(at,40,false);
+        if (float size=pop(at-(v.flat ? 1.1f : .35f)); size>0) {
+            p.glow(W/2,H*.43f,H*.45f,H*.06f,H*.15f,{.05f,.02f,.05f,.75f});
+            p.bold(tenths(v.treatTenths),W/2,H*.34f,H*.05f,0,cream);
+            p.bold("+ "+Slot::francs(v.treat),W/2,H*.43f,H*.12f,0,yellow,W*.94f,size);
+        }
+    }
+    banner(H*.95f,treat ? yellow : cream,.045f);
+}
+
+void Renderer::SlotScene::whack() {
+    float t=float(v.playing), hole=H*.76f, size=H*.36f, gap=std::min(H*.33f,laneX(1)-laneX(0)-H*.015f);
+    p.slope(0,H*.6f,{.14f,.1f,.36f,1},{.93f,.52f,.45f,1});
+    p.glow(W*.8f,H*.17f,H*.06f,H*.06f,H*.14f,{1,.95f,.75f,.4f});
+    p.box(W*.8f,H*.17f,H*.13f,H*.13f,H*.065f,{1,.96f,.82f,1});
+    for (int i=0; i<5; ++i) p.box(W*(.02f+.26f*i),H*.6f,W*.42f,H*(.2f+.1f*scatter(i,8)),H*.14f,{.2f,.24f,.32f,1});
+    p.slope(H*.55f,H,{.36f,.56f,.27f,1},{.17f,.32f,.16f,1});
+    p.art(Henhouse,W*.13f,H*.44f,H*.34f);
+    for (int i=0; i<int(W/(H*.09f))+1; ++i) p.box(i*H*.09f,H*.575f,H*.045f,H*.15f,H*.015f,{.62f,.42f,.27f,1});
+    for (float y:{.545f,.6f}) p.box(W/2,H*y,W+4,H*.022f,0,{.52f,.34f,.21f,1});
+    int ready=v.phase==Phase::Whack;
+    for (int i=0; i<Slot::lanes; ++i) {
+        float x=laneX(i), beat=ready && v.lane==i && v.laneSince<.2 ? 1.f : 0.f;
+        p.box(x,hole+H*.005f,gap,H*.095f,H*.047f,{.3f,.19f,.11f,1});
+        p.box(x,hole,gap-H*.05f,H*.065f,H*.032f,{.07f,.04f,.04f,1});
+        for (int k=0; k<Slot::popups; ++k) {
+            const auto& o=v.pops[size_t(k)];
+            float a=t-float(o.at), late=a-float(o.up), hit=o.hit<0 ? -1 : t-float(o.hit);
+            if (v.phase==Phase::Ready || o.lane!=i || a<0 || a>float(o.up)+.9f) continue;
+            float up=std::min(1.f,a/.1f)*(1-smooth(late/.14f)), squash=1;
+            if (hit>=0) {
+                squash=.5f+.18f*std::sin(hit*30)*std::exp(-hit*9);
+                up=1-smooth((hit-.4f)/.2f);
+            }
+            float h=size*squash, w=size*(1.6f-.6f*squash), face=o.fox ? .5f : .47f;
+            if (up>0) p.cut(o.fox ? int(Slot::Fox) : int(Squawk),x,hole+H*.012f+h*face-up*h*(o.fox ? .97f : .9f),w,h,
+                            hit<0 ? .05f*std::sin(time*13) : 0,hit>=0 && !o.fox ? Paint{1,.8f,.75f,1} : Paint{},1,hole+H*.015f);
+            if (hit>=0 && hit<.8f) {
+                for (int s=0; s<5; ++s) {
+                    float b=s*2*pi/5+time*5;
+                    p.art(Star,x+std::cos(b)*H*.14f,hole-H*.25f+std::sin(b)*H*.04f,H*.055f,b,{1,1,1,std::min(1.f,(.8f-hit)*4)});
+                }
+                p.bold(o.fox ? "BONK! +1" : "OUCH! −1",x-H*.07f,hole-H*(.42f+.08f*hit),H*.065f,0,fade(o.fox ? yellow : Paint{1,.45f,.3f,1},std::min(1.f,(.8f-hit)*4)),1e6f,pop(hit+.03f));
+            } else if (o.fox && o.hit<0 && late>0 && late<.7f)
+                p.bold("heh heh",x,hole-H*(.1f+.08f*late),H*.045f,0,fade(cream,1-late/.7f));
+        }
+        // The front of the hole hides where he comes from.
+        p.box(x,hole+H*.034f,gap-H*.02f,H*.036f,H*.018f,{.42f,.28f,.16f,1});
+        p.box(x,hole+H*.085f,H*.075f,H*.06f,H*.018f,beat>0 ? yellow : laneColors[i]);
+        p.text(std::to_string(i+1),x,hole+H*.085f,H*.045f,0,ink);
+    }
+    if (ready && v.laneSince<.4) {
+        // The mallet comes down from the right.
+        float a=float(v.laneSince), down=smooth(a/.07f), angle=-1.1f-1.78f*down+.5f*smooth((a-.2f)/.2f);
+        float px=laneX(v.lane)+H*.29f, py=hole-H*.17f, reach=H*.3f, hx=px+std::cos(angle)*reach, hy=py+std::sin(angle)*reach;
+        p.line(px,py,hx,hy,H*.022f,{.72f,.5f,.3f,1});
+        p.box(hx,hy,H*.1f,H*.17f,H*.02f,{.55f,.2f,.13f,1},angle);
+        p.box(hx,hy,H*.1f,H*.09f,0,{.82f,.32f,.2f,1},angle);
+    }
+    if (v.phase!=Phase::Ready) {
+        clock(v.phase==Phase::Whack ? v.left : 0,Slot::whackSeconds);
+        p.art(Slot::Fox,W/2-H*.09f,H*.14f,H*.13f);
+        p.bold("× "+std::to_string(v.hits),W/2,H*.14f,H*.1f,-1,yellow);
+    }
+}
+
+void Renderer::SlotScene::race() {
+    float t=float(v.playing), top=H*.33f, lane=H*.135f, from=W*.13f, way=W*.7f;
+    bool running=v.phase==Phase::Race && !v.picking;
+    p.slope(0,top,{.35f,.7f,.95f,1},{.8f,.93f,1,1});
+    // The stands are full.
+    p.slope(H*.1f,top,{.45f,.24f,.3f,1},{.3f,.16f,.24f,1});
+    int seats=int(W/(H*.085f))+2;
+    for (int row=0; row<3; ++row) for (int i=0; i<seats; ++i) {
+        int n=row*40+i;
+        float hop=std::abs(std::sin(time*(running ? 9 : 3)+n*1.7f))*H*(running ? .018f : .006f);
+        p.art(n%3 ? int(Slot::Carmelo) : int(Slot::Hen),(i+.5f*(row%2))*H*.085f,H*(.135f+.06f*row)-hop,H*.085f,0,skins[size_t(n*7%4)]);
+    }
+    for (int i=0; i<seats; ++i) p.box(i*H*.085f,H*.07f+H*.01f*(i%2),H*.05f,H*.05f,0,laneColors[i%4],pi/4);
+    p.slope(top,H,{.8f,.55f,.35f,1},{.62f,.38f,.22f,1});
+    p.box(W/2,top,W+4,H*.02f,0,{1,.97f,.92f,1});
+    float size=H*.205f;
+    for (int i=0; i<Slot::lanes; ++i) {
+        float y=top+lane*(i+1);
+        if (i==v.lane && v.phase!=Phase::Ready) p.box(W/2,y-lane/2,W+4,lane-4,0,{1,.9f,.3f,.3f+.08f*std::sin(time*6)});
+        p.box(W/2,y,W+4,H*.006f,0,{1,.95f,.88f,.75f});
+    }
+    float goal=from+way+size*.3f;
+    for (int k=0; k<16; ++k) for (int c=0; c<2; ++c)
+        p.box(goal+(c-.5f)*lane/4,top+(k+.5f)*lane/4,lane/4+1,lane/4+1,0,(k+c)%2 ? Paint{.1f,.08f,.1f,1} : Paint{1,1,1,1});
+    for (int i=0; i<Slot::lanes; ++i) {
+        float run=float(v.run[size_t(i)]), x=from+run*way, y=top+lane*(i+1)-H*.012f;
+        bool home=run>=1, moving=running && run<1.115f;
+        float hop=moving ? std::abs(std::sin(time*15+i)) : home ? std::abs(std::sin(time*7+i))*.7f : .15f*std::abs(std::sin(time*3+i));
+        p.glow(x,y,size*.35f,H*.004f,H*.02f,{0,0,0,.35f});
+        if (moving) for (int k=0; k<4; ++k) {
+            float a=std::fmod(time*3+k*.25f+i*.1f,1.f);
+            p.glow(x-size*(.3f+.5f*a),y-H*.02f*a,H*.006f,H*.005f,H*(.01f+.018f*a),{.95f,.8f,.6f,.6f*(1-a)});
+        }
+        p.art(home ? int(Proud) : moving ? int(Crazy) : int(Normal),x,y-size*(.42f+.12f*hop),size,moving ? .1f*std::sin(time*15+i) : 0,skins[size_t(i)]);
+        float by=y-size*(.31f+.12f*hop);
+        p.box(x-size*.02f,by,size*.25f,size*.25f,size*.06f,{1,1,1,1});
+        p.box(x-size*.02f,by,size*.22f,size*.22f,size*.05f,laneColors[i]);
+        p.text(std::to_string(i+1),x-size*.02f,by,size*.2f,0,ink);
+        if (i==v.lane && v.phase!=Phase::Ready) {
+            float bob=H*.008f*std::sin(time*8);
+            if (v.phase==Phase::Treat && v.place==1) p.art(Crown,x+size*.05f,y-size*(.95f+.12f*hop),size*.42f);
+            else p.bold("YOURS",std::max(x-size*.95f,H*.09f),y-lane*.42f+bob,H*.036f,0,yellow);
+        }
+    }
+    if (v.phase==Phase::Treat) {
+        constexpr const char* places[]={"","1st","2nd","3rd","4th"};
+        p.glow(W/2,H*.2f,H*.12f,H*.03f,H*.1f,{.05f,.02f,.05f,.8f});
+        p.bold(places[std::clamp(v.place,0,4)],W/2,H*.2f,H*.14f,0,v.place==1 ? yellow : cream,1e6f,slam(at));
+    } else if (v.picking) {
+        int left=std::max(1,int(std::ceil(Slot::raceBet-t)));
+        p.bold("PLACE YOUR BET!  "+std::to_string(left),W/2,H*.2f,H*.085f,0,yellow,W*.9f);
+    } else if (running && t<Slot::raceBet+1) p.bold("GO!",W/2,H*.2f,H*.17f,0,yellow,W*.9f,slam(t-float(Slot::raceBet)));
+}
+
+void Renderer::SlotScene::buckets() {
+    float t=float(v.playing), table=H*.7f, apart=std::min(H*.35f,W*.235f), size=std::min(H*.36f,apart*1.03f);
+    auto spot=[&](double lane) { return W/2+float(lane-1.5)*apart+(W>1.5f*H ? H*.09f : 0); };
+    bool ready=v.phase==Phase::Ready, treat=v.phase==Phase::Treat;
+    // A tent at the fair
+    p.slope(0,table,{.5f,.07f,.12f,1},{.72f,.16f,.17f,1});
+    for (int i=-4; i<=4; ++i) {
+        float a=i*.21f;
+        p.box(W/2+std::sin(a)*H*.75f,-H*.05f+std::cos(a)*H*.75f,H*.085f,H*1.6f,0,{1,.93f,.82f,.9f},-a);
+    }
+    p.glow(W/2,H*.45f,H*.5f,H*.2f,H*.4f,{1,.85f,.5f,.35f});
+    p.slope(table-H*.03f,H,{.52f,.3f,.17f,1},{.27f,.14f,.09f,1});
+    p.box(W/2,table-H*.03f,W+4,H*.012f,0,{.78f,.52f,.3f,1});
+    std::array<int,Slot::lanes> order{0,1,2,3};
+    auto swing=[&](int i) { return ready ? 0.f : float(v.swing[size_t(i)]); };
+    std::sort(order.begin(),order.end(),[&](int a,int b) { return swing(a)<swing(b); });
+    for (int i=0; i<Slot::lanes; ++i) {
+        bool mine=v.lane==i && treat;
+        float beat=v.picking ? 1+.09f*std::sin(time*8+i*1.2f) : 1, y=table+H*.125f;
+        p.box(spot(i),y,H*.09f*beat,H*.08f*beat,H*.022f,mine || v.picking ? yellow : Paint{.95f,.85f,.7f,.55f});
+        p.text(std::to_string(i+1),spot(i),y,H*.055f,0,ink);
+    }
+    for (int i:order) {
+        double where=ready ? i : v.bucket[size_t(i)];
+        float s=size*(1+.17f*swing(i)), x=spot(where), base=table+H*.03f+H*.075f*swing(i), lift=0;
+        bool home=v.under==i, picked=treat && v.lane==int(std::lround(where));
+        if (home && !treat) lift=1-smooth((t-1.05f)/.33f);
+        if (treat) lift=smooth(picked ? at/.3f : home ? (at-.75f)/.3f : 0);
+        p.glow(x,base,s*.55f,H*.006f,H*.025f,{0,0,0,.45f});
+        if (home && lift>0) {
+            bool found=treat && v.treatTenths>1;
+            p.art(found ? int(Proud) : treat ? int(Spa) : int(Squawk),x,base-size*(.36f+(found ? .08f*std::abs(std::sin(time*7)) : 0)),size*.88f,treat ? 0 : .06f*std::sin(time*9));
+        } else if (picked && lift>0) p.art(BadEgg,x,base-size*.18f,size*.45f,.15f*std::sin(time*8));
+        // Upside down, without the handle
+        float y=base-s*.16f-lift*H*.36f;
+        p.cut(Basket,x,y,s,s,pi+.12f*lift,{},1,y+s*.165f+s*.05f*lift);
+        p.box(x,y+s*.15f,s*.98f,s*.045f,s*.022f,{.93f,.66f,.3f,1},.12f*lift);
+    }
+    float barker=H*.36f, stand=std::max(H*.12f,W/2-H*.74f);
+    if (W>1.5f*H) {
+        p.art(Disco,stand,H*.97f-barker*.42f,barker,.04f*std::sin(time*3));
+        const char* words=ready ? nullptr : treat ? (v.treatTenths>1 ? "Beginner’s luck." : "Better luck\nnext time!") : v.picking ? "Well? WELL?" : "Step right up!";
+        bubble(words,stand+barker*.06f,H*.97f-barker*.92f,H*.036f,1,treat ? at-.8f : v.picking ? t-float(Slot::bucketsOpen) : t-.3f);
+    }
+    if (v.picking) {
+        clock(Slot::bucketsSeconds-t,Slot::bucketsSeconds-Slot::bucketsOpen);
+        p.bold("WHERE IS HE?",W/2,H*.15f,H*.11f,0,yellow,W*.9f,1+.03f*std::sin(time*7));
+    }
+}
+
+void Renderer::SlotScene::vehicle(float x,float y,float way,int kind,float a) {
+    constexpr Paint bodies[]={{.9f,.25f,.22f,1},{.25f,.5f,.9f,1},{.95f,.72f,.15f,1},{.3f,.68f,.4f,1},{.62f,.38f,.8f,1}};
+    float L=H*.3f, h=H*.052f, base=y+H*.024f;
+    Paint body=fade(bodies[kind%5],a), glass=fade({.75f,.92f,1,1},a), dark=fade({.09f,.08f,.1f,1},a);
+    p.glow(x,base+H*.012f,L*.9f,H*.004f,H*.015f,{0,0,0,.45f*a});
+    p.glow(x+way*(L*.5f+H*.05f),base-h*.4f,H*.06f,H*.01f,H*.03f,{1,.95f,.6f,.4f*a});
+    if (kind==1 || kind==3) {
+        // A truck with doubtful freight
+        p.box(x-way*L*.14f,base-H*.045f,L*.72f,H*.095f,H*.008f,fade({.97f,.95f,.9f,1},a));
+        p.box(x+way*L*.37f,base-H*.028f,L*.24f,H*.075f,H*.014f,body);
+        p.box(x+way*L*.4f,base-H*.043f,L*.13f,H*.032f,H*.007f,glass);
+        p.text(kind==1 ? "HOT SOUP" : "FRESH EGGS",x-way*L*.14f,base-H*.045f,H*.036f,0,fade({.75f,.15f,.12f,1},a),L*.68f);
+    } else if (kind==2) {
+        p.art(Hay,x-way*L*.18f,base-H*.065f,H*.13f,0,{1,1,1,a});
+        p.box(x,base-h*.3f,L,h*.7f,H*.01f,body);
+        p.box(x+way*L*.3f,base-h*1.05f,L*.26f,h*1.3f,H*.014f,body);
+        p.box(x+way*L*.32f,base-h*1.2f,L*.15f,h*.6f,H*.007f,glass);
+    } else {
+        p.box(x-way*L*.04f,base-h*1.25f,L*.54f,h*1.2f,H*.024f,body);
+        p.box(x-way*L*.04f,base-h*1.25f,L*.46f,h*.75f,H*.015f,glass);
+        p.art(kind ? int(Slot::Hen) : int(Slot::Fox),x+way*L*.05f,base-h*1.25f,H*.06f,0,{1,1,1,a});
+        p.box(x,base-h*.45f,L,h,H*.02f,body);
+    }
+    p.box(x+way*L*.47f,base-h*.45f,L*.05f,h*.3f,H*.006f,fade({1,.96f,.7f,1},a));
+    for (int s:{-1,1}) {
+        p.box(x+s*L*.3f,base+H*.006f,H*.04f,H*.04f,H*.02f,dark);
+        p.box(x+s*L*.3f,base+H*.006f,H*.017f,H*.017f,H*.009f,fade({.75f,.75f,.78f,1},a));
+    }
+}
+
+void Renderer::SlotScene::road() {
+    bool ready=v.phase==Phase::Ready;
+    float t=float(v.playing), row=H*.125f, first=H*.785f, size=H*.17f;
+    auto bank=[&](int step) { return step<=0 ? H*.885f : step<=Slot::roads ? first-row*(step-1) : H*.16f; };
+    p.slope(0,H*.24f,{.4f,.68f,.34f,1},{.5f,.76f,.4f,1});
+    p.art(Henhouse,W/2+H*.42f,H*.1f,H*.22f);
+    p.art(House,W*.1f,H*.1f,H*.2f);
+    p.art(Church,W*.9f,H*.07f,H*.26f);
+    for (int i=W>1.5f*H ? 0 : 2; i<4; ++i) p.art(Slot::Corn,W/2-H*(.62f-.1f*i),H*.12f,H*.1f,.15f*std::sin(time*2+i));
+    for (int i=0; i<3; ++i) p.art(Slot::Hen,W/2+H*(.24f+.1f*i),H*(.185f-.012f*std::abs(std::sin(time*6+i))),H*.085f);
+    p.slope(first-row*4.5f,first+row*.5f,{.24f,.24f,.29f,1},{.3f,.3f,.35f,1});
+    for (float y:{first-row*4.5f,first+row*.5f}) p.box(W/2,y,W+4,H*.012f,0,{.85f,.83f,.78f,1});
+    for (int i=1; i<Slot::roads; ++i) for (float x=-H*.05f; x<W+H*.1f; x+=H*.16f) p.box(x,first-row*(i-.5f),H*.075f,H*.007f,0,{1,1,1,.55f});
+    p.slope(first+row*.5f+H*.006f,H,{.42f,.68f,.35f,1},{.24f,.46f,.22f,1});
+
+    // Between his last place and the next one he is in the air.
+    float hop=std::clamp(float(v.hopped)/.16f,0.f,1.f), here=bank(v.step), y=here;
+    if (v.step>0 && !ready) y=bank(v.step-1)+(here-bank(v.step-1))*smooth(hop)-H*.05f*std::sin(pi*hop);
+    auto chicken=[&] {
+        float feet=y+H*.035f;
+        if (v.flat) {
+            p.cut(Crazy,W/2,feet-H*.015f,size*1.35f,size*.34f*(1+.25f*std::exp(-at*5)*std::sin(at*30)),0,{1,.95f,.85f,1});
+            for (int i=0; i<9 && at<1.6f; ++i) {
+                float a=2*pi*scatter(i,1), far=H*.2f*(1-std::exp(-at*4))*(.5f+scatter(i,2));
+                p.art(Slot::Feather,W/2+std::cos(a)*far,feet+std::sin(a)*far*.6f-H*.03f+at*at*H*.05f,H*.05f,at*6+i,{1,.93f,.5f,1-at/1.6f});
+            }
+            return;
+        }
+        p.glow(W/2,here+H*.035f,size*.3f,H*.003f,H*.018f,{0,0,0,.35f});
+        bool safe=v.step>Slot::roads;
+        float jump=safe ? H*.03f*std::abs(std::sin(time*8)) : 0;
+        p.art(safe ? int(Proud) : v.step ? int(Crazy) : int(Squawk),W/2,feet-size*.42f-jump,size,v.step && !safe ? .07f*std::sin(time*22) : .04f*std::sin(time*4));
+    };
+    for (int i=Slot::roads-1; i>=0; --i) {
+        if (v.flat && v.step-1==i) chicken();
+        float way=i%2 ? 1.f : -1.f, speed=H*.62f, appear=std::min(1.f,t*3);
+        double period=Slot::roadPeriod[i], since=v.cars[size_t(i)];
+        if (!ready) for (int k=-2; k<=2; ++k) {
+            float x=W/2+way*float(since+k*period)*speed;
+            if (x>-H*.3f && x<W+H*.3f) vehicle(x,first-row*i,way,i,appear);
+        }
+        if (!v.flat && v.step-1==i) chicken();
+    }
+    if (v.step<=0 || v.step>Slot::roads) chicken();
+    if (ready) return;
+    if (v.flat && at<1) p.bold("HONK!",W/2,y-H*.13f,H*.09f,0,{1,.45f,.3f,1},1e6f,slam(at));
+    if (v.phase==Phase::Road) {
+        clock(v.left,Slot::roadSeconds);
+        if (!v.step) {
+            p.bold("HOP!",W/2+H*.24f,H*.885f,H*.075f,0,yellow,1e6f,1+.07f*std::sin(time*9));
+            bubble("Why? WHY?",W/2-size*.1f,H*.82f,H*.034f,-1,t-.4f);
+        } else p.bold(std::to_string(std::max(0,v.step-1))+" / "+std::to_string(Slot::roads),W/2-H*.33f,y,H*.065f,0,yellow);
+    }
 }
 
 void Renderer::drawSlot(const SlotMachine::View& v,int width,int height,int limit,const std::string& label,bool overFire) {
@@ -1204,7 +1667,7 @@ void Renderer::drawSlot(const SlotMachine::View& v,int width,int height,int limi
     glBindTexture(GL_TEXTURE_2D,textures[2]);
     // The party games need a wide picture. An upright screen shows them in its middle,
     // and the pan stays down at the fire.
-    bool board=v.phase<=Phase::Show, upright=!board && w*3<h*4;
+    bool board=v.phase<=Phase::Show || (v.phase==Phase::Ready && v.at<Slot::titleFrom), upright=!board && w*3<h*4;
     int tall=upright ? w*3/4 : h, below=!upright || overFire ? 0 : (h-tall)/2;
     if (upright && !overFire) {
         glClearColor(0,0,0,1);
@@ -1221,6 +1684,7 @@ void Renderer::drawSlot(const SlotMachine::View& v,int width,int height,int limi
     case Phase::Push: case Phase::Hatch: scene.nest(); break;
     case Phase::Overrun: scene.overrun(); break;
     case Phase::Catch: scene.rain(); break;
+    case Phase::Ready: case Phase::Whack: case Phase::Race: case Phase::Buckets: case Phase::Road: case Phase::Treat: scene.quick(); break;
     case Phase::Prize:
         if (v.party==Party::Fry) scene.fry(overFire);
         else if (v.party==Party::Throw) scene.toss();

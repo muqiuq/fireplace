@@ -363,6 +363,68 @@ Library::Library(const std::filesystem::path& clucks) {
         }
         clips[Scramble]=s.loop(32*beat);
     }
+    {
+        // The end of Rossini's overture to William Tell, for hens.
+        Synth s;
+        constexpr double beat=.108;                         // Sixteenths
+        int melody[]={71,0,71,71, 71,0,71,71, 76,0,78,0, 80,0,71,71, 71,0,71,71, 71,0,71,71, 76,0,80,80, 78,0,75,0,
+                      71,0,71,71, 71,0,71,71, 76,0,78,0, 80,0,76,80, 83,0,0,0, 0,0,81,80, 78,0,75,0, 76,0,76,0};
+        int bass[]={52,52,52,52, 52,52,47,47, 52,52,52,52, 47,47,52,52};
+        for (int k=0; k<64; ++k) {
+            double at=k*beat;
+            if (int m=melody[k]) s.tone(at,note(m),Wave::Square,k==48 ? .6 : .13,.14,.003,{{2,.35,Wave::Triangle},{1.004,.5,Wave::Saw}});
+            if (k%4==0) { s.tone(at,note(bass[k/4]),Wave::Triangle,.17,.42,.003); s.drum(at,.6); }
+            if (k%4==2) for (int m:{64,68,71}) s.tone(at,note(m-(bass[k/4]==47 ? 1 : 0)),Wave::Triangle,.08,.07,.003);
+            s.noise(at,.03,k%4==0 ? .2 : k%2 ? .1 : .14,F::Band,1300-200*(k%4),700,1.6);    // Hooves, more or less
+        }
+        clips[Gallop]=s.loop(64*beat);
+    }
+    {
+        Synth s;                                            // A street corner, three buckets and somebody's cousin
+        constexpr double beat=.16;
+        int melody[]={64,65,68,0, 71,0,68,65, 64,0,0,0, 76,75,76,0, 74,72,71,0, 68,0,71,68, 65,64,65,68, 64,0,64,0};
+        int bass[]={40,47,40,47, 45,40,47,40};
+        for (int k=0; k<32; ++k) {
+            double at=k*beat;
+            if (int m=melody[k]) s.tone(at,note(m),Wave::Triangle,.2,.28,.004,{{3,.25,Wave::Square},{2,.3,Wave::Sine}},0,.008);
+            if (k%4==0) s.tone(at,note(bass[k/4]),Wave::Triangle,.25,.42,.004);
+            if (k%4==2) for (int m:{64,68,71}) s.tone(at,note(m),Wave::Saw,.09,.06,.004);
+            s.noise(at,.04,k%2 ? .12 : .05,F::High,5200,6500,.8);
+            if (k%8==4) s.snare(at,.35);
+        }
+        clips[Shuffle]=s.loop(32*beat);
+    }
+    {
+        Synth s;                                            // A main road with a bass line
+        s.noise(0,3.9,.3,F::Low,260,420,.8,.29);
+        s.noise(0,3.9,.1,F::Band,900,700,.8,.095);
+        int bass[]={40,40,43,45, 40,40,47,45};
+        for (int k=0; k<16; ++k) {
+            double at=k*.225;
+            s.tone(at,note(bass[k/2]-(k%2 ? 0 : 0)),Wave::Saw,.2,.2,.005,{{.5,.6,Wave::Sine}});
+            if (k%4==0) s.drum(at,.6);
+            if (k%4==2) s.snare(at,.4);
+        }
+        s.out.resize(size_t(3.9*sampleRate));
+        clips[Traffic]=s.blend(.3);
+    }
+    make(Honk,[](Synth& s) {
+        for (double at:{0.,.2}) s.tone(at,349,Wave::Square,at ? .4 : .13,.2,.008,{{1.26,.9,Wave::Saw},{2,.3,Wave::Sine}});
+    });
+    make(Bonk,[](Synth& s) {
+        s.tone(0,520,Wave::Sine,.22,.8,.001,{{2.76,.4,Wave::Sine},{.5,.6,Wave::Triangle}},190);
+        s.noise(0,.05,.6,F::Band,1500,500,1);
+        for (int i=0; i<4; ++i) s.tone(.16+i*.09,1700+180*(i%2),Wave::Sine,.09,.12,.004);   // Little birds
+    });
+    make(Whoosh,[](Synth& s) { s.noise(0,.42,.5,F::Band,500,2600,1.3,.02,.16); });
+    make(Ufo,[](Synth& s) {
+        s.tone(0,420,Wave::Sine,3.2,.35,.4,{{1.5,.25,Wave::Sine},{2,.12,Wave::Triangle}},760,.09);
+        s.tone(.2,95,Wave::Saw,2.8,.12,.5,{},150,.05);
+    });
+    make(PowerDown,[](Synth& s) {
+        s.noise(0,.04,.7,F::Band,2600,900,1);
+        s.tone(.02,310,Wave::Saw,1.1,.3,.004,{{.5,.7,Wave::Square}},38);
+    });
     record(clucks);
     // Bring everything to a similar loudness. Loops stay behind, and the ticks are quiet by design.
     for (int i=Whirr; i<Count; ++i) {
@@ -374,7 +436,8 @@ Library::Library(const std::filesystem::path& clucks) {
             energy+=double(v)*v;
         }
         if (peak<=0) continue;
-        bool behind=i==Whirr || i==Spa || i==Sizzle || i==March || i==Drums || i==Frenzy || i==Scramble;
+        bool behind=i==Whirr || i==Spa || i==Sizzle || i==March || i==Drums || i==Frenzy || i==Scramble ||
+            i==Gallop || i==Shuffle || i==Traffic;
         float scale=std::min(.9f/peak,float((behind ? .06 : .1)/std::sqrt(energy/double(data.size()))));
         for (auto& v:data) v*=scale;
     }

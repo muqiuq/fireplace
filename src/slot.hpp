@@ -17,8 +17,13 @@ public:
     using Clock=std::chrono::steady_clock;
     // The first pictures in assets/slot.png. Lemon to Bell can be picked.
     enum Symbol { Cherry, Lemon, Grapes, Melon, Strawberry, Bell, Rotten, Fox, Egg, Pan, Sling, Corn, Feather, Carmelo, Hen=64 };
-    enum class Phase { Idle, Spin, Fox, Show, Intro, Fry, Aim, Flight, Push, Hatch, Overrun, Catch, Prize };
+    enum class Phase { Idle, Spin, Fox, Show, Intro, Fry, Aim, Flight, Push, Hatch, Overrun, Catch,
+                       Ready, Whack, Race, Buckets, Road, Treat, Prize };
     enum class Party { None, Fry, Throw, Egg, Overrun, Basket };
+    // Quick games for small prizes. They start on the ring's marked fields.
+    enum class Mini { None, Whack, Race, Buckets, Road };
+    // Nonsense during a spin. It never changes a result.
+    enum class Surprise { None, Blackout, Ufo, Giant, Parade, Parachute, Disco, Eggs, Quake };
     enum Zone { Puddle, Hay, Dung, Scarecrow, Henhouse, Window, Church, Beyond };
     enum class Laid { Fried, Boiled, Easter, Golden };
     static constexpr int fields=20, fruits=5, game=100, limit=1000000;
@@ -41,9 +46,19 @@ public:
     // Every game puts an egg into the basket. When it is full, all of them rain down.
     static constexpr int basketSize=40, lanes=4;
     static constexpr double catchSeconds=36;
+    // The quick games
+    static constexpr int marked=6;                  // Fields that start one, out of 20
+    static constexpr double readySeconds=3.4, titleFrom=1, treatSeconds=2.8;
+    static constexpr int popups=9;
+    static constexpr double whackSeconds=8.4;
+    static constexpr double raceBet=4, raceSeconds=12;
+    static constexpr int swaps=6;
+    static constexpr double shuffleFrom=1.8, bucketsOpen=5.3, bucketsSeconds=10.3;
+    static constexpr int roads=5;
+    static constexpr double roadPeriod[]={2.6,2.2,2.9,2.1,2}, roadDanger=.34, roadSeconds=14;
     // The zone's distance in metres and its prize in tenths of the price.
     struct Landing { double until; int tenths; };
-    static constexpr Landing zones[]={{30,0},{50,3},{68,6},{80,10},{90,17},{96,0},{104,26},{1e9,0}};
+    static constexpr Landing zones[]={{30,0},{50,3},{68,5},{80,8},{90,13},{96,0},{104,20},{1e9,0}};
     static constexpr double greenLow=.5, greenHigh=.9;
 
     struct Options {
@@ -65,6 +80,12 @@ public:
         Rain kind=Rain::Normal;
         bool caught=false;                          // Known once `at` has passed
     };
+    struct Popup {                                  // Somebody looks out of a hole
+        double at=0, up=1;
+        int lane=0;
+        bool fox=true;                              // Or Carmelo
+        double hit=-1;                              // When he was hit, or -1
+    };
     struct View {
         Phase phase=Phase::Idle;
         double time=0, at=0;                        // Seconds since opening and into the phase
@@ -79,6 +100,24 @@ public:
         int landing=0, ringWin=0, three=-1, reelWin=0;
         bool won=false;                             // A picked fruit
         double shooed=-1;                           // Seconds since the fox was chased away, or -1
+        int pair=-1;                                // Two equal reels, or -1
+        unsigned marks=0;                           // Fields that start a quick game
+        Surprise surprise=Surprise::None;
+        // The quick game
+        Mini mini=Mini::None;
+        bool picking=false;                         // The player may choose a lane
+        double playing=0;                           // Seconds into the quick game. It stands still afterwards
+        std::array<Popup,popups> pops{};
+        int hits=0;
+        std::array<double,lanes> run{};             // The race, from 0 to 1 at the finish
+        int place=0;                                // Of the chosen hen, 1 to 4, once the race is over
+        std::array<double,lanes> bucket{}, swing{}; // Where each bucket stands, and how far it swings forward
+        int under=-1;                               // The bucket with Carmelo, while he can be seen
+        int step=0;                                 // On the road: 0 is this side, 6 the other
+        double hopped=0;                            // Seconds since the last hop
+        std::array<double,roads> cars{};            // Seconds since the last car in each lane passed
+        bool flat=false;
+        int treatTenths=0, treat=0;                 // Its prize
         // The party game
         Party party=Party::None;
         double multiplier=1;
@@ -132,7 +171,8 @@ public:
     int aim(int power,int angle);
     int launch(int power,int angle);
     int push(int taps);                             // Also clucks along in the overrun
-    int move(int lane);
+    int move(int lane);                             // Run, hit, bet on a hen or lift a bucket
+    int hop();
     // The keyboard. Digits pick fruits or hold reels, and Main does what the phase asks for.
     enum class Key { Main, Left, Right, Up, Down };
     void digit(int index);

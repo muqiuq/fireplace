@@ -361,7 +361,7 @@ every paired phone is a control panel. Carmelo is a chicken. He has opinions, an
 
 1. In **Slot machine**, tap **Add money** and choose an amount.
 2. Tap **Play on the fireplace**.
-3. Pick one or two fruits and a stake, then tap **SPIN**. This big button never moves. In the party games it becomes
+3. Pick one or two fruits and a stake, then tap **SPIN**. This big button never moves. In the games it becomes
    the one to tap, and everything else changes above it.
 4. After about two seconds the reels stop. Tap the ones to **hold** before the others turn once more. A pair is already
    held for you, and you can change that.
@@ -370,18 +370,33 @@ Each fruit costs CHF 1.00 times the stake of 1×, 2× or 5×. A light runs aroun
 
 | The light stops on | Fields | You get |
 | --- | --- | --- |
-| A fruit you picked | 3 for each fruit | CHF 3.00 times the stake |
+| A fruit you picked | 3 for each fruit | CHF 2.50 times the stake |
 | The cherry | 1 | Your money back |
 | The fox | 1 | Half your money back if you tap **SHOO!** within 2.5 seconds |
 | Carmelo | 2 | He sits on the middle reel in the next game and counts as anything |
 | The rotten egg, or another fruit | The rest | Nothing |
+
+**Two equal reels** pay a tenth of the price, except for feathers.
+
+**Quick games** wait on the six fields marked with **?**. The marks change with every spin, and about every third game
+stops on one. The games take about ten seconds and pay a little every time:
+
+| Quick game | What you do | You get |
+| --- | --- | --- |
+| **Whack the fox** | Tap **1** to **4** when the fox looks out of a hole. Hitting Carmelo costs a fox | 0.1× for every two foxes, up to 0.5× |
+| **Chicken race** | Bet on one of four hens within four seconds, then **CHEER!** Cheering is loud and changes nothing | 0.8×, 0.3× or 0.1× |
+| **Where is Carmelo?** | Follow his bucket while six pairs change places, then tap its number | 0.5×, or 0.1× for a wrong one |
+| **Cross the road** | Tap **HOP!** for each of five lanes. A car ends the walk, but not Carmelo | 0.1× to 0.8× |
+
+**Surprises** interrupt every other spin: a power cut, a UFO, a disco, flying eggs or Carmelo’s mother. They never change
+a result, and the reels stay readable while you choose what to hold.
 
 Three equal reels start something bigger. The prizes are multiples of the price you paid for the spin.
 
 | Three | What happens | What you do |
 | --- | --- | --- |
 | Pans | **Fry the Chicken**, over the real fire | The prize grows from 1× to 20×. He never burns below 1.8×, and he smokes for two seconds first: take him out! If he burns, 0.5× is left |
-| Slingshots | **Throw the Chicken** | Pull back on the phone and let go, twice. Mind the wind. The church tower pays 2.6×, the window before it nothing |
+| Slingshots | **Throw the Chicken** | Pull back on the phone and let go, twice. Mind the wind. The church tower pays 2×, the window before it nothing |
 | Eggs | **Lay THE GOLDEN EGG** | Tap **PUSH!** and keep the pressure in the green zone. All phones can help |
 | Hens | **CHICKEN OVERRUN** | Five free spins while 200 chickens lose their heads and lay eggs everywhere. Tap **CLUCK!** for more points. A million points are CHF 1.00 |
 | Corn cobs | Carmelo eats them | You get 1.5× |
@@ -392,17 +407,18 @@ fire, the flames then burn golden for a while if there is wood.
 
 **The egg basket** at the bottom right fills up while you play. Every game adds an egg, and the rotten egg adds three.
 With 40 eggs, after a little under 40 games, **EGG PANIC** starts: your own eggs rain down again, and Carmelo has to
-catch them. Tap **1** to **4** to send him to a lane. Every egg is worth a tenth of the average price you paid while
+catch them. Tap **1** to **4** to send him to a lane. Two eggs are worth a tenth of the average price you paid while
 collecting. Golden eggs count five times, and a rotten one costs three. The basket survives a restart.
 
-On average the machine pays back about 84% of the money played. Good holding, aiming, pushing and catching raise that to
-about 91%, and careless play lowers it to about 68%. Three equal reels start a party game about every 14 games.
+On average the machine pays back about 85% of the money played. Perfect play raises that to about 93%, and careless play
+lowers it to about 69%. Almost 80% of all games pay something, mostly a little. Three equal reels start a party game about
+every 13 games.
 
 The credit is shared by everyone who is paired, and it survives a restart. If a game is interrupted, its prize or the
-average prize of the party game is added. The machine can hold up to CHF 10’000. The money isn't real: it can't be paid in
+average prize of the quick or party game is added. The machine can hold up to CHF 10’000. The money isn't real: it can't be paid in
 or out. **Add money** also shows the totals and can set the credit to zero.
 
-While the machine is open, the fire waits as it does for a video. Music continues, and gets quieter during a party game.
+While the machine is open, the fire waits as it does for a video. Music continues, and gets quieter during a game.
 **Back to the fire** closes the machine, and so do five minutes without input. Starting a video closes it too. During a
 video, close the video first.
 
@@ -412,10 +428,10 @@ With a keyboard on the fireplace computer:
 | --- | --- |
 | **1**–**5** | Pick or remove lemon, grapes, melon, strawberry or bell |
 | **1**–**3** | While the reels wait: hold or release a reel |
-| **1**–**4** | In the egg panic: run to a lane. **←** and **→** work too |
+| **1**–**4** | In the egg panic and the quick games: run to a lane, hit, bet or lift a bucket. **←** and **→** also run and bet |
 | **←** or **→** | Lower or raise the stake, or change the angle of the slingshot |
 | **↑** or **↓** | Change the force of the slingshot |
-| **Space** | Spin, shoo, take him out, throw, push or cluck |
+| **Space** | Spin, shoo, take him out, throw, push, cluck, cheer or hop |
 | **S** | Return to the fire |
 
 The credit, the pot and the egg basket are saved in `~/.fireplace/slot.tsv`.

@@ -14,7 +14,8 @@ using Time=std::chrono::steady_clock::time_point;
 enum Id {
     TickA, TickB, TickC, Whirr, Clack, Win, Cherry, Munch, Trombone, Sniff, Siren, Slam, Spa, Sizzle, Rise, Heart, Foomp,
     Ding, March, Stretch, Twang, Fall, Splat, Rustle, Squelch, Boing, Crash, Church, Plane, Drums, Strain, Pop, Plop,
-    Choir, Fanfare, Alarm, Frenzy, Scramble, Bok, BokBok, Boook, Cluck, Cackle, Panic, Crowd, Crow, Chatter, Count
+    Choir, Fanfare, Alarm, Frenzy, Scramble,
+    Gallop, Shuffle, Traffic, Honk, Bonk, Whoosh, Ufo, PowerDown, Bok, BokBok, Boook, Cluck, Cackle, Panic, Crowd, Crow, Chatter, Count
 };
 // Everything in one group can be stopped together. Loops always need that.
 enum Group { Free, Reels, Tease, Tune, Scene };

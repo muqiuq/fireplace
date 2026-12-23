@@ -2160,9 +2160,15 @@ function francs(rappen) {
 // What the big button does in each phase. It never moves, only its words change.
 const slotActions = {
   fox:['shoo','SHOO!','Chase the fox away'], fry:['take','TAKE HIM OUT!','Before he burns'], push:['push','PUSH!','Everybody! Stay in the green'],
-  overrun:['push','CLUCK!','Everybody! Clucking makes points'], aim:['throw','THROW!','Pull the sling back first']
+  overrun:['push','CLUCK!','Everybody! Clucking makes points'], aim:['throw','THROW!','Pull the sling back first'],
+  road:['hop','HOP!','One hop, one lane'], race:['push','CHEER!','She can hear you']
 };
 const slotPictures = {fry:'pan',throw:'slingshot',egg:'egg',overrun:'hen',basket:'basket'};
+const quickPictures = {whack:'fox',race:'hen',buckets:'basket',road:'carmelo'};
+// Four big numbers for everything that happens in four lanes
+const laneTexts = {catch:['Run to the falling eggs!','Tap a number to run there'],whack:['Where is the fox?','Tap a number to hit'],
+  race:['Which hen wins?','Tap a number to bet'],buckets:['Where is Carmelo?','Tap a number to look']};
+const choosesLane = s => s?.phase==='catch' || !!s?.picking;
 // The last taps of one phase must not start something in the next one.
 const slotGuard = {idle:1200,fry:700,aim:700};
 let slotPhase = 'idle', slotReady = 0, slotReadyTimer = 0, shownPoints = 0;
@@ -2171,10 +2177,10 @@ function drawMain() {
   if (!s) return;
   const count = s.fruits.length, cost = s.game*s.stake*count, wait = slotReady-performance.now();
   let action = slotActions[s.phase], label = 'Watch the fireplace!', hint = '';
-  if (s.phase==='fox' && s.shooed) action = null;
+  if ((s.phase==='fox' && s.shooed) || s.picking || (s.phase==='road' && s.step>5)) action = null;
   if (action) [,label,hint] = action;
   else if (s.phase==='idle') label = !count ? 'Pick a fruit' : s.credit>=cost ? 'SPIN' : 'Add money to play';
-  else if (s.phase==='catch') label = 'Tap a number to run there';
+  else if (choosesLane(s)) label = laneTexts[s.phase][1];
   else if (s.choosing) label = 'Tap a wheel to keep it';
   if (label==='SPIN') { action = ['spin']; hint = francs(cost); }
   clearTimeout(slotReadyTimer);
@@ -2186,7 +2192,8 @@ function drawMain() {
 function drawShow() {
   const s = slot, show = $('slotShow');
   if (!s) return;
-  let big = '', small = '', picture = s.phase==='fox' ? 'fox' : slotPictures[s.party] || 'carmelo';
+  let big = '', small = '', quick = ['ready','whack','race','buckets','road','treat'].includes(s.phase);
+  let picture = s.phase==='fox' ? 'fox' : quick ? quickPictures[s.mini] : slotPictures[s.party] || 'carmelo';
   if (s.phase==='fry') {
     // Both numbers climb smoothly between two answers from the fireplace.
     const tenths = Math.floor(10*Math.min(20,Math.exp(.15*(s.at+performance.now()-slotAt)/1000)));
@@ -2197,6 +2204,9 @@ function drawShow() {
     big = String(shownPoints).replace(/\B(?=(\d{3})+$)/g,'’');
     small = 'points · 1 million = CHF 1.00';
   } else if (s.phase==='push') picture = '';
+  else if (s.phase==='race') { big = 'Number '+(s.lane+1); small = 'That’s your hen'; }
+  else if (s.phase==='road') { big = Math.max(0,s.step-1)+' / 5'; small = 'lanes'; }
+  else if (s.phase==='treat') big = '+ '+francs(s.treat);
   show.classList.toggle('danger',s.phase==='fry' && s.smoking);
   show.children[0].className = 'picture '+picture;
   show.children[0].hidden = !picture;
@@ -2226,8 +2236,8 @@ function updateSlot(s) {
   $('slotOpen').textContent = video?.active ? 'Close the video to play' : 'Play on the fireplace';
   $('slotPanel').hidden = !s.open;
   if ($('slotSay').textContent!==s.message) $('slotSay').textContent = s.message;
-  $('slotSay').classList.toggle('won',s.phase==='prize' || !!s.result?.payout);
-  const pane = {idle:'slotBet',spin:'slotReels',show:'slotReels',aim:'slotAim',catch:'slotLanes'}[s.phase] || 'slotShow';
+  $('slotSay').classList.toggle('won',s.phase==='prize' || s.phase==='treat' || !!s.result?.payout);
+  const pane = {idle:'slotBet',spin:'slotReels',show:'slotReels',aim:'slotAim'}[s.phase] || (choosesLane(s) ? 'slotLanes' : 'slotShow');
   for (const e of $('slotStage').children) e.classList.toggle('on',e.id===pane);
   for (const b of $('slotFruits').children) {
     const on = s.fruits.includes(b.dataset.fruit);
@@ -2244,7 +2254,8 @@ function updateSlot(s) {
     b.setAttribute('aria-label',(r.symbol || 'turning')+(r.held ? ', held' : ''));
     b.disabled = !s.choosing || locked;
   });
-  [...$('slotLanes').querySelectorAll('button')].forEach((b,i) => b.setAttribute('aria-pressed',i===s.lane));
+  if (choosesLane(s)) $('slotLanes').firstElementChild.textContent = laneTexts[s.phase][0];
+  [...$('slotLanes').querySelectorAll('button')].forEach((b,i) => b.setAttribute('aria-pressed',i===s.lane && s.phase!=='whack'));
   drawMain();
   drawShow();
   if (aiming) {
@@ -2329,6 +2340,21 @@ async function sendPushes() {
   pushes = 0;
   pushing = false;
 }
+// Hits and hops count one by one, as fast as the fireplace answers.
+const taps = [];
+let tapping = false;
+async function sendTap(data) {
+  if (taps.length<3) taps.push([slot.phase,data]);
+  navigator.vibrate?.(15);
+  if (tapping) return;
+  tapping = true;
+  while (taps.length) {
+    const [phase,next] = taps.shift();
+    if (slot?.phase===phase) try { await request('slot',next,late); } catch {}
+  }
+  tapping = false;
+  if (slot?.open) { clearTimeout(slotTimer); pollSlot(); }
+}
 // React when the finger touches the button, not when it leaves.
 function slotTouch(button,act) {
   button.onpointerdown = event => { if (event.button===0 && !button.disabled) act(); };
@@ -2341,6 +2367,7 @@ function slotAct() {
     navigator.vibrate?.(15);
     sendPushes();
   } else if (action==='throw') throwChicken();
+  else if (action==='hop') sendTap({action});
   else if (action) {
     $('slotMain').disabled = true;
     slotCommand({action},late);
@@ -2360,14 +2387,18 @@ async function runLane(lane) {
   runTo = lane;
   if (running) return;
   running = true;
-  while (runTo>=0 && slot?.phase==='catch') {
+  while (runTo>=0 && (slot?.phase==='catch' || slot?.phase==='race')) {
     const next = runTo;
     runTo = -1;
     try { await request('slot',{action:'move',lane:next},late); } catch {}
   }
   running = false;
 }
-[...$('slotLanes').querySelectorAll('button')].forEach((b,i) => slotTouch(b,() => { if (slot?.phase==='catch') runLane(i); }));
+[...$('slotLanes').querySelectorAll('button')].forEach((b,i) => slotTouch(b,() => {
+  if (!choosesLane(slot)) return;
+  if (slot.phase==='catch' || slot.phase==='race') runLane(i);
+  else sendTap({action:'move',lane:i});
+}));
 
 // The slingshot. Pull anywhere on the picture: the way back is the way he flies.
 const sling = {power:60,angle:45,pulling:false,sent:0};

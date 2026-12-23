@@ -60,7 +60,9 @@ struct Options {
 
 constexpr const char* scenes[]={"idle","spin","hold","win","lose","feathers","wild","fox","shoo","show","intro","fry","crisp",
     "taken","burnt","aim","flight","land","push","pop","hatch","fried","boiled","easter","golden",
-    "smoke","basket","full","hens","overrun","stampede","finale","points","rain","eggs"};
+    "smoke","basket","full","hens","overrun","stampede","finale","points","rain","eggs",
+    "pair","mark","ready","whack","race","finish","buckets","found","road","crossed","honk",
+    "blackout","ufo","giant","parade","parachute","disco","splats","quake"};
 
 void help() {
     std::cout << R"(Usage: fireplace [options]
@@ -79,7 +81,9 @@ void help() {
                         spin, hold, win, lose, feathers, wild, fox, shoo, show, intro,
                         fry, crisp, taken, burnt, aim, flight, land, push, pop, hatch,
                         fried, boiled, easter, golden, smoke, basket, full, hens,
-                        overrun, stampede, finale, points, rain or eggs
+                        overrun, stampede, finale, points, rain, eggs, pair, mark,
+                        ready, whack, race, finish, buckets, found, road, crossed, honk,
+                        blackout, ufo, giant, parade, parachute, disco, splats or quake
   --frames N            Exit after N frames and print performance
   --snapshot FILE.png   Render offscreen at window size and save the last frame
   --version             Print the app version and exit
@@ -87,7 +91,7 @@ void help() {
 Keys: W show remote URL, F fullscreen, Space pause, Up/Down heat, 1-5 flame colors,
       C clean up colors, V close video, S slot machine, R reload shader, Q/Esc quit
 Slot machine: 1-5 fruits, Left/Right stake, Space spin, 1-3 hold, S close.
-      In its party games, Space acts and the arrows aim
+      In its games, Space acts, the arrows aim and 1-4 hit or choose
 )";
 }
 
@@ -261,6 +265,54 @@ void prepareSlot(std::optional<SlotMachine>& slot,const Options& options,const i
         if (scene=="shoo") {
             wait(1.2);
             slot->shoo();
+        }
+        return;
+    }
+    // Quick games and the nonsense during a spin
+    constexpr const char* odd[]={"blackout","ufo","giant","parade","parachute","disco","splats","quake"};
+    if (auto found=std::find(std::begin(odd),std::end(odd),scene); found!=std::end(odd)) {
+        script->numbers={1,egg,pan,egg,0,6,4,0,31,8+int(found-std::begin(odd))};
+        slot->spin(1|16,2);
+        return;
+    }
+    if (scene=="pair") {
+        spin(13,egg,pan,egg);
+        wait(6.5);
+        return;
+    }
+    constexpr const char* quick[]={"mark","ready","whack","race","finish","buckets","found","road","crossed","honk"};
+    if (std::find(std::begin(quick),std::end(quick),scene)!=std::end(quick)) {
+        auto start=[&](int kind) {
+            int light=slot->view()->light;
+            script->numbers={(33-light)%20,feather,egg,pan,0,1,3,19,31,0,kind};
+            slot->spin(1|16,2);
+            wait(6.5);
+        };
+        bool road=scene=="road" || scene=="crossed" || scene=="honk";
+        start(scene=="race" || scene=="finish" || road ? 1 : scene=="buckets" || scene=="found" ? 2 : 0);
+        if (road) { wait(20); wait(20); start(1); }         // Never the first game
+        if (scene=="mark") return;
+        if (scene=="ready") { wait(1); return; }
+        if (scene=="whack") script->numbers={1,1, 0,0, 0,1, 1,1, 2,1, 0,1, 1,0, 1,1, 0,1};
+        else if (road) for (int i=0; i<SlotMachine::roads; ++i) script->numbers.push_back(int(1000*std::fmod((1.15+.3*i)/SlotMachine::roadPeriod[i]+1.5,1.)));
+        else script->numbers={2,1,0,1,2,0,1,1,2,0,3,1,2};
+        wait(3.4);
+        if (scene=="whack") {
+            wait(.95); slot->move(1);
+            wait(.8); slot->move(2);
+            wait(.8); slot->move(3);
+        } else if (scene=="race") { wait(1); slot->move(2); wait(5); }
+        else if (scene=="finish") { slot->move(1); wait(12); }
+        else if (scene=="buckets") wait(3);
+        else if (scene=="found") {
+            wait(5.4);
+            auto v=*slot->view();
+            for (int i=0; i<4; ++i) if (i==2) slot->move(int(std::lround(v.bucket[size_t(i)])));
+        } else {
+            wait(1);
+            for (int i=0; i<(scene=="crossed" ? 6 : 3); ++i) { slot->hop(); wait(.3); }
+            if (scene=="crossed") wait(.6);
+            if (scene=="honk") wait(1.3);
         }
         return;
     }

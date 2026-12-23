@@ -109,7 +109,7 @@ smoke: $(PROGRAM)
 	$(TEST_ENV) $(PROGRAM) --snapshot $(OUT)/scaled.png --size 1280x720 --max-width 960 --frames 30
 	$(TEST_ENV) $(PROGRAM) --snapshot $(OUT)/colors.png --size 1434x600 --frames 240 \
 	    --chemical copper:2 --chemical strontium:2 --chemical boron
-	for scene in hold win crisp land golden basket stampede points rain; do \
+	for scene in hold win crisp land golden basket stampede points rain whack finish buckets crossed disco; do \
 	    $(TEST_ENV) $(PROGRAM) --snapshot $(OUT)/slot-$$scene.png --size 1280x720 --fps 10 --frames 12 --slot $$scene || exit 1; done
 sanitize:
 	$(MAKE) CONFIG=sanitize test smoke

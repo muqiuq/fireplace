@@ -2,8 +2,12 @@
 
 Status: **steps 1 to 4 and the fox are implemented in Fireplace 1.1.20** · 2026-12-23 · Internal planning document (not packaged)
 
-Still open: Chicken Road, party mode, your own recorded shouts, and the bandage, wool jumper, costumes, hen visits and
-"union" sign from section 5. What differs from the idea:
+In 1.1.22: four quick games, small prizes for pairs, and surprises during spins. Chicken Road became one of the quick
+games, without doubling anything. Fruit pays 2.5×, the other prizes shrank a little, and the measured payback is 92.7%
+perfect, 84.9% typical and 68.8% careless.
+
+Still open: party mode, your own recorded shouts, and the bandage, wool jumper, costumes, hen visits and
+"union" sign from section 5. What differed from the idea in 1.1.20:
 
 - You have 2.5 seconds instead of two to shoo the fox, because a tap needs time to arrive.
 - The chicken recordings are public domain rather than CC0. See [artwork.md](artwork.md).

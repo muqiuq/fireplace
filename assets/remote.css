@@ -566,6 +566,7 @@ dialog.wide { width:min(760px,96vw) }
 #slotStakes { display:grid; grid-template-columns:repeat(3,1fr); gap:9px }
 #slotStakes button { height:46px; border:1px solid #473830; border-radius:12px; background:linear-gradient(#110e0b,#291e18); color:#e3d6cf; font-size:17px }
 #slotFruits [aria-pressed=true],#slotStakes [aria-pressed=true] { border-color:var(--gold); color:var(--gold); box-shadow:inset 0 0 0 1px var(--gold); background:linear-gradient(#1e140d,#4a2d1a) }
+#slot button { -webkit-tap-highlight-color:transparent }
 #slot button:disabled { cursor:default }
 #slotSay { display:grid; place-content:center; height:52px; margin-bottom:10px; overflow:hidden; text-align:center; font-size:18px; line-height:1.3; font-weight:600; text-wrap:balance; color:#f3e2d4 }
 #slotSay.won { color:var(--gold) }
@@ -584,6 +585,7 @@ dialog.wide { width:min(760px,96vw) }
 #slotLanes span { grid-column:1/-1; text-align:center }
 #slotLanes button { height:210px; border:1px solid #473830; border-radius:16px; background:linear-gradient(#110e0b,#291e18); color:#e3d6cf; font-size:40px; font-weight:700; touch-action:manipulation; user-select:none; -webkit-user-select:none }
 #slotLanes [aria-pressed=true] { border-color:var(--gold); color:var(--gold); box-shadow:inset 0 0 0 2px var(--gold); background:linear-gradient(#1e140d,#4a2d1a) }
+#slotLanes button:active { border-color:var(--gold); background:#6b3f1f; transform:scale(.96) }
 #slotShow { display:grid; justify-items:center; gap:10px; text-align:center; font-variant-numeric:tabular-nums }
 #slotShow .picture { width:104px; height:104px }
 #slotShow strong { font-size:46px; line-height:1.1; color:var(--gold) }

@@ -664,12 +664,12 @@ int main(int argc, char**) {
           post("slot","action=move&lane=3")->status==409 && post("slot","action=push&taps=2")->status==409 && post("slot","action=shoo")->status==409 &&
           post("slot","action=take")->status==409 && post("slot","action=throw&power=50&angle=45")->status==409,"actions need their game");
     slotSeconds+=7;
-    check(game(R"("phase":"show")") && game(R"("credit":1200,)") && post("slot","action=reset")->status==409,"win and a party game");
+    check(game(R"("phase":"show")") && game(R"("credit":1100,)") && post("slot","action=reset")->status==409,"win and a party game");
     slotSeconds+=5;
     check(game(R"("phase":"push")") && post("slot","action=push&taps=7")->status==204 && game(R"("pressure":70,)"),"push");
     slotSeconds+=40;
     // Everything lands on the smallest number, so it is the golden egg: 10 times CHF 4 and the pot.
-    check(game(R"("credit":5208,)") && game(R"("pot":0,)") && game(R"("egg":"golden","payout":4608})"),"the golden egg");
+    check(game(R"("credit":5108,)") && game(R"("pot":0,)") && game(R"("egg":"golden","payout":4508})"),"the golden egg");
     slotRandom=3;
     check(post("slot","action=spin&fruits=lemon&stake=1")->status==204,"spin");
     slotSeconds+=14;
@@ -680,6 +680,23 @@ int main(int argc, char**) {
     slotSeconds+=16;
     check(game(R"("phase":"overrun")") && game(R"("eggs":3,"basket":40,)") && game(R"("party":"overrun")") &&
           post("slot","action=push&taps=3")->status==204 && !game(R"("points":0,)"),"chicken overrun");
+    slotSeconds+=60;
+    // Everything on the largest number: a marked field, a surprise and the road.
+    slotRandom=1000000;
+    check(post("slot","action=hop")->status==409 && post("slot","action=spin&fruits=lemon&stake=1")->status==204 && game(R"("mini":"none")"),"spin for a quick game");
+    slotSeconds+=7;
+    check(game(R"("phase":"ready")") && game(R"("mini":"buckets","picking":0,)"),"quick game");
+    slotSeconds+=9;
+    check(game(R"("phase":"buckets")") && game(R"("mini":"buckets","picking":1,)") && post("slot","action=move&lane=0")->status==204 &&
+          game(R"("phase":"treat")") && !game(R"("treat":0,)"),"a bucket");
+    slotSeconds+=60;
+    slotRandom=19;
+    check(post("slot","action=spin&fruits=lemon&stake=1")->status==204,"spin for the next quick game");
+    slotSeconds+=11;
+    check(game(R"("phase":"race")") && game(R"("picking":1,)") && post("slot","action=move&lane=3")->status==204 && game(R"("lane":3,)") &&
+          post("slot","action=hop")->status==409,"bet on a hen");
+    slotSeconds+=4;
+    check(game(R"("picking":0,)") && post("slot","action=push&taps=5")->status==204 && post("slot","action=move&lane=1")->status==409,"cheer");
     slotSeconds+=60;
     check(post("slot","action=reset")->status==204 && post("slot","action=spin&fruits=lemon&stake=1")->status==402,"no money");
     check(setting("slotVolume",101)==400 && setting("slotVolume",33)==204 && shows(R"("stake":1,"volume":33,)"),"slot volume");

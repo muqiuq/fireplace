@@ -52,6 +52,8 @@ Listen to the coals crackle, put on a song, or hide a message in the flames.
   Add play money, hold the reels, and try to **Fry the Chicken**, **Throw the Chicken** or **Lay THE GOLDEN EGG**.
 - **Three hens call their friends.** In the **CHICKEN OVERRUN**, 200 chickens lose their heads during five free spins, and
   millions of points turn into a few francs. A full egg basket ends in **EGG PANIC**.
+- **Something always happens.** Whack the fox, bet on a hen, find Carmelo under the buckets or help him cross the road.
+  Now and then, somebody turns off the light.
 - **Your timing, aim and thumbs count.** Pushing works best when the whole room helps.
 
 ### 💌 Secret messages

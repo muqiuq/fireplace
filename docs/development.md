@@ -161,7 +161,8 @@ build/release/fireplace --snapshot throw.png --size 1280x720 --fps 10 --frames 1
 ```
 
 `--help` lists the scenes. `tests/test_slot.cpp` plays whole evenings through the machine with four kinds of players and
-checks the payback. Run it after changing any prize or probability.
+checks the payback. Run it after changing any prize or probability. `build/release/test_slot payback` runs only this part and
+prints what each kind of game pays back.
 
 ## Restart and pointer
 

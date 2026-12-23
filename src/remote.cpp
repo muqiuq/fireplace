@@ -831,6 +831,8 @@ struct Remote::Impl {
             res.status=action=="aim" ? slot->aim(power,angle) : slot->launch(power,angle);
         } else if (action=="push") {
             res.status=slot->push(number(req,"taps",1,20));
+        } else if (action=="hop") {
+            res.status=slot->hop();
         } else if (action=="move") {
             res.status=slot->move(number(req,"lane",0,SlotMachine::lanes-1));
         } else res.status=400;
