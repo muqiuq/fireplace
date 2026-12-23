@@ -3,6 +3,7 @@
 #include "library.hpp"
 #include "music.hpp"
 #include "pairings.hpp"
+#include "process.hpp"
 #include "screen.hpp"
 #include "slot.hpp"
 #include "text.hpp"
@@ -24,12 +25,15 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <mutex>
 #include <sstream>
 #include <thread>
+
+extern char** environ;
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -129,6 +133,27 @@ std::string buttonToken(const std::filesystem::path& file,bool create=false,bool
     return {};
 }
 
+// An update replaces the file, so another inode, size or time means another build.
+std::string fingerprint(const std::filesystem::path& path) {
+    struct stat info{};
+    if (path.empty() || stat(path.c_str(),&info)!=0) return {};
+    return std::to_string(info.st_ino)+' '+std::to_string(info.st_size)+' '+std::to_string(info.st_mtime);
+}
+
+// Ask the installed program for its version. This also proves that it starts.
+std::string installedVersion(const std::filesystem::path& path) {
+    ProcessOptions run;
+    run.argv={path.string(),"--version"};
+    for (char** item=environ; *item; ++item) run.environment.push_back(*item);
+    run.timeout=std::chrono::seconds(4);
+    std::string version;
+    auto result=runProcess(run,[&](const std::string& line) {
+        if (line.rfind("Fireplace ",0)==0) version=line.substr(10);
+    });
+    bool plain=!version.empty() && version.size()<32 && version.find_first_not_of("0123456789.")==std::string::npos;
+    return result.succeeded() && plain ? version : std::string{};
+}
+
 int number(const Request& req, const std::string& key, int low, int high) {
     auto v=req.get_param_value(key);
     int result;
@@ -210,6 +235,10 @@ struct Remote::Impl {
     VideoLibrary* videos=nullptr;
     VideoPlayer* video=nullptr;
     SlotMachine* slot=nullptr;
+    Program program;
+    std::string build;                      // The file this process was started from
+    const std::string launch=randomSecret(false).substr(0,16); // Tells phones that a new process answers
+    Clock::time_point restartAt{};
     Clock::time_point pinUntil{}, blockedUntil{}, last=Clock::now();
     // A separate on-screen code confirms a new yt-dlp source. It never pairs a browser.
     std::string code;
@@ -393,6 +422,11 @@ struct Remote::Impl {
         if (music) out<<",\"music\":"<<music->status();
         if (video) out<<",\"video\":"<<video->status();
         if (slot) out<<",\"slot\":"<<slot->status();
+        if (!program.path.empty()) {
+            auto now=fingerprint(program.path);
+            out<<",\"app\":{\"version\":\""<<program.version<<"\",\"launch\":\""<<launch
+               <<"\",\"updated\":"<<(!now.empty() && now!=build)<<'}';
+        }
         if (ytdlp) out<<",\"ytdlp\":{\"revision\":"<<ytdlp->revision()<<'}';
         if (!viewer) {
             // Keep the original status response free of message text.
@@ -657,6 +691,22 @@ struct Remote::Impl {
             return;
         } else { res.status=404; return; }
         res.status=204;
+    }
+
+    void restart(const Request& req,Response& res) {
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            auto now=Clock::now();
+            expire(now);
+            if (!authenticate(req,res,now).owner) { res.status=401; return; }
+            if (program.path.empty()) { res.status=503; return; }
+        }
+        // Keep the running fire if the installed program is missing or broken.
+        auto version=installedVersion(program.path);
+        if (version.empty()) { res.status=500; return; }
+        json(res,"{\"version\":\""+version+"\"}");
+        std::lock_guard<std::mutex> guard(lock);
+        if (restartAt==Clock::time_point{}) restartAt=Clock::now()+400ms; // Time for this answer to leave
     }
 
     // Library, playlist, download and yt-dlp routes read files or wait for
@@ -945,6 +995,7 @@ struct Remote::Impl {
         auto handle=[this](const Request& req,Response& res){api(req,res);};
         server.Get("/api/state",handle);
         server.Get("/api/messages",handle);
+        server.Post("/api/restart",[this](const Request& req,Response& res){restart(req,res);});
         server.Post("/api/(pin|login|logout|settings|message|manage|clear|screen|button|add-log|chemicals)",handle);
         auto media=[this](const Request& req,Response& res){this->media(req,res);};
         server.Get("/api/(library|download|videos|slot|ytdlp|ytdlp/log)",media);
@@ -984,7 +1035,7 @@ struct Remote::Impl {
 Remote::Remote(const std::string& assets,int port,float heat,bool loopback,Music* music,
                ScreenPower* screen,const std::filesystem::path& home,const Autostart* autostart,
                Library* library,Ytdlp* ytdlp,VideoLibrary* videos,VideoPlayer* video,
-               SlotMachine* slot)
+               SlotMachine* slot,Program program)
                : impl(new Impl(home)) {
     impl->library=library;
     impl->ytdlp=ytdlp;
@@ -994,11 +1045,17 @@ Remote::Remote(const std::string& assets,int port,float heat,bool loopback,Music
     impl->screen=screen;
     impl->autostart=autostart;
     impl->music=music;
+    impl->build=fingerprint(program.path);
+    impl->program=std::move(program);
     impl->display.heat=int(std::round(heat*100));
     if (port) impl->serve(assets,port,loopback);
 }
 Remote::~Remote()=default;
 std::string Remote::address() const { return impl->url; }
+bool Remote::restarting() const {
+    std::lock_guard<std::mutex> guard(impl->lock);
+    return impl->restartAt!=Clock::time_point{} && Clock::now()>=impl->restartAt;
+}
 DisplayState Remote::state() {
     std::lock_guard<std::mutex> guard(impl->lock);
     auto now=Clock::now();

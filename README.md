@@ -102,6 +102,8 @@ from the folder containing the package.
 sudo apt install ./fireplace-arm64.deb
 ```
 
+To update a running fireplace, install the new package and tap [Restart](docs/features.md#restart-and-update) in the web remote.
+
 Launch **Fireplace** from the applications menu. It opens fullscreen on the Pi.
 
 - [Build directly on the Pi](docs/development.md#build-on-the-pi) or [run the portable archive](docs/development.md#portable-archive).

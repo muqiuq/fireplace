@@ -13,15 +13,22 @@
 #include <SDL.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <csignal>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <fcntl.h>
 #include <pwd.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -154,6 +161,16 @@ Options parse(int argc, char** argv) {
     return o;
 }
 
+// A TV needs no pointer. The Pi hides it over a window as well.
+void showPointer(bool fullscreen) {
+#ifdef __linux__
+    static const bool pi=desktop::raspberryPi();
+#else
+    constexpr bool pi=false;
+#endif
+    SDL_ShowCursor(fullscreen || pi ? SDL_DISABLE : SDL_ENABLE);
+}
+
 struct Platform {
     SDL_Window* window = nullptr;
     SDL_GLContext context = nullptr;
@@ -184,7 +201,7 @@ struct Platform {
         context = SDL_GL_CreateContext(window);
         if (!context) throw std::runtime_error(SDL_GetError());
         SDL_GL_SetSwapInterval(options.output.empty() ? 1 : 0);
-        SDL_ShowCursor(options.fullscreen ? SDL_DISABLE : SDL_ENABLE);
+        showPointer(options.fullscreen);
         if (options.output.empty()) SDL_DisableScreenSaver();
     }
 };
@@ -330,7 +347,42 @@ std::filesystem::path dataDirectory() {
     return std::filesystem::path(home)/".fireplace";
 }
 
-void run(Options options) {
+// Where this program lives. Ask early: Linux forgets it once an update replaces the file.
+std::filesystem::path programPath() {
+    std::error_code error;
+#ifdef __APPLE__
+    char path[4096];
+    uint32_t size=sizeof path;
+    if (_NSGetExecutablePath(path,&size)!=0) return {};
+    auto file=std::filesystem::canonical(path,error);
+#else
+    auto file=std::filesystem::read_symlink("/proc/self/exe",error);
+#endif
+    return error ? std::filesystem::path{} : file;
+}
+
+// Continue as the program that is installed now, with the same arguments and display mode.
+void startAgain(const std::filesystem::path& program,int argc,char** argv,bool fullscreen) {
+    std::vector<std::string> args{program.string()};
+    for (int i=1; i<argc; ++i)
+        if (std::strcmp(argv[i],"--fullscreen")!=0 && std::strcmp(argv[i],"--windowed")!=0) args.push_back(argv[i]);
+    args.push_back(fullscreen ? "--fullscreen" : "--windowed");
+    std::vector<char*> list;
+    for (auto& arg:args) list.push_back(arg.data());
+    list.push_back(nullptr);
+    // Libraries may have left files open or signals blocked.
+    long most=std::min(sysconf(_SC_OPEN_MAX),4096L);
+    for (int fd=3; fd<most; ++fd) if (int flags=fcntl(fd,F_GETFD); flags>=0) fcntl(fd,F_SETFD,flags|FD_CLOEXEC);
+    sigset_t none;
+    sigemptyset(&none);
+    sigprocmask(SIG_SETMASK,&none,nullptr);
+    std::cout<<std::flush;
+    execv(program.c_str(),list.data());
+    throw std::runtime_error("Can't start "+program.string()+": "+std::strerror(errno));
+}
+
+// Returns true to start the installed program again.
+bool run(Options& options,const std::filesystem::path& program) {
 #ifdef __linux__
     desktop::initThreads();
 #endif
@@ -387,14 +439,13 @@ void run(Options options) {
         std::filesystem::path config;
         if (auto xdg=std::getenv("XDG_CONFIG_HOME")) config=xdg;
         if (!config.is_absolute()) config=home.parent_path()/".config";
-        std::error_code error;
-        auto executable=std::filesystem::read_symlink("/proc/self/exe",error);
-        autostart.emplace(config,executable,options.port,options.loopback);
+        autostart.emplace(config,program,options.port,options.loopback);
     }
 #endif
     Remote remote(assets,snapshot ? 0 : options.port,fire.heat(),options.loopback,music,screen.get(),home,
                   autostart ? &*autostart : nullptr,library ? &*library : nullptr,ytdlp ? &*ytdlp : nullptr,
-                  videos ? &*videos : nullptr,video ? &*video : nullptr,slot ? &*slot : nullptr);
+                  videos ? &*videos : nullptr,video ? &*video : nullptr,slot ? &*slot : nullptr,
+                  {program,FIREPLACE_VERSION});
     SDL_Rect windowed{SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,options.width,options.height};
     // A Pi may start fullscreen on a panel smaller than the default window.
     SDL_Rect bounds{};
@@ -404,6 +455,24 @@ void run(Options options) {
         windowed.w=int(windowed.w*scale);
         windowed.h=int(windowed.h*scale);
     }
+    // The pointer disappears only after a move. Nobody may ever touch the mouse, so
+    // move it when the window is new, changes or comes back from standby.
+    using Steady=std::chrono::steady_clock;
+    int nudges=0;
+    Steady::time_point nudgeAt{};
+    auto settle=[&] {
+        nudges=3;
+        nudgeAt=Steady::now()+std::chrono::milliseconds(500);
+    };
+    if (!snapshot) settle();
+    auto hidePointer=[&] {
+        if (!nudges || Steady::now()<nudgeAt) return;
+        --nudges;
+        nudgeAt=Steady::now()+std::chrono::seconds(3);
+#ifdef __linux__
+        if (SDL_ShowCursor(SDL_QUERY)==SDL_DISABLE) desktop::nudgePointer();
+#endif
+    };
     auto syncWindow=[&] {
         bool actual=SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN;
         bool desired=remote.syncWindow(actual,audio && audio->available(),
@@ -423,8 +492,9 @@ void run(Options options) {
             actual=SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN;
         }
         if (actual!=options.fullscreen) {
-            SDL_ShowCursor(actual ? SDL_DISABLE : SDL_ENABLE);
+            showPointer(actual);
             options.fullscreen=actual;
+            settle();
         }
     };
     syncWindow();
@@ -442,7 +512,7 @@ void run(Options options) {
     for (;;) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
-            if (event.type==SDL_QUIT) return;
+            if (event.type==SDL_QUIT) return false;
             if (event.type!=SDL_KEYDOWN) continue;
             auto key=event.key.keysym.sym;
             if (event.key.repeat && key!=SDLK_UP && key!=SDLK_DOWN && key!=SDLK_LEFT && key!=SDLK_RIGHT)
@@ -450,7 +520,7 @@ void run(Options options) {
             using Press=SlotMachine::Key;
             bool playing=slot && slot->active();
             switch (key) {
-            case SDLK_ESCAPE: case SDLK_q: return;
+            case SDLK_ESCAPE: case SDLK_q: return false;
             case SDLK_f: case SDLK_F11: remote.toggleFullscreen(); break;
             case SDLK_w:
                 if (screen && screen->asleep()) screen->power(true);
@@ -484,6 +554,7 @@ void run(Options options) {
             default: break;
             }
         }
+        if (remote.restarting()) return true;
         syncWindow();
         auto state=remote.state();
         bool watching=video && video->active();
@@ -494,8 +565,10 @@ void run(Options options) {
         if ((screen && screen->asleep()) || width<=0 || height<=0 || (SDL_GetWindowFlags(window)&SDL_WINDOW_MINIMIZED)) {
             SDL_Delay(80);
             last = Clock::now();
+            settle();
             continue;
         }
+        hidePointer();
         auto now = Clock::now();
         double dt = std::chrono::duration<double>(now-last).count();
         last = now;
@@ -545,7 +618,7 @@ void run(Options options) {
                       << seconds << " s";
             if (!snapshot) std::cout << " (" << frames/seconds << " fps)";
             std::cout << '\n';
-            return;
+            return false;
         }
         if (!snapshot) {
             deadline += interval;
@@ -558,7 +631,9 @@ void run(Options options) {
 
 int main(int argc, char** argv) {
     try {
-        run(parse(argc,argv));
+        auto program=programPath();
+        auto options=parse(argc,argv);
+        if (run(options,program)) startAgain(program,argc,argv,options.fullscreen);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "Fireplace: " << error.what() << '\n';

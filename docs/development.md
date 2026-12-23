@@ -163,6 +163,16 @@ build/release/fireplace --snapshot throw.png --size 1280x720 --fps 10 --frames 1
 `--help` lists the scenes. `tests/test_slot.cpp` plays whole evenings through the machine with four kinds of players and
 checks the payback. Run it after changing any prize or probability.
 
+## Restart and pointer
+
+`POST /api/restart` runs the installed program with `--version` first, then `Remote::restarting()` ends the main loop.
+Everything closes in the usual order, and `startAgain()` in `src/main.cpp` replaces the process with `execv`, so the
+process ID stays. The path is read at launch, because Linux marks it as deleted once an update replaces the file.
+
+A Wayland desktop asks a window for its cursor only when the pointer enters or moves. Without a move, the desktop's own
+arrow stays on top of a new fullscreen window. `desktop::nudgePointer()` therefore moves it one step and back through the
+wlroots virtual pointer protocol after launch, after a change between window and fullscreen, and after standby.
+
 ## Versioning
 
 `VERSION` supplies the version for the executable, Mac bundle and Linux packages. Increase only its last number once

@@ -224,6 +224,38 @@ $('logout').onclick = async () => {
   finally { $('logout').disabled = false; }
 };
 
+// The program on the fireplace. A new launch means it has restarted.
+let app = null, restartUntil = 0;
+function updateApp(state) {
+  $('appPanel').hidden = !state;
+  if (!state) return;
+  if (app && app.launch!==state.launch) {
+    // Load the page that belongs to the new version, but never while somebody is typing.
+    const typing = document.querySelector('dialog[open]') || document.activeElement?.matches('input,textarea,select');
+    if (restartUntil || (app.version!==state.version && !typing)) { location.reload(); return; }
+    if (app.version!==state.version) return;
+  }
+  app = state;
+  $('appVersion').textContent = 'Fireplace '+state.version;
+  $('appUpdate').textContent = restartUntil ? 'Restarting…' : state.updated ? 'An update is installed. Restart to use it.' : '';
+  $('appPanel').classList.toggle('ready',!!state.updated);
+}
+$('restart').onclick = () => confirmAction('Restart Fireplace?',
+  'The newest installed version starts in a few seconds. Music, videos and games stop, messages disappear and the fire controls go back to their defaults.',
+  'Restart',async () => {
+    $('restart').disabled = true;
+    $('restartError').textContent = '';
+    $('appUpdate').textContent = 'Restarting…';
+    try {
+      await request('restart',{},{500:'The installed program doesn’t start, so the current one keeps running. Install it again.'});
+      restartUntil = Date.now()+45000;
+    } catch (e) {
+      $('restartError').textContent = e.message;
+      $('appUpdate').textContent = '';
+      $('restart').disabled = false;
+    }
+  });
+
 let refreshing = false;
 async function refresh() {
   if (!connection || pending || refreshing) return;
@@ -238,6 +270,7 @@ async function refresh() {
     updateBurn(state);
     updateChemistry(state);
     updateScreen(state.screen);
+    updateApp(state.app);
     $('startupPanel').hidden = state.autostart===undefined;
     $('autostart').disabled = state.autostart===null;
     $('autostart').setAttribute('aria-checked',state.autostart===1);
@@ -272,7 +305,14 @@ async function refresh() {
     updateList(state.messages);
   } catch (e) {
     $('online').classList.add('off');
-    $('online').querySelector('span').textContent = 'Offline';
+    $('online').querySelector('span').textContent = restartUntil ? 'Restarting…' : 'Offline';
+    if (restartUntil) {
+      if (Date.now()<restartUntil) return;
+      restartUntil = 0;
+      $('restart').disabled = false;
+      $('appUpdate').textContent = '';
+      $('restartError').textContent = 'Fireplace hasn’t come back. Check it at its screen.';
+    }
     if ($('controls').hidden && connection) $('pairError').textContent = e.message;
     else report(e);
   } finally { refreshing = false; }

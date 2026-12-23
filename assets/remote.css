@@ -323,6 +323,12 @@ select { font:inherit; font-size:14px; color:#ffebd6; background:#191411; border
 
 #screenPanel { border-top:1px solid var(--line); margin-top:14px; padding-top:15px }
 #startupPanel { border-top:1px solid var(--line); margin-top:14px; padding-bottom:4px }
+#appPanel { border-top:1px solid var(--line); margin-top:14px; padding-top:14px }
+#appUpdate { display:block; margin-top:2px; font-size:14px }
+#appPanel.ready #appUpdate { color:var(--gold) }
+#restart { height:42px; padding:0 18px; white-space:nowrap }
+#restart:disabled { cursor:default; opacity:.65 }
+#restart b { font-weight:inherit }
 #autostart { margin-top:5px }
 #autostart:disabled { cursor:default; opacity:.65 }
 #startupError { text-align:left; font-size:14px }

@@ -19,6 +19,12 @@ class VideoLibrary;
 class VideoPlayer;
 class SlotMachine;
 
+// The executable to start again after an update. An empty path rules that out.
+struct Program {
+    std::filesystem::path path;
+    std::string version;
+};
+
 struct DisplayState {
     Burn burn;
     Chemistry chemistry;
@@ -45,7 +51,7 @@ public:
            const std::filesystem::path& home = {},const Autostart* autostart = nullptr,
            Library* library = nullptr,Ytdlp* ytdlp = nullptr,
            VideoLibrary* videos = nullptr,VideoPlayer* video = nullptr,
-           SlotMachine* slot = nullptr);
+           SlotMachine* slot = nullptr,Program program = {});
     ~Remote();
     DisplayState state();
     void changeHeat(int delta);
@@ -56,6 +62,8 @@ public:
     void clearChemicals();
     bool syncWindow(bool fullscreen,bool audioAvailable,int quietMs=0,unsigned recoveries=0);
     std::string address() const;
+    // True once somebody has asked for a restart and received the answer.
+    bool restarting() const;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl;

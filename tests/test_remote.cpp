@@ -354,7 +354,15 @@ int main(int argc, char**) {
     auto config=std::filesystem::path(dir)/"config";
     auto launcher=config/"autostart/local.fireplace.app.desktop";
     Autostart startup(config,"/home/pi/My Fireplace/fireplace",18080,true);
-    Remote remote("assets/",18080,1.0f,true,&music,&screen,dir+"/controls",&startup,&library,&ytdlp,&videos,&video,&slot);
+    auto install=[&](const char* script) {
+        // Like a package manager: write a new file, then put it in place of the old one.
+        std::ofstream(dir+"/tools/new")<<"#!/bin/sh\n"<<script<<'\n';
+        chmod((dir+"/tools/new").c_str(),0700);
+        std::filesystem::rename(dir+"/tools/new",dir+"/tools/program");
+    };
+    install("echo Fireplace 1.1.0");
+    Remote remote("assets/",18080,1.0f,true,&music,&screen,dir+"/controls",&startup,&library,&ytdlp,&videos,&video,&slot,
+                  {dir+"/tools/program","1.1.0"});
     httplib::Client client(remote.address());
     httplib::Headers headers={{"X-Fireplace","1"}};
     auto post=[&](std::string path,std::string form="") {
@@ -385,6 +393,7 @@ int main(int argc, char**) {
           post("chemicals","action=clear")->status==401 && remote.state().chemistry.empty(),"unauthorized chemicals");
     check(post("message","text=test&effect=flames&seconds=1")->status==401,"unauthorized message");
     check(post("screen","action=power&value=0")->status==401,"screen authorization");
+    check(post("restart")->status==401 && !remote.restarting(),"restart authorization");
     for (auto action:{"list","show","rotate","revoke","export","export&create=1"})
         check(post("button",std::string("control=fire-off&action=")+action)->status==401,"private endpoint manager");
     check(post("settings","name=autostart&value=1")->status==401 && !std::filesystem::exists(config),
@@ -683,6 +692,19 @@ int main(int argc, char**) {
     check(post("video","action=play&id="+movieId)->status==204 && post("video","action=delete&id="+movieId)->status==204 &&
           !video.active() && post("video","action=delete&id="+movieId)->status==404,"delete the open video");
     check(remote.state().crackle==16 && remote.state().volume==22,"quiet startup");
+    check(shows(R"("app":{"version":"1.1.0","launch":")") && shows(R"("updated":0})"),"running version");
+    install("echo broken; exit 1");
+    check(shows(R"("updated":1})") && post("restart")->status==500,"a broken update");
+    install("echo 'Fireplace \"1\"'");
+    check(post("restart")->status==500,"an unexpected version");
+    std::filesystem::remove(dir+"/tools/program");
+    check(shows(R"("updated":0})") && post("restart")->status==500,"no program");
+    std::this_thread::sleep_for(500ms);
+    check(!remote.restarting(),"the fire goes on after a failed restart");
+    install("echo Fireplace 1.1.9");
+    auto again=post("restart");
+    check(again->status==200 && again->body==R"({"version":"1.1.9"})" && !remote.restarting(),"answer before the restart");
+    waitFor([&]{return remote.restarting();},"restart");
     auto dying=remote.state();
     dying.burn.manual=true;
     dying.burn.fuel=0.001;

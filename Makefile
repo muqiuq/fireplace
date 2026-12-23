@@ -12,7 +12,7 @@ LDLIBS += $(shell sdl2-config --libs) $(shell libpng-config --ldflags)
 ifeq ($(shell uname -s),Darwin)
     LDLIBS += -framework OpenGL -framework CoreText -framework CoreGraphics -framework CoreFoundation
 else
-    OBJECTS += $(OUT)/screen_linux.o $(OUT)/output-power.o
+    OBJECTS += $(OUT)/screen_linux.o $(OUT)/output-power.o $(OUT)/virtual-pointer.o
     CPPFLAGS += -I$(OUT) $(shell pkg-config --cflags pangocairo glib-2.0 wayland-client x11 xext) -pthread
     LDLIBS += -lGLESv2 $(shell pkg-config --libs pangocairo glib-2.0 wayland-client x11 xext) -pthread
 endif
@@ -40,13 +40,16 @@ $(OUT):
 	mkdir -p $@
 ifneq ($(shell uname -s),Darwin)
 POWER_XML := src/vendor/wlr-output-power-management-unstable-v1.xml
-$(OUT)/output-power.h: $(POWER_XML) | $(OUT)
+POINTER_XML := src/vendor/wlr-virtual-pointer-unstable-v1.xml
+$(OUT)/output-power.h $(OUT)/output-power.c: $(POWER_XML)
+$(OUT)/virtual-pointer.h $(OUT)/virtual-pointer.c: $(POINTER_XML)
+$(OUT)/output-power.h $(OUT)/virtual-pointer.h: | $(OUT)
 	wayland-scanner client-header $< $@
-$(OUT)/output-power.c: $(POWER_XML) | $(OUT)
+$(OUT)/output-power.c $(OUT)/virtual-pointer.c: | $(OUT)
 	wayland-scanner private-code $< $@
-$(OUT)/output-power.o: $(OUT)/output-power.c
+$(OUT)/output-power.o $(OUT)/virtual-pointer.o: $(OUT)/%.o: $(OUT)/%.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
-$(OUT)/screen_linux.o: $(OUT)/output-power.h
+$(OUT)/screen_linux.o: $(OUT)/output-power.h $(OUT)/virtual-pointer.h
 endif
 $(OUT)/main.o: VERSION
 $(OUT)/main.o: CPPFLAGS += -DFIREPLACE_VERSION='"$(VERSION)"'
@@ -151,7 +154,7 @@ package: $(PROGRAM)
 	cp macos/icon.png build/fireplace/macos/
 	cp docs/artwork.md docs/features.md docs/development.md docs/preview.png \
 	   docs/remote.png docs/remote-mobile.png docs/screen.png docs/messages.png docs/crackle.m4a build/fireplace/docs/
-	cp VERSION README.md LICENSE $(POWER_XML) src/vendor/httplib.LICENSE src/vendor/noto-emoji.LICENSE build/fireplace/
+	cp VERSION README.md LICENSE $(POWER_XML) $(POINTER_XML) src/vendor/httplib.LICENSE src/vendor/noto-emoji.LICENSE build/fireplace/
 	tar -C build -czf build/fireplace-linux-$(shell uname -m).tar.gz fireplace
 
 DEBROOT := build/deb
@@ -162,6 +165,7 @@ deb: $(PROGRAM)
 	install -m755 $(PROGRAM) $(DEBROOT)/usr/lib/fireplace/fireplace
 	install -m644 $(ASSETS) $(DEBROOT)/usr/lib/fireplace/assets/
 	install -Dm644 $(POWER_XML) $(DEBROOT)/usr/share/doc/fireplace/$(notdir $(POWER_XML))
+	install -Dm644 $(POINTER_XML) $(DEBROOT)/usr/share/doc/fireplace/$(notdir $(POINTER_XML))
 	install -Dm644 LICENSE $(DEBROOT)/usr/share/doc/fireplace/copyright
 	install -Dm644 src/vendor/httplib.LICENSE $(DEBROOT)/usr/share/doc/fireplace/httplib.LICENSE
 	install -Dm644 src/vendor/noto-emoji.LICENSE $(DEBROOT)/usr/share/doc/fireplace/noto-emoji.LICENSE

@@ -496,6 +496,23 @@ The switch manages `~/.config/autostart/local.fireplace.app.desktop` (or the equ
 `--local-only` setting. Turn the switch off before moving a portable installation, then enable it again
 from the new location.
 
+### Restart and update
+
+The bottom of the fire controls shows the running version and a **Restart** button. It starts the program that is
+installed now, so you can update the Pi while the fire burns:
+
+1. Install the new package, for example with `sudo apt install ./fireplace-arm64.deb`.
+2. The remote shows **An update is installed. Restart to use it.**
+3. Tap **Restart** and confirm. The fire returns after a few seconds, and open remotes load the new version’s page.
+
+The web address, startup options, display mode and paired devices stay. Music, videos and games stop, messages disappear
+and the fire controls return to their defaults. An interrupted game adds its prize as described under
+[Slot machine](#slot-machine). Before stopping, Fireplace checks that the installed program starts. If it doesn’t, the
+current fire keeps burning and the remote says so.
+
+The button is available from version 1.1.21. After updating from an older version, quit Fireplace and open it again,
+or reboot the Pi.
+
 ### Raspberry Pi screen
 
 On a Raspberry Pi desktop, **Screen** appears below the fire switch. **On** and **Off** control standby for all
@@ -516,6 +533,9 @@ pairing completes or the PIN expires.
 Screen control requires Wayland with the wlroots output power protocol or X11 with DPMS. The monitor must support
 standby and wake from the Pi’s display signal. The remote reports when the desktop cannot confirm power changes.
 Desktop power settings and keyboard or mouse activity may also affect standby.
+
+The mouse pointer stays hidden over Fireplace on the Pi, in fullscreen and in a window. Elsewhere it is hidden in
+fullscreen only.
 
 ### Network and privacy
 

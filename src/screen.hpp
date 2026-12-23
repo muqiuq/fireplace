@@ -41,5 +41,8 @@ namespace desktop {
     bool raspberryPi();
     void initThreads();
     std::optional<bool> screenPower(std::optional<bool> requested);
+    // Move the pointer one step and back. A Wayland desktop asks the window below
+    // for a cursor only when the pointer moves, so until then it shows its own.
+    void nudgePointer();
 }
 #endif

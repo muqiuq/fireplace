@@ -1,11 +1,13 @@
 #include "screen.hpp"
 #include "output-power.h"
+#include "virtual-pointer.h"
 
 #include <X11/Xlib.h>
 #include <X11/extensions/dpms.h>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <memory>
 #include <vector>
 
 namespace {
@@ -105,4 +107,34 @@ std::optional<bool> desktop::screenPower(std::optional<bool> requested) {
     if (std::getenv("WAYLAND_DISPLAY")) return Wayland{}.apply(requested);
     if (std::getenv("DISPLAY")) return x11(requested);
     return {};
+}
+
+void desktop::nudgePointer() {
+    if (!std::getenv("WAYLAND_DISPLAY")) return; // X11 needs no help
+    std::unique_ptr<wl_display,decltype(&wl_display_disconnect)> display(wl_display_connect(nullptr),wl_display_disconnect);
+    if (!display) return;
+    zwlr_virtual_pointer_manager_v1* manager=nullptr;
+    static const wl_registry_listener globals{
+        [](void* data,wl_registry* registry,uint32_t name,const char* type,uint32_t) {
+            if (std::strcmp(type,zwlr_virtual_pointer_manager_v1_interface.name)==0)
+                *static_cast<zwlr_virtual_pointer_manager_v1**>(data)=static_cast<zwlr_virtual_pointer_manager_v1*>(
+                    wl_registry_bind(registry,name,&zwlr_virtual_pointer_manager_v1_interface,1));
+        },
+        [](void*,wl_registry*,uint32_t){}
+    };
+    auto registry=wl_display_get_registry(display.get());
+    wl_registry_add_listener(registry,&globals,&manager);
+    if (wl_display_roundtrip(display.get())>=0 && manager) {
+        auto pointer=zwlr_virtual_pointer_manager_v1_create_virtual_pointer(manager,nullptr);
+        uint32_t time=0;
+        for (int step:{1,-1}) {
+            zwlr_virtual_pointer_v1_motion(pointer,++time,wl_fixed_from_int(step),wl_fixed_from_int(step));
+            zwlr_virtual_pointer_v1_frame(pointer);
+            wl_display_roundtrip(display.get());
+        }
+        zwlr_virtual_pointer_v1_destroy(pointer);
+        zwlr_virtual_pointer_manager_v1_destroy(manager);
+    }
+    wl_registry_destroy(registry);
+    wl_display_flush(display.get());
 }
