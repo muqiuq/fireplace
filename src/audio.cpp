@@ -151,6 +151,7 @@ void SDLCALL FireAudio::mix(void* userdata,Uint8* bytes,int length) {
         player.resets.fetch_add(1,std::memory_order_relaxed);
     player.quiet.store(player.crackle.quietMs(),std::memory_order_relaxed);
     if (player.video && player.video->active()) player.video->mix(output,frames);
-    else if (player.music) player.music->mix(output,frames);
+    // The hens sing alone, and so does the winner's band. The song continues where it was.
+    else if (player.music && !(player.slot && player.slot->alone())) player.music->mix(output,frames);
     if (player.slot) player.slot->mix(output,frames);
 }

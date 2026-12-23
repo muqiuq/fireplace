@@ -27,7 +27,7 @@ Listen to the coals crackle, put on a song, or hide a message in the flames.
 - **[Flame colors](docs/features.md#flame-colors)** from five chemicals turn the flames crimson, yellow, green,
   blue or lilac for up to about 10 minutes. **Clean up** brings back the natural fire.
 - **[HTTP endpoints](docs/features.md#http-endpoints)** let buttons and automations read live status, send messages, add logs, control the fire,
-  clean up flame colors, play music, set its volume, play the slot machine and switch the Raspberry Pi screen on or off.
+  clean up flame colors, play music, set its volume, play in the casino and switch the Raspberry Pi screen on or off.
 - **[Home Assistant](docs/features.md#home-assistant)** adds switches, buttons, a music volume control and
   REST commands. Download `fireplace.yaml` and copy automation examples from the web remote.
 
@@ -46,14 +46,17 @@ Listen to the coals crackle, put on a song, or hide a message in the flames.
 - **[Watch videos on the fireplace](docs/features.md#videos)** with sound. Download them from a URL with yt-dlp, search
   your library and control playback from your phone. The fire waits and returns when the video ends.
 
-### 🎰 Slot machine
+### 🎰 Casino
 
 - **[Carmelo’s Chicken Casino](docs/features.md#slot-machine)** plays on the fireplace, with every phone as a control panel.
   Add play credits, hold the reels, and try to **Fry the Chicken**, **Throw the Chicken** or **Lay THE GOLDEN EGG**.
 - **Three hens call their friends.** In the **CHICKEN OVERRUN**, a wheel decides on 3 to 12 free spins, 100 chickens lose their heads, and
   then you are crowned **Chicken King Champion Queen**, with your own song and fireworks. A full egg basket ends in **EGG PANIC**.
 - **Something always happens.** Whack the fox, bet on a hen, find Carmelo under the buckets, help him cross the road,
-  build a tower of hens or sing with the choir.
+  build a tower of hens, sing with the choir or stop the escape from the slaughterhouse.
+- **[Roulette](docs/features.md#roulette)** with zero and double zero. Everybody puts chips on the same table.
+- **[Your own money](docs/features.md#accounts).** Pay out into your pocket and in again, or let an admin give everybody their own account.
+  [Cash out](docs/features.md#cash-out) sends a signed code to a system of your choice.
   Now and then, somebody turns off the light.
 - **Your timing, aim and thumbs count.** Pushing works best when the whole room helps.
 

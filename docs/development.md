@@ -149,9 +149,24 @@ Fireplace links no video decoder. `src/video_library.cpp` keeps the index.
 
 `src/slot.cpp` holds the slot machine's rules, credit and timing. Amounts are in credits. A game is a chain of phases with
 fixed lengths, and whoever looks at the machine first works through everything that has happened since. Light and reels are
-drawn when a game starts, and every field and position is equally likely. The price is saved before the light starts.
+drawn when a game starts, and every field and position is equally likely. The bet is saved before the light starts.
 Prizes wait in a pending amount until they are shown, and a background thread saves them, so drawing never waits for the
 disk. Phones ask `GET /api/slot` for a short status, which never contains results that aren't on the display yet.
+
+`src/roulette.hpp` holds the rules of the second machine. It is a phase of the same `SlotMachine`, which owns the money.
+
+`src/purses.cpp` keeps one purse for each paired browser, found by the digest of its pairing, which never leaves the server. The
+purses are lines of `slot.tsv`, so a payment between the machine and a purse is one atomic write. While somebody plays with
+a personal account, their credits are in the machine, and `Purses::player` says whose they are. Everything that moves money
+holds `saving` and then `lock`.
+The routes are `POST /api/slot` with `open`, `leave`, `payout`, `payin`, `name`, `bet`, `wipe`, `again` and `roll`, for admins also
+`personal`, `remove` and an `account` for `credit` and `reset`, and `GET /api/accounts`. HTTP 423 means that somebody else has the seat.
+
+`src/cashier.cpp` makes the codes for cashing out and sends them with curl. `SlotMachine::cash()` first saves the voucher and the debit
+together, then `Remote` sends the code without holding a lock, and `settle()` ends it. A voucher that is still open
+after a crash or a lost answer is sent again with the same code. Only the answer to the first try can give the credits back by
+itself. The routes are `cash` and, for admins, `refund` on `POST /api/slot`, `GET /api/vouchers`, and `/api/cashier` for the settings.
+The tests use the installed curl and a server of their own.
 
 `src/slot_sound.cpp` calculates the sounds and tunes, reads the chickens from `assets/chicken.wav` and mixes timed cues.
 It also decodes the winner's songs `assets/king-1.mp3` to `king-4.mp3` when the machine opens for the first time, and measures their drums,
@@ -159,6 +174,7 @@ so that the show follows the music. The show lasts as long as the song. The deco
 
 `SlotMachine::trigger()` starts an event for the debug mode. `POST /api/slot` accepts it only from an admin, and never without
 a PIN.
+
 `src/casino.cpp` draws the scenes from `SlotMachine::View` alone. Look at any of them without playing:
 
 ```sh

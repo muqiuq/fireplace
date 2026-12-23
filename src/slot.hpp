@@ -9,21 +9,28 @@
 #include <string>
 #include <vector>
 
+#include "roulette.hpp"
+
 // Carmelo's Chicken Casino: a slot machine with play money. A light runs around
 // a ring of 20 fields while three reels turn. Three of a kind start a party
 // game. Amounts are in credits, "C". All chances are drawn when a game starts or when
 // the player acts, and every field and reel position is equally likely.
+// Next to it stands a roulette table. Both share the money, the sounds and the display, and
+// only one of them is open.
+struct Voucher;
+
 class SlotMachine {
 public:
     using Clock=std::chrono::steady_clock;
     // The first pictures in assets/slot.png. Lemon to Bell can be picked.
     enum Symbol { Cherry, Lemon, Grapes, Melon, Strawberry, Bell, Rotten, Fox, Egg, Pan, Sling, Corn, Feather, Carmelo, Hen=64 };
+    enum class Machine { Slot, Roulette };
     enum class Phase { Idle, Spin, Fox, Show, Intro, Fry, Aim, Flight, Push, Hatch, Wheel, Overrun, Winner, Catch,
-                       Ready, Whack, Race, Buckets, Road, Tower, Choir, Treat, Prize };
+                       Ready, Whack, Race, Buckets, Road, Tower, Choir, Slaughter, Treat, Prize, Roll };
     enum class Party { None, Fry, Throw, Egg, Overrun, Basket };
     // Quick games for small prizes. They start on the ring's marked fields.
-    enum class Mini { None, Whack, Race, Buckets, Road, Tower, Choir };
-    static constexpr int minis=6;
+    enum class Mini { None, Whack, Race, Buckets, Road, Tower, Choir, Slaughter };
+    static constexpr int minis=7;
     // Nonsense during a spin. It never changes a result.
     enum class Surprise { None, Blackout, Ufo, Giant, Parade, Parachute, Disco, Eggs, Quake };
     enum Zone { Puddle, Hay, Dung, Scarecrow, Henhouse, Window, Church, Beyond };
@@ -76,7 +83,15 @@ public:
     static constexpr int verses=3, firstNotes=3, notes=firstNotes+verses-1;
     static constexpr double choirLead=.8, noteEvery=.52, noteSeconds=.4;
     static constexpr double answerSeconds(int n) { return 1.8+.9*n; }
-    // The zone's distance in metres and its prize in tenths of the price.
+    // The slaughterhouse. Hens run for the exit, over the block. Distances are in hens again.
+    static constexpr int runners=7;
+    static constexpr double runEvery=1.5, runFrom=6, runTo=5.5, chopSeconds=.12, chopRest=.5, chopWidth=.85;
+    static constexpr double slaughterSeconds=.5+runEvery*(runners-1)+4.7;  // At the longest
+    // The roulette table
+    static constexpr double rollSeconds=9, ballStops=8.3;
+    static constexpr int tableLimit=20000, pastLimit=12;
+    static constexpr double seatSeconds=30;         // Then somebody else may play
+    // The zone's distance in metres and its prize in tenths of the bet.
     struct Landing { double until; int tenths; };
     static constexpr Landing zones[]={{30,0},{50,3},{68,5},{80,8},{90,13},{96,0},{104,20},{1e9,0}};
     static constexpr double greenLow=.5, greenHigh=.9;
@@ -111,7 +126,15 @@ public:
         double at=0, x=0;                           // When she was let go, and where
         bool good=true;                             // She lands on the others
     };
+    enum class Gait { Runs, Sprints, Stops, Turns, Sneaks };
+    struct Runner {                                 // One who wants to get out
+        double at=0;                                // When she starts
+        Gait gait=Gait::Runs;
+        double x=0;                                 // The block is at 0. Only up to date in the view
+        double hit=-1;                              // When the cleaver came down on her, or -1
+    };
     struct View {
+        Machine machine=Machine::Slot;
         Phase phase=Phase::Idle;
         double time=0, at=0;                        // Seconds since opening and into the phase
         double left=0;                              // Seconds until the next timed change, or 0
@@ -150,10 +173,13 @@ public:
         int singer=-1;                              // The hen that sings right now
         double note=0;                              // Seconds since she started
         bool wrong=false;
+        std::array<Runner,runners> herd{};
+        double chopped=0;                           // Seconds since the cleaver was let go
         int treatTenths=0, treat=0;                 // Its prize
         // The party game
         Party party=Party::None;
         double multiplier=1;
+        int base=0;                                 // The bet that all prizes multiply
         bool burned=false, smoking=false;           // Smoke is the last warning
         int attempt=0, power=0, angle=0, wind=0;    // Attempt is 0 or 1
         std::array<double,2> distance{};
@@ -174,7 +200,17 @@ public:
         double laneSince=0;
         int score=0;
         int tenths=0, prize=0, potWon=0;            // Only once the prize is shown
+        // The roulette table
+        roulette::Bets bets{};                      // What lies on it. While the ball rolls, of this game
+        int total=0, lastTotal=0;
+        int pocket=-1;                              // Once the ball lies still
+        double ball=0, ballOut=-1;                  // Its angle on the wheel, and 1 is the rim, 0 the pocket
+        std::array<int,pastLimit> past{};           // The newest first
+        int pasts=0;
         // Money
+        bool personal=false;                        // Everybody has their own account
+        std::string player;                         // Whose turn it is then, or empty
+        bool solo=false;                            // The music behind waits
         int payout=0;                               // Everything this game has paid so far
         int credit=0, pot=0;
         int eggs=0, added=0;                        // In the basket, and how many this game added
@@ -200,10 +236,41 @@ public:
     bool celebrate();
 
     // These return HTTP status codes.
+    // Opens one of the machines, or changes to it. With personal accounts, `who` takes the seat.
+    int play(Machine machine,const std::string& who={});
+    // The seat goes to whoever comes first. 423 while somebody else has it.
+    int leave(const std::string& who,bool force=false);
+    // 204 if this browser may do something in the game. Cheering is for everybody.
+    int allowed(const std::string& who,bool cheering=false);
+    bool mayClose(const std::string& who);
+    bool vacant();
+    // Without personal accounts, the credit moves between the machine and a browser's own purse.
+    int payOut(const std::string& who);
+    int payIn(const std::string& who);
+    int rename(const std::string& who,const std::string& name);
+    // For admins. Money in the machine goes to `who` when personal accounts begin.
+    int personalise(bool on,const std::string& who);
+    int remove(int account);
+    // Takes everything this browser owns out of the game, for a code that `sign` makes from
+    // the amount and a running number below `serials`. The disk has it before this returns.
+    // While an older code still waits for its answer, that one comes back instead, with 200.
+    int cash(const std::string& who,int serials,const std::function<std::string(int,int)>& sign,const std::string& date,Voucher& out);
+    // The answer: gone for good, or back into the purse.
+    int settle(const std::string& code,bool paid);
+    // The code of an account that waits, or empty.
+    std::string waiting(int account);
+    std::string vouchers(const std::string& who);
+    std::string accounts(const std::string& who={});
+    // Roulette. An amount of 0 takes all chips off this spot.
+    int bet(int spot,int amount);
+    int wipe();
+    int again();
+    int roll();
     int select(unsigned picks,int stake);
     int spin(unsigned picks,int stake);
-    int credit(int amount);
-    int reset();
+    // Account 0 is the machine, or the player who sits at it.
+    int credit(int amount,int account=0);
+    int reset(int account=0);
     int hold(int reel,bool on);
     int shoo();
     int take();
@@ -211,7 +278,7 @@ public:
     int launch(int power,int angle);
     int push(int taps);                             // Also clucks along in the overrun and cheers
     int move(int lane);                             // Run, hit, bet on a hen, lift a bucket or sing
-    int hop();                                      // Also lets a hen go
+    int hop();                                      // Also lets a hen or the cleaver go
     // For trying things out: starts an event, or "stop". It opens the machine and ends what is
     // running. These games cost nothing, pay as usual and stay out of the statistics.
     int trigger(const std::string& event);
@@ -225,7 +292,10 @@ public:
 
     void volume(int percent);
     void mix(float* stereo,int frames);
-    std::string status();
+    // For the audio callback: other music should wait, and has faded out.
+    bool alone() const;
+    // With what only this browser should know about its money.
+    std::string status(const std::string& who={});
 
     // "lemon,bell" as a bit mask, or -1.
     static int parse(const std::string& names);
@@ -236,6 +306,8 @@ public:
     static double stepTime(int step,int steps);
     static double stepsAt(double seconds,int steps);
     static int zoneAt(double metres);
+    // Where a runner is, some seconds after her start.
+    static double runnerAt(Gait gait,double seconds);
     // The five acts of the winner's show, by the part of the song that has passed.
     static int winnerAct(double part);
 

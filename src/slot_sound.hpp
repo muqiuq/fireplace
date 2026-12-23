@@ -64,6 +64,8 @@ public:
     void mix(float* stereo,int frames,const Library& library,Time now,float level,float behind);
     // Nothing to play, and the music behind is back at its full volume.
     bool silent() const { return gain<0.0001f && duck==1; }
+    // Nobody hears what is behind.
+    bool hushed() const { return duck<0.02f; }
 private:
     struct Voice {
         const Clip* clip=nullptr;

@@ -11,7 +11,7 @@ let music = null, musicAt = 0, audioAvailable = false;
 let videos = {revision:-1,videos:[]}, video = null, videoAt = 0;
 let slot = null, slotTimer = 0;
 // Without an admin PIN, everybody who is paired may do everything.
-let admin = {active:0,me:0};
+let admin = {active:0,me:0}, cashier = 0;
 const trusted = () => !admin.active || !!admin.me;
 let yt = {revision:-1}, editingSource = false, codeDeadline = 0;
 // The library dialog shows a tab or one artist, album or playlist inside it.
@@ -23,7 +23,7 @@ const ranges = [
   ['speed', 'Speed', 50, 150], ['sparks', 'Sparks', 0, 200],
   ['crackle', 'Crackle intensity', 0, 100], ['volume', 'Volume', 0, 100],
   ['musicVolume', 'Music volume', 0, 100], ['videoVolume', 'Video volume', 0, 100],
-  ['slotVolume', 'Slot machine volume', 0, 100]
+  ['slotVolume', 'Casino volume', 0, 100]
 ];
 
 function paired(ready) {
@@ -43,7 +43,7 @@ function paired(ready) {
     $('screenPanel').hidden = true;
     $('startupPanel').hidden = true;
     updateAdmin();
-    for (const id of ['adminDialog','libraryDialog','videoDialog','trackMenu','trackEditor','playlistPicker','outputDialog','moneyDialog']) $(id).close();
+    for (const id of ['adminDialog','libraryDialog','videoDialog','trackMenu','trackEditor','playlistPicker','outputDialog','moneyDialog','accountsDialog','nameDialog']) $(id).close();
     library = {revision:-1,tracks:[],playlists:[]};
     tracksById = new Map();
     music = video = slot = null;
@@ -81,7 +81,7 @@ async function request(path, data, errors={}) {
   const current = connection;
   const renew = path==='messages' && current && Date.now()>=current.renewAt;
   if (renew) headers['X-Fireplace-Renew'] = '1';
-  const options = {headers,credentials:'same-origin',signal:AbortSignal.timeout(6000)};
+  const options = {headers,credentials:'same-origin',signal:AbortSignal.timeout(data?.action==='cash' ? 20000 : 6000)};
   if (path==='upload') {
     headers['Content-Type'] = 'audio/mpeg';
     headers['X-Filename'] = encodeURIComponent(data.name);
@@ -219,14 +219,16 @@ $('login').onsubmit = async event => {
     if (!connection) report(Error('Allow cookies for this address to stay connected.'));
   } catch (e) { report(e); $('pin').select(); }
 };
-$('logout').onclick = async () => {
+$('logout').onclick = () => slot?.me?.credit ? confirmAction('Sign out with '+credits(slot.me.credit)+'?',
+  'Your credits belong to this browser. After signing out, only an admin can still see them.','Sign out',signOut) : signOut();
+async function signOut() {
   $('logout').disabled = true;
   try {
     await request('logout',{});
     paired(false);
   } catch (e) { report(e); }
   finally { $('logout').disabled = false; }
-};
+}
 
 // The program on the fireplace. A new launch means it has restarted.
 let app = null, restartUntil = 0;
@@ -269,11 +271,11 @@ function updateAdmin(state={active:0,me:0}) {
   $('adminButton').textContent = me ? 'Log out as admin' : 'Log in as admin';
   $('openEndpoints').hidden = $('openMoney').hidden = !trusted();
   // Without a PIN there are no admins, and no debug mode.
-  $('openDebug').hidden = !me;
-  if (!me) $('debugDialog').close();
+  $('openDebug').hidden = $('openAccounts').hidden = !me;
+  if (!me) for (const id of ['debugDialog','accountsDialog']) $(id).close();
   $('adminHeading').textContent = on ? 'Admin PIN is on' : 'Admin PIN';
-  $('adminText').textContent = on ? 'Only admins can open this window, add credits to the slot machine or delete music. A new PIN logs out all other admins.' :
-    'With a PIN, only admins can open this window, add credits to the slot machine or delete music.';
+  $('adminText').textContent = on ? 'Only admins can open this window, add credits, manage the casino’s accounts or delete music. A new PIN logs out all other admins.' :
+    'With a PIN, only admins can open this window, add credits or delete music. They can also give everybody their own account in the casino.';
   $('adminSetup').textContent = on ? 'Change PIN' : 'Turn on admin PIN';
   $('adminOff').hidden = !on;
   if (before===trusted()) return;
@@ -328,7 +330,7 @@ $('adminForm').onsubmit = async event => {
   $('adminSave').disabled = false;
 };
 $('adminOff').onclick = () => {
-  if (window.confirm('Turn off the admin PIN? Everybody who is paired can then do everything.')) {
+  if (window.confirm('Turn off the admin PIN? Everybody who is paired can then do everything, and the settings for cashing out are deleted.')) {
     setupAdmin(false);
     adminCommand({action:'deactivate'},'adminError',{403:'Only an admin can turn it off.'});
   }
@@ -355,6 +357,7 @@ async function refresh() {
     $('startupError').textContent = state.autostart===null ?
       'Check the Pi’s autostart folder. Fireplace can’t manage its startup entry.' : '';
     updateAdmin(state.admin);
+    cashier = state.cashier;
     updateVideo(state.video);
     state.videoVolume = state.video?.volume ?? 0;
     if (state.video && state.video.libraryRevision!==videos.revision) loadVideos();
@@ -445,7 +448,7 @@ function soundStatus(state) {
   const muted = !$('volume').valueAsNumber || !$('crackle').valueAsNumber;
   const seconds = Math.floor(state?.crackleQuietMs/1000);
   $('soundStatus').textContent = $('volume').disabled ? 'Audio unavailable' :
-    video?.active ? 'Waiting for the video' : slot?.open ? 'Waiting for the slot machine' : !fireOn ? 'Fire off' : muted ? 'Muted' : $('pause').classList.contains('paused') ? 'Paused' :
+    video?.active ? 'Waiting for the video' : slot?.open ? 'Waiting for the casino' : !fireOn ? 'Fire off' : muted ? 'Muted' : $('pause').classList.contains('paused') ? 'Paused' :
     !state ? '' : seconds>=2 ? 'Quiet for '+seconds+'s' : 'Active';
 }
 for (const [key,title,min,max] of ranges) {
@@ -642,13 +645,13 @@ const endpointGroups = [
     ['screen-on','Screen on','Wake all displays until the next scheduled change.'],
     ['screen-off','Screen off','Put all displays in standby. The fire and music continue.']
   ]],
-  ['Slot machine','coin',[
-    ['slot-main','Main button','Opens the slot machine, then spins. In the games: shoo, take him out, throw, push, cluck, cheer or hop.'],
-    ['slot-1','Button 1','Pick lemon, hold the first wheel, or lane 1. Throws the chicken with less force.'],
-    ['slot-2','Button 2','Pick grapes, hold the second wheel, or lane 2. Throws the chicken with more force.'],
-    ['slot-3','Button 3','Pick melon, hold the third wheel, or lane 3. Throws the chicken flatter.'],
-    ['slot-4','Button 4','Pick strawberry, or lane 4. Throws the chicken steeper.'],
-    ['slot-credit','Add credits','Change the last number in the URL to 100 to 100000 credits, in steps of 100. This URL needs no PIN, so whoever has it can add credits.']
+  ['Casino','coin',[
+    ['slot-main','Main button','Opens the machine, then spins. In the games: shoo, take him out, throw, push, cluck, cheer, hop or chop. At roulette without a bet, it repeats the last ones.'],
+    ['slot-1','Button 1','Pick lemon, hold the first wheel, or lane 1. Throws the chicken with less force. At roulette, 100 C on red.'],
+    ['slot-2','Button 2','Pick grapes, hold the second wheel, or lane 2. Throws the chicken with more force. At roulette, 100 C on black.'],
+    ['slot-3','Button 3','Pick melon, hold the third wheel, or lane 3. Throws the chicken flatter. At roulette, 100 C on odd.'],
+    ['slot-4','Button 4','Pick strawberry, or lane 4. Throws the chicken steeper. At roulette, 100 C on even.'],
+    ['slot-credit','Add credits','Change the last number in the URL to 100 to 100000 credits, in steps of 100. This URL needs no PIN, so whoever has it can add credits. With personal accounts, they go to whoever is playing.']
   ]]
 ];
 // These URLs end with a number.
@@ -969,6 +972,7 @@ function updateMusic(m,available) {
   $('nowArtist').textContent = m.artist || '';
   $('musicStatus').textContent = !available ? 'Audio unavailable' : m.failed ? 'Can’t play this file' :
     m.playing && video?.active ? 'Waiting for the video' :
+    m.playing && slot?.solo ? 'Waiting for the chickens' :
     m.playing ? 'Playing' : m.paused ? 'Paused' : 'Stopped';
   $('play').disabled = !available || !count;
   $('musicVolume').disabled = !available;
@@ -989,7 +993,7 @@ let trackSeek = null, videoSeek = null;
 function updateElapsed() {
   if (!music) return;
   let elapsed = music.elapsed || 0;
-  if (music.playing && !video?.active) elapsed += (performance.now()-musicAt)/1000;
+  if (music.playing && !video?.active && !slot?.solo) elapsed += (performance.now()-musicAt)/1000;
   const total = music.duration>0 ? music.duration : 0;
   if (total) elapsed = Math.min(elapsed,total);
   const slider = $('trackPosition');
@@ -2253,21 +2257,25 @@ videoSeek = seekBar($('videoPosition'),$('videoElapsed'),async position => {
   }
 },updateVideoElapsed);
 
-// Slot machine: this page is the control panel. The game runs on the fireplace.
+// The casino: this page is the control panel. The games run on the fireplace.
 const credits = amount => String(amount).replace(/\B(?=(\d{3})+$)/g,'’')+' C';
 // What the big button does in each phase. It never moves, only its words change.
 const slotActions = {
   fox:['shoo','SHOO!','Chase the fox away'], fry:['take','TAKE HIM OUT!','Before he burns'], push:['push','PUSH!','Everybody! Stay in the green'],
   overrun:['push','CLUCK!','Everybody! Clucking makes points'], aim:['throw','THROW!','Pull the sling back first'],
-  road:['hop','HOP!','One hop, one lane'], tower:['hop','DROP!','When she is above the others'],
+  road:['hop','HOP!','One hop, one lane'], tower:['hop','DROP!','When she is above the others'], slaughter:['hop','CHOP!','When one runs over the block'],
   winner:['push','CHEER!','Every tap is a rocket'], race:['push','CHEER!','She can hear you']
 };
 const slotPictures = {fry:'pan',throw:'slingshot',egg:'egg',overrun:'hen',basket:'basket'};
-const quickPictures = {whack:'fox',race:'hen',buckets:'basket',road:'carmelo',tower:'hen',choir:'note'};
+const quickPictures = {whack:'fox',race:'hen',buckets:'basket',road:'carmelo',tower:'hen',choir:'note',slaughter:'fox'};
 // Four big numbers for everything that happens in four lanes
 const laneTexts = {catch:['Run to the falling eggs!','Tap a number to run there'],whack:['Where is the fox?','Tap a number to hit'],
   race:['Which hen wins?','Tap a number to bet'],buckets:['Where is Carmelo?','Tap a number to look'],choir:['Sing it back!','Tap a number to sing']};
-const choosesLane = s => s?.phase==='catch' || !!s?.picking;
+// With personal accounts, one browser plays and the others watch. Everybody may cheer.
+const seated = s => !s.personal || !!s.me?.seated;
+const cheering = s => ['overrun','winner'].includes(s.phase) || (s.phase==='race' && !s.picking);
+const seatFree = s => s.phase==='idle' && (!s.player || !s.seat);
+const choosesLane = s => !!s && seated(s) && (s.phase==='catch' || !!s.picking);
 // The last taps of one phase must not start something in the next one.
 const slotGuard = {idle:1200,fry:700,aim:700};
 let slotPhase = 'idle', slotReady = 0, slotReadyTimer = 0, shownPoints = 0;
@@ -2277,11 +2285,19 @@ function drawMain() {
   const count = s.fruits.length, cost = s.game*s.stake*count, wait = slotReady-performance.now();
   let action = slotActions[s.phase], label = 'Watch the fireplace!', hint = '';
   if ((s.phase==='fox' && s.shooed) || s.picking || (s.phase==='road' && s.step>5) || (s.phase==='tower' && s.stacked>5)) action = null;
-  if (action) [,label,hint] = action;
-  else if (s.phase==='idle') label = !count ? 'Pick a fruit' : s.credit>=cost ? 'SPIN' : trusted() ? 'Add credits to play' : 'Ask an admin for credits';
+  if (!seated(s) && !cheering(s)) {
+    action = seatFree(s) ? ['sit'] : null;
+    label = action ? 'PLAY' : s.player ? s.player+' is playing' : label;
+    hint = action ? 'With your account' : s.phase==='idle' ? 'Your turn in '+s.seat+' s' : '';
+  } else if (action) [,label,hint] = action;
+  else if (s.phase==='idle' && s.machine==='roulette') {
+    if (s.total) { label = 'SPIN'; action = ['roll']; hint = credits(s.total); }
+    else if (s.lastTotal && s.lastTotal<=s.credit) { label = 'SAME BETS'; action = ['again']; hint = credits(s.lastTotal); }
+    else label = s.credit>=s.game ? 'Place your bets' : trusted() ? 'Add credits to play' : 'Ask an admin for credits';
+  } else if (s.phase==='idle') label = !count ? 'Pick a fruit' : s.credit>=cost ? 'SPIN' : trusted() ? 'Add credits to play' : 'Ask an admin for credits';
   else if (choosesLane(s)) label = laneTexts[s.phase][1];
   else if (s.choosing) label = 'Tap a wheel to keep it';
-  if (label==='SPIN') { action = ['spin']; hint = credits(cost); }
+  if (label==='SPIN' && !action) { action = ['spin']; hint = credits(cost); }
   clearTimeout(slotReadyTimer);
   if (action && wait>0) slotReadyTimer = setTimeout(drawMain,wait+5);
   main.disabled = !action || wait>0;
@@ -2291,13 +2307,21 @@ function drawMain() {
 function drawShow() {
   const s = slot, show = $('slotShow');
   if (!s) return;
-  let big = '', small = '', quick = ['ready','whack','race','buckets','road','tower','choir','treat'].includes(s.phase);
+  let big = '', small = '', quick = ['ready','whack','race','buckets','road','tower','choir','slaughter','treat'].includes(s.phase);
   let picture = s.phase==='wheel' ? 'hen' : s.phase==='fox' ? 'fox' : quick ? quickPictures[s.mini] : s.party==='overrun' && ['winner','prize'].includes(s.phase) ? 'crown' : slotPictures[s.party] || 'carmelo';
   if (s.phase==='fry') {
-    // Both numbers climb smoothly between two answers from the fireplace.
+    // The win climbs smoothly between two answers from the fireplace.
     const tenths = Math.floor(10*Math.min(20,Math.exp(.15*(s.at+performance.now()-slotAt)/1000)));
-    big = (tenths/10).toFixed(1)+'×';
-    small = s.smoking ? 'HE’S SMOKING!' : credits(Math.floor(tenths*s.game*s.stake*s.fruits.length/10));
+    big = credits(Math.floor(tenths*s.base/10));
+    small = s.smoking ? 'HE’S SMOKING!' : 'and climbing';
+  } else if (s.phase==='roll') {
+    picture = 'egg';
+    big = s.pocket ?? 'Rolling…';
+    small = s.pocket===null ? 'It’s not an egg' : pocketColor(s.pocket);
+  } else if (s.phase==='idle') {
+    picture = 'carmelo';
+    big = s.player || 'Who plays?';
+    small = s.player ? 'has the seat' : 'Tap PLAY to take the seat';
   } else if (s.phase==='winner') {
     big = 'YOU';
     small = 'Chicken King Champion Queen';
@@ -2313,6 +2337,7 @@ function drawShow() {
   else if (s.phase==='race') { big = 'Number '+(s.lane+1); small = 'That’s your hen'; }
   else if (s.phase==='road') { big = Math.max(0,s.step-1)+' / 5'; small = 'lanes'; }
   else if (s.phase==='tower') { big = s.stacked+' / 6'; small = 'hens'; }
+  else if (s.phase==='slaughter') { big = s.hits+' / 7'; small = 'hens'; }
   else if (s.phase==='choir') { big = 'Listen!'; small = 'Then sing it back'; }
   else if (s.phase==='treat') big = '+ '+credits(s.treat);
   show.classList.toggle('danger',s.phase==='fry' && s.smoking);
@@ -2326,6 +2351,11 @@ function drawShow() {
 let slotAt = 0, slotPolling = false, pushes = 0, pushing = false;
 function updateSlot(s) {
   $('slot').hidden = !s;
+  if (music?.playing && !!s?.solo!==!!slot?.solo) {
+    // The song waits at its place while the chickens sing.
+    if (s?.solo) music.elapsed = (music.elapsed || 0)+(performance.now()-musicAt)/1000;
+    musicAt = performance.now();
+  }
   slot = s;
   clearTimeout(slotTimer);
   if (!s) return;
@@ -2336,16 +2366,37 @@ function updateSlot(s) {
     if (s.phase==='overrun') shownPoints = 0;
     slotPhase = s.phase;
   }
-  $('slotCredit').textContent = credits(s.credit);
+  const mine = s.personal ? s.me?.credit ?? 0 : s.credit, idle = s.phase==='idle', roulette = s.machine==='roulette';
+  $('slotCreditLabel').textContent = s.personal ? 'Your credits' : 'Credits';
+  $('slotCredit').textContent = credits(mine);
   $('slotPot').textContent = 'Pot '+credits(s.pot);
   $('slotEggs').textContent = s.eggs+' / '+s.basket+' eggs';
-  $('slotOpen').hidden = !!s.open;
-  $('slotOpen').disabled = !!video?.active;
-  $('slotOpen').textContent = video?.active ? 'Close the video to play' : 'Play on the fireplace';
+  // Your own money: in your pocket without personal accounts, or all of it with them
+  const purse = $('purseText'), pocket = s.me?.credit || 0;
+  purse.textContent = !s.personal ? 'In your pocket: '+credits(pocket) : s.me?.name || '';
+  $('payIn').hidden = $('payOut').hidden = !!s.personal;
+  $('payIn').disabled = !pocket;
+  $('payOut').disabled = !s.credit || !idle;
+  $('cashOut').hidden = !cashier && !s.me?.waiting;
+  $('cashOut').disabled = !s.me?.waiting && (!pocket || (!!s.me?.seated && !idle));
+  $('rename').hidden = !s.personal;
+  drawCash();
+  $('leaveSeat').hidden = !s.personal || !s.me?.seated;
+  $('leaveSeat').disabled = !idle;
+  const may = seated(s) || seatFree(s);
+  for (const b of $('slotMachines').children) {
+    const on = !!s.open && b.dataset.machine===s.machine;
+    b.setAttribute('aria-pressed',on);
+    b.disabled = !!video?.active || (!!s.open && !on && (!idle || !may));
+  }
+  $('slotMachines').classList.toggle('open',!!s.open);
+  $('slot').classList.toggle('roulette',!!s.open && roulette);
+  $('slotClose').disabled = !!s.open && !may && !admin.me;
   $('slotPanel').hidden = !s.open;
   if ($('slotSay').textContent!==s.message) $('slotSay').textContent = s.message;
   $('slotSay').classList.toggle('won',['prize','treat','winner'].includes(s.phase) || !!s.result?.payout);
-  const pane = {idle:'slotBet',spin:'slotReels',show:'slotReels',aim:'slotAim'}[s.phase] || (choosesLane(s) ? 'slotLanes' : 'slotShow');
+  const pane = ['spin','show'].includes(s.phase) ? 'slotReels' : !seated(s) ? 'slotShow' : idle ? roulette ? 'tableBet' : 'slotBet' :
+    aiming ? 'slotAim' : choosesLane(s) ? 'slotLanes' : 'slotShow';
   for (const e of $('slotStage').children) e.classList.toggle('on',e.id===pane);
   for (const b of $('slotFruits').children) {
     const on = s.fruits.includes(b.dataset.fruit);
@@ -2360,10 +2411,11 @@ function updateSlot(s) {
     b.lastElementChild.textContent = locked ? 'Wild' : r.held ? 'Held' : 'Hold';
     b.setAttribute('aria-pressed',!!r.held);
     b.setAttribute('aria-label',(r.symbol || 'turning')+(r.held ? ', held' : ''));
-    b.disabled = !s.choosing || locked;
+    b.disabled = !s.choosing || locked || !seated(s);
   });
   if (choosesLane(s)) $('slotLanes').firstElementChild.textContent = laneTexts[s.phase][0];
   [...$('slotLanes').querySelectorAll('button')].forEach((b,i) => b.setAttribute('aria-pressed',i===s.lane && s.phase!=='whack'));
+  if (roulette) drawBets();
   drawMain();
   drawShow();
   if (aiming) {
@@ -2374,7 +2426,7 @@ function updateSlot(s) {
   } else sling.pulling = false;
   // Every step has a fixed time. Ask again right after it, and often enough to see the others play.
   if (s.open) slotTimer = setTimeout(pollSlot,Math.min(busy ? 400 : 1000,(s.left || 1000)+40));
-  $('moneyCredit').textContent = 'Credit: '+credits(s.credit);
+  drawMoney();
   $('moneyStats').textContent = s.games ? s.games+(s.games===1 ? ' game · ' : ' games · ')+credits(s.played)+' played · '+credits(s.won)+' won' : '';
 }
 async function pollSlot() {
@@ -2393,13 +2445,15 @@ async function pollSlot() {
     if (before!==version && slot?.open) { clearTimeout(slotTimer); slotTimer = setTimeout(pollSlot,100); }
   }
 }
+// A late tap is part of the game, not an error.
+const late = {409:'Too late!'};
 async function slotCommand(data,errors={},target='slotMessage') {
   ++pending;
   ++version;
   $(target).textContent = '';
   try {
-    await request('slot',data,{402:trusted() ? 'Not enough credits. Add some to play.' : 'Not enough credits. Ask an admin for more.',403:'Only an admin can add credits.',409:'The machine is busy or closed. Try again.',
-      500:'Fireplace can’t save the credit. Check the disk and permissions.',503:'The slot machine isn’t available on this fireplace.',...errors});
+    await request('slot',data,{402:trusted() ? 'Not enough credits. Add some to play.' : 'Not enough credits. Ask an admin for more.',403:'Only an admin can add credits.',423:'Somebody else is playing.',409:'The machine is busy or closed. Try again.',
+      500:'Fireplace can’t save the credit. Check the disk and permissions.',503:'The casino isn’t available on this fireplace.',...errors});
     return true;
   } catch (e) { $(target).textContent = e.message; return false; }
   finally {
@@ -2426,10 +2480,102 @@ for (const b of $('slotFruits').children) b.onclick = () => {
   chooseSlot(slot.fruits.includes(name) ? slot.fruits.filter(f=>f!==name) : [...slot.fruits,name],slot.stake);
 };
 for (const b of $('slotStakes').children) b.onclick = () => chooseSlot(slot.fruits,Number(b.dataset.stake));
-$('slotOpen').onclick = () => slotCommand({action:'open'},{409:'Close the video first.'});
+for (const b of $('slotMachines').children) b.onclick = () => {
+  if (slot?.open && b.dataset.machine===slot.machine) return;
+  slotCommand({action:'open',machine:b.dataset.machine},{409:slot?.open ? 'Wait until the game is over.' : 'Close the video first.'});
+};
+$('payIn').onclick = () => slotCommand({action:'payin'},{402:'Your pocket is empty, or the machine is full.'});
+$('payOut').onclick = () => slotCommand({action:'payout'},{402:'The machine is empty, or your pocket is full.',409:'Wait until the game is over.'});
+$('leaveSeat').onclick = () => slotCommand({action:'leave'},{409:'Wait until the game is over.'});
+$('rename').onclick = () => {
+  $('nameError').textContent = '';
+  $('nameValue').value = slot?.me?.name || '';
+  $('nameDialog').showModal();
+};
+$('cancelName').onclick = () => $('nameDialog').close();
+$('nameForm').onsubmit = async event => {
+  event.preventDefault();
+  if (await slotCommand({action:'name',name:$('nameValue').value.trim()},{400:'Enter up to 20 characters.',409:'Somebody else has this name.'},'nameError'))
+    $('nameDialog').close();
+};
+
+// The roulette table. Every tap puts one chip on a field, and all phones see it.
+const redNumbers = [1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36];
+const pocketColor = n => n==='0' || n==='00' ? 'Green' : redNumbers.includes(Number(n)) ? 'Red' : 'Black';
+const chipValues = [100,500,1000,5000,0];
+const chipText = n => n<1000 ? String(n) : String(Math.floor(n/100)/10)+'k';
+let chip = 100;
+const spots = new Map();
+for (const value of chipValues) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = value ? 'chip c'+value : 'chip off';
+  b.textContent = value ? chipText(value) : '−';
+  b.setAttribute('role','radio');
+  b.setAttribute('aria-label',value ? 'Bet '+credits(value) : 'Take chips off a field');
+  b.title = b.getAttribute('aria-label');
+  b.onclick = () => { chip = value; drawChips(); };
+  $('tableChips').append(b);
+}
+function drawChips() { [...$('tableChips').querySelectorAll('.chip')].forEach((b,i) => b.setAttribute('aria-checked',chipValues[i]===chip)); }
+drawChips();
+const wipe = document.createElement('button');
+wipe.type = 'button';
+wipe.title = 'Take all chips off the table';
+wipe.className = 'outline';
+wipe.textContent = 'Clear';
+wipe.onclick = () => { bets.length = 0; slotCommand({action:'wipe'},late); };
+$('tableChips').append(wipe);
+for (const [spot,text,wide,color] of [['0','0',3,'green'],['00','00',3,'green'],
+  ...Array.from({length:36},(_,i) => [String(i+1),String(i+1),1,pocketColor(i+1).toLowerCase()]),
+  ['column1','1 · 4 · 7 …',2],['column2','2 · 5 · 8 …',2],['column3','3 · 6 · 9 …',2],
+  ['dozen1','1 – 12',2],['dozen2','13 – 24',2],['dozen3','25 – 36',2],
+  ['red','Red',2,'red'],['black','Black',2,'black'],['odd','Odd',2],['low','1 – 18',2],['high','19 – 36',2],['even','Even',2]]) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'w'+wide+' '+(color || '');
+  b.dataset.spot = spot;
+  b.append(text,document.createElement('b'));
+  b.onclick = () => placeBet(spot);
+  spots.set(spot,b);
+  $('tableSpots').append(b);
+}
+function drawBets() {
+  for (const [spot,b] of spots) {
+    const amount = slot.bets[spot] || 0, mark = b.lastElementChild;
+    if (mark.textContent!==(amount ? chipText(amount) : '')) mark.textContent = amount ? chipText(amount) : '';
+    b.setAttribute('aria-label',b.firstChild.data+(amount ? ', '+credits(amount) : ''));
+  }
+}
+const bets = [];
+let betting = false;
+async function placeBet(spot) {
+  if (!slot || slot.phase!=='idle') return;
+  const amount = chip, all = {...slot.bets};
+  $('slotMessage').textContent = '';
+  if (!amount && !all[spot]) return;
+  if (amount && slot.total+amount>slot.credit) { $('slotMessage').textContent = 'Not enough credits for this chip.'; return; }
+  if (amount && slot.total+amount>slot.tableLimit) { $('slotMessage').textContent = 'The table takes at most '+credits(slot.tableLimit)+' a game.'; return; }
+  const total = slot.total+(amount || -all[spot]);
+  if (amount) all[spot] = (all[spot] || 0)+amount;
+  else delete all[spot];
+  navigator.vibrate?.(10);
+  bets.push({action:'bet',spot,amount});
+  ++version;
+  updateSlot({...slot,bets:all,total});
+  if (betting) return;
+  betting = true;
+  ++pending;
+  // One after the other, in the order of the taps
+  while (bets.length) {
+    try { await request('slot',bets.shift(),{...late,402:'Not enough credits for this chip.',422:'The table is full.',423:'Somebody else is playing.'}); }
+    catch (e) { $('slotMessage').textContent = e.message; bets.length = 0; }
+  }
+  betting = false;
+  --pending;
+  if (slot?.open) { clearTimeout(slotTimer); pollSlot(); }
+}
 $('slotClose').onclick = () => slotCommand({action:'close'});
-// A late tap is part of the game, not an error.
-const late = {409:'Too late!'};
 [...$('slotReels').children].forEach((b,i) => b.onclick = () => {
   const on = !slot.reels[i].held;
   updateSlot({...slot,reels:slot.reels.map((r,k)=>k===i ? {...r,held:on} : r)});
@@ -2487,7 +2633,12 @@ const touchMain = $('slotMain').onclick;
 $('slotMain').onclick = event => {
   if (slot?.phase!=='idle') return touchMain(event);
   $('slotMain').disabled = true;
-  slotCommand({action:'spin',fruits:slot.fruits.join(),stake:slot.stake});
+  if (!seated(slot)) slotCommand({action:'open',machine:slot.machine},{423:'Somebody else was faster.'});
+  else if (slot.machine==='roulette') {
+    // Two quick taps must not repeat the bets and spin at once.
+    if (!slot.total) slotReady = performance.now()+700;
+    slotCommand({action:slot.total ? 'roll' : 'again'});
+  } else slotCommand({action:'spin',fruits:slot.fruits.join(),stake:slot.stake});
 };
 let runTo = -1, running = false;
 async function runLane(lane) {
@@ -2568,23 +2719,217 @@ $('slotSling').onkeydown = event => {
   sendAim();
 };
 setInterval(() => { if (slot?.open && (slot.phase==='fry' || slot.phase==='overrun')) drawShow(); },100);
-$('openMoney').onclick = () => {
-  $('moneyError').textContent = $('moneyValue').value = '';
-  $('moneyDialog').showModal();
+// Accounts: an admin sees everybody's, and chooses who gets the credits.
+let accounts = [];
+const moneyTarget = () => slot?.personal && admin.me ? accounts.find(a => a.id===Number($('moneyAccount').value)) : null;
+function drawMoney() {
+  const target = moneyTarget();
+  $('moneyFor').hidden = !slot?.personal || !admin.me;
+  $('moneyCredit').textContent = target ? 'Credit: '+credits(target.credit) :
+    slot?.personal ? (slot.player ? 'For '+slot.player+', who is playing' : 'Nobody is playing') : 'Credit: '+credits(slot.credit);
+}
+async function loadAccounts(target='accountsError') {
+  if (!admin.me) return;
+  try {
+    const state = await request('accounts',undefined,{403:'Log in as admin first.'});
+    accounts = state.accounts;
+    $('personal').setAttribute('aria-checked',!!state.personal);
+    $('personalInfo').textContent = state.personal ?
+      'Every browser has an account. Whoever taps PLAY plays with it, one at a time. The pot and the egg basket belong to everybody.' :
+      'Everybody plays with the credits in the machine, and can pay them out into their own pocket. When you turn this on, the credits in the machine move to your account.';
+    const chosen = $('moneyAccount').value;
+    $('moneyAccount').replaceChildren(...accounts.map(a => new Option(a.name+(a.me ? ' (this device)' : a.playing ? ' (playing)' : ''),a.id)));
+    $('moneyAccount').value = accounts.some(a => String(a.id)===chosen) ? chosen : (accounts.find(a => a.playing) || accounts.find(a => a.me) || accounts[0])?.id ?? '';
+    $('accountList').replaceChildren(...accounts.map(accountRow));
+    if (slot) drawMoney();
+  } catch (e) { $(target).textContent = e.message; }
+}
+function accountRow(a) {
+  const li = document.createElement('li'), text = document.createElement('div'), name = document.createElement('strong'), info = document.createElement('div');
+  const credit = document.createElement('span'), tools = document.createElement('div');
+  name.textContent = a.name;
+  name.dir = 'auto';
+  info.className = 'muted';
+  info.textContent = [a.playing && 'Playing now',a.me && 'This device',a.games ? a.games+(a.games===1 ? ' game' : ' games')+' · '+credits(a.won)+' won' : 'No games yet'].filter(Boolean).join(' · ');
+  credit.className = 'credit';
+  credit.textContent = credits(a.credit);
+  text.append(name,info);
+  tools.className = 'actions';
+  const button = (label,path,act) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'iconBtn';
+    b.title = label;
+    b.setAttribute('aria-label',label+', '+a.name);
+    b.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg>';
+    b.onclick = act;
+    tools.append(b);
+    return b;
+  };
+  if (a.waiting) {
+    info.textContent += ' · '+credits(a.waiting)+' on the way out';
+    button('Give back '+credits(a.waiting),'M9 7 4 12l5 5M4 12h11a5 5 0 0 1 0 10h-2',() => confirmAction('Give back '+credits(a.waiting)+'?',
+      'The other system has not said OK. Check there that it doesn’t know the code, or “'+a.name+'” gets the credits twice.','Give back',
+      async () => { if (await slotCommand({action:'refund',account:a.id},{404:'The answer has arrived meanwhile.',409:'This account is full.',429:cashErrors[429]},'accountsError')) loadAccounts(); }));
+  }
+  if (slot?.personal) button('Add credits','M12 5v14M5 12h14',() => openMoney(a.id));
+  button('Remove account','M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',() => confirmAction('Remove this account?',
+    '“'+a.name+'” loses '+credits(a.credit)+'. A browser that is still connected gets a new, empty account.','Remove',
+    async () => { if (await slotCommand({action:'remove',account:a.id},{409:'Wait until this player is done and has no code on the way out.',404:'This account is gone already.'},'accountsError')) loadAccounts(); })).disabled = !!a.playing;
+  li.append(text,credit,tools);
+  return li;
+}
+$('openAccounts').onclick = () => {
+  $('accountsError').textContent = '';
+  $('accountList').replaceChildren();
+  setupCashier(false);
+  $('accountsDialog').showModal();
+  loadAccounts();
+  loadCashier();
 };
+// Cashing out: the credits become a code for another system.
+const cashErrors = {402:'You have no credits to cash out.',409:'Wait until the game is over.',412:'Cashing out is turned off.',
+  422:'The other system said no. Your credits are back.',429:'Somebody else is cashing out. Try again in a moment.',
+  500:'Fireplace can’t save this. Check the disk and permissions.',502:'The other system can’t be reached. Your credits are back.',
+  504:'The other system hasn’t said OK yet. Try again, or ask an admin. Your credits aren’t lost.'};
+let cashing = false, cashed = false;
+function drawCash() {
+  if (!$('cashDialog').open || !slot) return;
+  const waiting = slot.me?.waiting || 0, amount = waiting || slot.me?.credit || 0;
+  $('cashText').textContent = waiting ? credits(waiting)+' are on the way out. The other system hasn’t said OK yet.' :
+    cashed && !amount ? 'Done! This is your code:' : amount ? 'All your credits become one code. You can’t take it back.' : slot.personal || !slot.credit ? 'You have no credits to cash out.' :
+    'Your pocket is empty. Pay out first, then cash out.';
+  $('cashGo').hidden = !amount;
+  $('cashGo').disabled = cashing || (!waiting && (!cashier || (!!slot.me?.seated && slot.phase!=='idle')));
+  $('cashGo').textContent = cashing ? 'Sending…' : waiting ? 'Try again' : 'Cash out '+credits(amount);
+}
+async function loadVouchers() {
+  try {
+    const {vouchers} = await request('vouchers');
+    $('cashList').replaceChildren(...vouchers.filter(v => v.code).map(v => {
+      const li = document.createElement('li'), code = document.createElement('strong'), info = document.createElement('div'), copy = document.createElement('button');
+      code.textContent = v.code;
+      info.className = 'muted';
+      info.textContent = credits(v.amount)+' · '+new Date(v.date).toLocaleString([],{dateStyle:'medium',timeStyle:'short'});
+      copy.type = 'button';
+      copy.className = 'outline';
+      copy.textContent = 'Copy';
+      copy.setAttribute('aria-label','Copy the code '+v.code);
+      copy.onclick = async () => {
+        // Without HTTPS, browsers only copy what is selected, if at all.
+        getSelection().selectAllChildren(code);
+        let copied = false;
+        try { await navigator.clipboard.writeText(v.code); copied = true; }
+        catch { try { copied = document.execCommand('copy'); } catch {} }
+        copy.textContent = copied ? 'Copied' : 'Selected';
+      };
+      li.append(code,info,copy);
+      return li;
+    }));
+  } catch (e) { $('cashError').textContent = e.message; }
+}
+$('cashOut').onclick = () => {
+  cashed = false;
+  $('cashError').textContent = '';
+  $('cashList').replaceChildren();
+  $('cashDialog').showModal();
+  drawCash();
+  loadVouchers();
+};
+$('closeCash').onclick = () => $('cashDialog').close();
+$('cashGo').onclick = async () => {
+  cashing = true;
+  cashed = false;
+  drawCash();
+  const done = await slotCommand({action:'cash'},cashErrors,'cashError');
+  cashing = false;
+  cashed = done;
+  if (done) loadVouchers();
+  drawCash();
+};
+// Where the codes go. The key can be replaced, but not read.
+let cashierKnown = false;
+function setupCashier(open) {
+  $('cashierForm').hidden = !open;
+  $('cashierSetup').setAttribute('aria-expanded',open);
+  $('cashierKey').value = $('cashierError').textContent = '';
+}
+async function loadCashier() {
+  try {
+    const state = await request('cashier',undefined,{403:'Log in as admin first.'});
+    cashierKnown = !!state.key;
+    $('cashierState').textContent = state.url ? 'Codes go to '+new URL(state.url).host : 'Turned off';
+    $('cashierSetup').textContent = state.url ? 'Change' : 'Set up';
+    $('cashierUrl').value = state.url;
+    $('cashierMethod').value = state.method;
+    $('cashierKey').required = !cashierKnown;
+    $('cashierHint').textContent = cashierKnown ? 'Leave the key empty to keep the current one.' : 'At least 16 characters. Copy the key to the other system now. It can’t be shown again.';
+    $('cashierOff').hidden = !state.url;
+  } catch (e) { $('cashierError').textContent = e.message; }
+}
+$('cashierSetup').onclick = () => setupCashier($('cashierForm').hidden);
+$('cashierNew').onclick = () => {
+  $('cashierKey').value = [...crypto.getRandomValues(new Uint8Array(24))].map(b => b.toString(16).padStart(2,'0')).join('');
+  $('cashierKey').select();
+  $('cashierHint').textContent = 'Copy the key to the other system now. It can’t be shown again.';
+};
+async function cashierCommand(data) {
+  $('cashierError').textContent = '';
+  try {
+    await request('cashier',data,{400:'Enter a complete URL with http:// or https://, without spaces or #.',403:'Log in as admin first.',
+      422:'The key needs 16 to 128 letters, digits or signs, without spaces.',500:'Fireplace can’t save this. Check the disk and permissions.'});
+    setupCashier(false);
+    await refresh();
+    loadCashier();
+  } catch (e) { $('cashierError').textContent = e.message; }
+}
+$('cashierForm').onsubmit = event => {
+  event.preventDefault();
+  cashierCommand({action:'save',url:$('cashierUrl').value.trim(),method:$('cashierMethod').value,key:$('cashierKey').value.trim()});
+};
+$('cashierOff').onclick = () => confirmAction('Turn off cashing out?','The URL and the key are deleted. Codes that players already have stay valid in the other system.','Turn off',
+  () => cashierCommand({action:'off'}));
+$('closeAccounts').onclick = () => $('accountsDialog').close();
+$('personal').onclick = async () => {
+  const on = $('personal').getAttribute('aria-checked')!=='true';
+  if (await slotCommand({action:'personal',on:Number(on)},{403:'Log in as admin first.',409:'Wait until the game is over.'},'accountsError')) {
+    await refresh();
+    loadAccounts();
+  }
+};
+$('moneyAccount').onchange = drawMoney;
+async function openMoney(id) {
+  $('moneyError').textContent = $('moneyValue').value = '';
+  if (slot?.personal) await loadAccounts('moneyError');
+  if (id) $('moneyAccount').value = id;
+  drawMoney();
+  $('moneyDialog').showModal();
+}
+$('openMoney').onclick = () => openMoney();
+setInterval(() => { if (!document.hidden && $('accountsDialog').open && !pending) loadAccounts(); },3000);
 $('closeMoney').onclick = () => $('moneyDialog').close();
-const addMoney = amount => slotCommand({action:'credit',amount},{400:'Enter 100 to 100’000 credits, in steps of 100.',409:'The machine holds at most 1’000’000 credits.'},'moneyError');
+const forAccount = data => { const target = moneyTarget(); return target ? {...data,account:target.id} : data; };
+async function addMoney(amount) {
+  const done = await slotCommand(forAccount({action:'credit',amount}),{400:'Enter 100 to 100’000 credits, in steps of 100.',404:'This account is gone.',
+    409:slot?.personal && !moneyTarget() ? 'Nobody is playing.' : 'More than 1’000’000 credits don’t fit.'},'moneyError');
+  if (slot?.personal) await loadAccounts('moneyError');
+  return done;
+}
 for (const b of $('moneyAmounts').children) b.onclick = () => addMoney(Number(b.dataset.money));
 $('moneyForm').onsubmit = async event => {
   event.preventDefault();
   if (await addMoney($('moneyValue').valueAsNumber)) $('moneyValue').value = '';
 };
-$('moneyReset').onclick = () => confirmAction('Set the credit to zero?','The credit is removed from the slot machine. The pot stays.','Set to zero',
-  () => slotCommand({action:'reset'},{409:'Wait until the game is over.'},'moneyError'));
+$('moneyReset').onclick = () => confirmAction('Set the credit to zero?',
+  moneyTarget() ? '“'+moneyTarget().name+'” loses all credits. The pot stays.' : 'The credit is removed from the machine. The pot stays.','Set to zero',
+  async () => {
+    await slotCommand(forAccount({action:'reset'}),{409:'Wait until the game is over.'},'moneyError');
+    if (slot?.personal) loadAccounts('moneyError');
+  });
 
 // Debug mode: an admin starts whatever should be looked at.
 const debugEvents = [
-  ['Quick games',{whack:'Whack the fox',race:'Chicken race',buckets:'Where is Carmelo?',road:'Cross the road',tower:'Chicken tower',choir:'Chicken choir'}],
+  ['Quick games',{whack:'Whack the fox',race:'Chicken race',buckets:'Where is Carmelo?',road:'Cross the road',tower:'Chicken tower',choir:'Chicken choir',slaughter:'Slaughterhouse'}],
   ['Party games',{fry:'Fry the chicken',throw:'Throw the chicken',egg:'Lay the golden egg',overrun:'Chicken overrun',basket:'Egg panic'}],
   ['Big moments',{winner:'Biggest winner ever',golden:'The golden egg'}],
   ['Spin, and the light stops on',{fruit:'A picked fruit',cherry:'Cherry',fox:'Fox',rotten:'Rotten egg',joker:'Carmelo'}],

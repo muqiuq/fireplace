@@ -21,5 +21,7 @@ private:
 };
 
 std::string sha256(const std::string& data);
+// Lowercase hexadecimal HMAC-SHA256.
+std::string hmacSha256(const std::string& key,const std::string& data);
 // Empty if the file cannot be read completely.
 std::string sha256File(const std::filesystem::path& file);

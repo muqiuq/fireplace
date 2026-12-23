@@ -1,6 +1,7 @@
 #include "audio.hpp"
 #include "library.hpp"
 #include "music.hpp"
+#include "slot.hpp"
 #include <cstdlib>
 #include <unistd.h>
 
@@ -113,6 +114,20 @@ void checkMusic() {
     music.control("repeat","off");
     for (int n=0;n<300 && has(R"("playing":1)");++n) render();
     check(has(R"("playing":0)") && has(R"("failed":0)"),"stop at playlist end");
+    {
+        // The song waits while the hens sing, and then continues.
+        SlotMachine slot({});
+        FireAudio stage(&music,nullptr,&slot);
+        check(slot.trigger("choir")==204,"start the choir");
+        for (int n=0;n<500 && !slot.alone();++n) SDL_Delay(10);
+        check(slot.alone(),"the hens sing alone");
+        music.control("play","");
+        SDL_Delay(900);
+        check(slot.alone() && has(R"("playing":1)") && has(R"("elapsed":0.0)"),"music waits for the choir");
+        slot.close();
+        for (int n=0;n<300 && has(R"("playing":1)");++n) SDL_Delay(10);
+        check(!slot.alone() && has(R"("playing":0)") && has(R"("failed":0)"),"music continues after the choir");
+    }
     FireAudio device(&music);
     music.control("play","");
     for (int n=0;n<150 && has(R"("playing":1)");++n) SDL_Delay(10);

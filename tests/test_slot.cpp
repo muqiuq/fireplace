@@ -1,3 +1,4 @@
+#include "purses.hpp"
 #include "slot.hpp"
 
 #include <algorithm>
@@ -74,7 +75,7 @@ struct Table {
     void quick(Mini kind,std::array<int,3> reels={feather,egg,pan}) {
         int steps=((4-now().light)%20+20)%20, next=int(kind)-1;
         if (last && last==before) next=(int(kind)-1-last+Slot::minis)%Slot::minis;
-        check(next<(last && last==before ? 5 : 6),"the same game three times");
+        check(next<(last && last==before ? Slot::minis-1 : Slot::minis),"the same game three times");
         before=last;
         last=int(kind);
         b.numbers={steps,reels[0],reels[1],reels[2],feather,egg,pan,19,0,0,next};
@@ -520,6 +521,279 @@ void choir() {
     listen({0,1,2});
     t.b.wait(4.6);
     check(t.now().phase==Phase::Treat && t.now().treat==10,"nobody sings");
+}
+
+// Hens run over the block towards the exit.
+void slaughter() {
+    Table t;
+    auto& m=t.m;
+    using Gait=Slot::Gait;
+    for (auto gait:{Gait::Runs,Gait::Sprints,Gait::Stops,Gait::Turns,Gait::Sneaks}) {
+        double x=Slot::runnerAt(gait,0), t=0;
+        check(x==-Slot::runFrom && Slot::runnerAt(gait,-1)==x,"everybody starts far away");
+        for (; x<Slot::runTo; t+=.01) {
+            double next=Slot::runnerAt(gait,t);
+            check(std::abs(next-x)<.09,"nobody jumps");
+            x=next;
+        }
+        check(t<4.6,"everybody gets there");
+    }
+    int before=t.now().credit-100;
+    t.quick(Mini::Slaughter);
+    t.b.numbers={0,1,2,3,4,0,1};
+    t.b.wait(.03);
+    check(t.now().phase==Phase::Slaughter && t.b.numbers.empty() && has(m,"\"phase\":\"slaughter\"") && m.move(1)==409,"the hens are coming");
+    check(m.hop()==204 && t.now().hits==0 && m.hop()==204,"nobody is there yet");
+    int chops=0;
+    while (t.now().phase==Phase::Slaughter) {
+        auto v=t.now();
+        for (const auto& hen:v.herd)
+            if (hen.hit<0 && std::abs(Slot::runnerAt(hen.gait,v.at+Slot::chopSeconds-hen.at))<.1) { check(m.button(0)==204,"chop"); ++chops; break; }
+        t.b.wait(.01);
+    }
+    auto v=t.now();
+    check(v.phase==Phase::Treat && v.hits==7 && chops<=7 && v.treatTenths==8 && v.credit==before+80 &&
+          v.message=="Nobody got away! 80 C","all of them");
+    for (const auto& hen:v.herd) check(std::abs(Slot::runnerAt(hen.gait,hen.hit-hen.at))<=Slot::chopWidth,"only on the block");
+    t.b.wait(3);
+    t.quick(Mini::Slaughter);
+    t.b.numbers={4,4,4,4,4,4,4};
+    t.b.wait(.1);
+    m.hop();
+    double first=t.now().chopped;
+    t.b.wait(.2);
+    m.hop();
+    check(t.now().chopped>first+.1,"the cleaver needs a moment");
+    double left=t.now().left;
+    check(left>12 && left<Slot::slaughterSeconds,"the last one takes her time");
+    t.b.wait(left+.01);
+    check(t.now().phase==Phase::Treat && t.now().hits==0 && t.now().treat==10,"everybody escapes");
+}
+
+// The other machine
+void table() {
+    namespace rl=roulette;
+    std::set<int> all(rl::wheel.begin(),rl::wheel.end());
+    check(all.size()==38 && *all.begin()==0 && *all.rbegin()==rl::doubleZero,"every pocket once");
+    int reds=0;
+    for (size_t i=0; i<38; ++i) {
+        reds+=rl::red(rl::wheel[i]);
+        int here=rl::wheel[i], next=rl::wheel[(i+1)%38];
+        check(rl::place(here)==int(i),"place");
+        if (here && here!=rl::doubleZero && next && next!=rl::doubleZero) check(rl::red(here)!=rl::red(next),"colors take turns");
+    }
+    check(reds==18,"18 red numbers");
+    // Every chip loses the same share in the long run: 2 of 38.
+    for (int spot=0; spot<rl::spots; ++spot) {
+        int back=0;
+        for (int pocket=0; pocket<38; ++pocket) back+=rl::wins(spot,pocket)*rl::returns(spot);
+        check(back==36 && rl::find(rl::name(spot))==spot,"fair chips");
+    }
+    check(rl::find("37")==-1 && rl::find("")==-1 && rl::find("RED")==-1 && rl::name(37)=="00","names");
+    check(rl::wins(rl::Dozen2,24) && !rl::wins(rl::Dozen2,25) && rl::wins(rl::Column3,36) && rl::wins(rl::Column1,1) && !rl::wins(rl::Even,0) &&
+          !rl::wins(rl::Low,rl::doubleZero) && !rl::wins(rl::Black,rl::doubleZero) && rl::red(1) && !rl::red(2) && rl::red(12) && !rl::red(11),"the layout");
+
+    Table t(10000);
+    auto& m=t.m;
+    using Machine=Slot::Machine;
+    check(m.bet(17,100)==409 && m.roll()==409 && m.wipe()==409 && m.again()==409,"not at this machine");
+    t.spin(1,{feather,egg,pan});
+    check(m.play(Machine::Roulette)==409,"not during a game");
+    t.b.wait(6.6);
+    int credit=t.now().credit;
+    check(m.play(Machine::Roulette)==204 && t.now().machine==Machine::Roulette && !t.now().played && has(m,"\"machine\":\"roulette\"") &&
+          t.now().message=="Place your bets!","sit down at the table");
+    check(m.spin(lemon,1)==409 && m.select(lemon,1)==409 && m.roll()==400 && m.again()==400,"no reels here");
+    check(m.bet(-1,100)==400 && m.bet(rl::spots,100)==400 && m.bet(17,50)==400 && m.bet(17,-100)==400 && m.bet(17,20100)==400 &&
+          m.bet(17,20000)==402 && m.bet(17,500)==204 && m.bet(17,100)==204 && m.bet(rl::Black,1000)==204 && m.bet(rl::Red,300)==204 &&
+          m.bet(rl::Red,0)==204,"bets");
+    check(t.now().total==1600 && t.now().credit==credit && has(m,R"("bets":{"17":600,"black":1000},"total":1600)"),"chips cost nothing yet");
+    t.b.numbers={17};
+    check(m.press(Slot::Key::Main) && t.b.numbers.empty() && t.now().phase==Phase::Roll && t.now().credit==credit-1600,"spin");
+    check(m.bet(1,100)==409 && m.roll()==409 && m.payOut("me")==409 && m.play(Machine::Slot)==409,"no more bets");
+    double before=t.now().ball;
+    for (int i=0; i<82; ++i) {
+        auto v=t.now();
+        check(v.pocket<0 && !v.payout && has(m,"\"pocket\":null") && has(m,"\"past\":[]") && has(m,"\"result\":null") &&
+              v.ball>=before && v.ballOut>=0 && v.ballOut<=1,"the ball tells nothing");
+        before=v.ball;
+        t.b.wait(.1);
+    }
+    t.b.wait(.15);
+    check(t.now().pocket==17 && t.now().ballOut==0 && std::abs(t.now().ball-2*3.14159265*rl::place(17)/38)<1e-6 && t.now().credit==credit-1600,"it lies still");
+    t.b.wait(.7);
+    auto v=t.now();
+    check(v.phase==Phase::Idle && v.payout==600*36+2000 && v.credit==credit-1600+v.payout && !v.total && v.past[0]==17 && v.pasts==1 &&
+          has(m,R"("result":{"pocket":"17","payout":23600})") && v.message=="17 BLACK! You win 23’600 C!","a number pays 35 to 1");
+    check(m.again()==204 && t.now().total==1600 && m.wipe()==204 && !t.now().total && m.again()==204,"the same bets");
+    check(m.button(0)==409,"the last hit of a game does nothing");
+    t.b.wait(1.2);
+    t.b.numbers={37};
+    check(m.button(0)==204,"spin without a phone");
+    t.b.wait(9.1);
+    check(t.now().payout==0 && has(m,"\"past\":[\"00\",\"17\"]") && t.now().message=="00 GREEN. The house thanks you","double zero");
+    check(m.digit(0)==204 && m.digit(3)==204 && has(m,R"("bets":{"red":100,"even":100})"),"real buttons");
+    for (int i=0; i<9; ++i) check(m.bet(5,2000)==204,"fill the table");
+    check(m.bet(5,2000)==422 && m.payOut("me")==204 && !t.now().total,"the table's limit");
+    credit=t.now().credit;
+    check(!credit && m.payIn("me")==204,"pay in");
+    int credit0=t.now().credit;
+    m.bet(1,100);
+    t.b.numbers={1};
+    m.roll();
+    m.close();
+    check(has(m,"\"credit\":"+std::to_string(credit0+3500)+","),"closing pays");
+    m.open();
+    check(t.now().machine==Machine::Roulette && m.play(Machine::Slot)==204 && t.now().machine==Machine::Slot && !t.now().total,"back to the reels");
+}
+
+// Everybody's own money
+void purses(const fs::path& dir) {
+    using Machine=Slot::Machine;
+    auto file=dir/"purses.tsv";
+    Bench b;
+    const std::string ann(64,'a'), ben(64,'b'), eve(64,'c');
+    auto mine=[](Slot& m,const std::string& who) {
+        auto text=m.status(who);
+        auto at=text.find("\"credit\":",text.find("\"me\":"));
+        return std::stoi(text.substr(at+9));
+    };
+    {
+        Slot m(file,b.options());
+        m.credit(5000);
+        check(m.payOut("")==400 && m.payOut(ann)==204 && has(m,"\"credit\":0,") && mine(m,ann)==5000 && mine(m,ben)==0 && m.payOut(ann)==402,"pay out");
+        check(m.payIn(ben)==402 && m.payIn(ann)==204 && has(m,"\"credit\":5000,") && mine(m,ann)==0,"pay in");
+        check(m.payOut(ben)==204 && m.status().find("\"me\"")==std::string::npos && m.status(ann).find(ben)==std::string::npos &&
+              m.accounts(ann).find(ben)==std::string::npos,"keys stay here");
+        m.credit(1000);
+        m.open();
+        m.select(lemon,1);
+        b.numbers={2,feather,egg,pan,feather,egg,pan};
+        check(m.spin(lemon,1)==204 && m.payOut(ann)==409 && m.personalise(true,ann)==409,"not during a game");
+        b.wait(6.6);
+        check(m.payIn(ben)==204 && m.payOut(ben)==204,"in the pocket again");
+    }
+    int ben0;
+    {
+        Slot m(file,b.options());
+        ben0=mine(m,ben);
+        check(ben0==5900 && has(m,"\"credit\":0,"),"pockets survive a restart");
+        m.credit(1000);
+        check(m.personalise(true,"")==400 && m.personalise(true,ann)==204 && m.personalise(true,ben)==204 && has(m,"\"credit\":0,") && mine(m,ann)==1000,"the admin gets what was in the machine");
+        check(m.payOut(ann)==409 && m.payIn(ben)==409 && m.credit(100)==409,"nobody plays");
+        m.open();
+        check(m.view()->personal && m.view()->player.empty() && m.view()->message=="Who plays? Tap PLAY on your phone" && m.spin(lemon,1)==402 &&
+              m.allowed(ann)==423 && m.vacant(),"an empty seat");
+        check(m.play(Machine::Slot,ann)==204 && m.view()->player=="Henrietta" && m.view()->credit==1000 && mine(m,ann)==1000 && !m.vacant(),"Ann plays with her account");
+        check(m.allowed(ann)==204 && m.allowed(ben)==423 && m.play(Machine::Slot,ben)==423 && m.leave(ben)==423 && !m.mayClose(ben) && m.mayClose(ann),"one at a time");
+        b.numbers={(1-m.view()->light+20)%20,feather,egg,pan,feather,egg,pan};
+        check(m.spin(lemon,1)==204 && m.leave(ann)==409 && m.allowed(ben,true)==423,"a game");
+        b.wait(6.6);
+        check(m.view()->credit==1150 && mine(m,ann)==1150 && m.play(Machine::Slot,ben)==423 && has(m,"\"seat\":30"),"a win");
+        b.wait(29);
+        check(m.play(Machine::Roulette,ben)==423,"still her seat");
+        b.wait(1.1);
+        check(m.mayClose(ben) && m.play(Machine::Roulette,ben)==204 && m.view()->player=="Nugget" && m.view()->credit==ben0 && mine(m,ann)==1150 &&
+              m.view()->machine==Machine::Roulette && !m.view()->played,"Ben is next");
+        check(m.credit(100)==204 && mine(m,ben)==ben0+100 && m.credit(200,1)==204 && m.credit(200,99)==404 && m.credit(200,-1)==400,"credits for somebody");
+        auto list=m.accounts(ann);
+        check(list.find(R"("name":"Henrietta","credit":1350,"games":1,"played":100,"won":250,"playing":0,"me":1)")!=std::string::npos,"the overview");
+        check(list.find(R"("name":"Nugget","credit":)"+std::to_string(ben0+100)+R"(,"games":0,"played":0,"won":0,"playing":1,"me":0)")!=std::string::npos,"who plays");
+        check(m.rename(ben,"Ben 🐔")==204 && m.view()->player=="Ben 🐔" && m.rename(ann,"Ben 🐔")==409 && m.rename(ann,"")==400 && m.rename(ann,"a\tb")==400 &&
+              m.rename(ann,"123456789012345678901")==400 && m.rename(ann,"Ann \"%\"")==204 && m.accounts().find(R"("Ann \"%\"")")!=std::string::npos,"names");
+        check(m.remove(2)==409 && m.remove(77)==404,"not who plays");
+        // Cheering is for everybody, but only while it is harmless.
+        check(m.trigger("overrun")==204,"overrun");
+        b.wait(1.8+2.8+Slot::wheelSeconds+.1);
+        check(m.view()->phase==Phase::Overrun && m.allowed(eve,true)==204 && m.allowed(eve)==423 && m.play(Machine::Slot,eve)==423,"the whole room clucks");
+        m.trigger("stop");
+        ben0=m.view()->credit;
+    }
+    {
+        // A power cut or a restart while Ben sat there
+        Slot m(file,b.options());
+        check(has(m,"\"credit\":0,") && has(m,"\"personal\":1,\"player\":null") && mine(m,ben)==ben0 && mine(m,ann)==1350,"everybody has their money back");
+        m.play(Machine::Slot,ben);
+        b.wait(301);
+        check(!m.active() && mine(m,ben)==ben0 && has(m,"\"player\":null"),"after five minutes, too");
+        m.play(Machine::Slot,ben);
+        check(m.leave(ben)==204 && m.active() && m.vacant() && mine(m,ben)==ben0 && m.leave(ben)==409,"done");
+        m.play(Machine::Slot,ann);
+        check(m.leave(ben,true)==204 && m.play(Machine::Slot,ann)==204 && m.personalise(false,ann)==204 && has(m,"\"credit\":0,") && mine(m,ann)==1350 && m.payIn(ann)==204 &&
+              has(m,"\"credit\":1350,"),"back to one machine for all");
+        check(m.reset(2)==204 || m.reset(1)==204,"empty an account");
+        chmod(dir.c_str(),0500);
+        check(m.credit(100)==500 && m.credit(100,1)==500 && has(m,"\"credit\":1350,"),"a failed save changes nothing");
+        chmod(dir.c_str(),0700);
+    }
+    {
+        // Credits become codes.
+        auto cashed=dir/"cashed.tsv";
+        auto sign=[](int amount,int serial) { return std::to_string(amount)+"/"+std::to_string(serial); };
+        Voucher v;
+        {
+            Slot m(cashed,b.options());
+            m.credit(1000);
+            check(m.cash(ann,100,sign,"today",v)==402 && m.payOut(ann)==204,"only from the pocket");
+            m.credit(700);
+            b.numbers={98};
+            check(m.cash("",100,sign,"today",v)==400 && m.cash(ann,100,sign,"today",v)==204 && v.code=="1000/99" && mine(m,ann)==0 && has(m,"\"credit\":700,"),"a code");
+        }
+        Slot m(cashed,b.options());
+        Voucher again;
+        check(mine(m,ann)==0 && m.cash(ann,100,sign,"later",again)==200 && again.code==v.code && again.date=="today" && again.amount==1000,"open codes survive a restart");
+        check(m.settle("1000/99",true)==204 && m.settle("1000/99",true)==404 && m.settle("1000/99",false)==404 && mine(m,ann)==0 &&
+              m.vouchers(ann).find("1000/99")!=std::string::npos && m.vouchers(ben).find("1000/99")==std::string::npos,"paid once");
+        // Whoever sits at the machine cashes out what is in it.
+        check(m.personalise(true,ann)==204 && m.play(Machine::Roulette,ann)==204 && m.bet(17,100)==204 && m.roll()==204 && m.cash(ann,100,sign,"now",v)==409,"not while the ball rolls");
+        b.wait(60);
+        int left=mine(m,ann);
+        check(m.bet(17,100)==204 && m.cash(ann,100,sign,"now",v)==204 && v.amount==left && v.code==std::to_string(left)+"/0" && m.view()->credit==0 && m.view()->total==0,"from the seat");
+        check(m.settle(v.code,false)==204 && m.view()->credit==left && m.credit(100)==204,"back to the seat");
+        check(m.bet(17,100)==204 && m.cash(ben,100,sign,"now",v)==402 && m.view()->total==100,"somebody else leaves the table alone");
+        m.close();
+        chmod(dir.c_str(),0500);
+        check(m.cash(ann,100,sign,"now",v)==500 && mine(m,ann)==left+100,"no code without the disk");
+        chmod(dir.c_str(),0700);
+    }
+    // Many visitors: empty accounts make room, money never does.
+    Purses many;
+    many.enroll("rich").balance=100;
+    for (int i=0; i<300; ++i) many.enroll("guest"+std::to_string(i));
+    std::set<std::string> names;
+    for (const auto& p:many.all) names.insert(p.name);
+    check(many.all.size()==Purses::plenty && many.find("rich") && names.size()==many.all.size() && many.find("guest299")->id==301,"room for guests");
+}
+
+// Nobody can make money by paying in and out at the same time.
+void rush(const fs::path& dir) {
+    Slot m(dir/"rush.tsv");
+    m.credit(100000);
+    m.open();
+    std::atomic<bool> stop{false};
+    std::thread draw([&]{ while (!stop) { m.view(); m.status("0"); m.accounts(); } });
+    std::vector<std::thread> people;
+    for (int i=0; i<6; ++i) people.emplace_back([&,who=std::to_string(i)]{
+        for (int k=0; k<60; ++k) {
+            m.payOut(who);
+            m.payIn(who);
+            if (who=="5" && k%10==0) { m.close(); m.open(); }
+            if (who=="4") m.personalise(k%2,who);
+            if (who=="3") m.play(k%2 ? Slot::Machine::Slot : Slot::Machine::Roulette,who);
+            if (who=="2") m.leave(who,true);
+        }
+    });
+    for (auto& p:people) p.join();
+    stop=true;
+    draw.join();
+    m.close();
+    m.personalise(false,"4");
+    long long sum=0;
+    auto list=m.accounts();
+    for (size_t at=0; (at=list.find("\"credit\":",at))!=std::string::npos; ++at) sum+=std::stoi(list.substr(at+9));
+    auto text=m.status();
+    sum+=std::stoi(text.substr(text.find("\"credit\":")+9));
+    check(sum==100000,"not a credit more or less");
 }
 
 // One of the songs, never the same twice in a row, and the credits only after it.
@@ -1166,6 +1440,23 @@ Evening evening(Player player,unsigned seed) {
             }
             break;
         }
+        case Phase::Slaughter: {
+            // Let the cleaver go a moment before she is there, more or less.
+            while ((v=*m.view()).phase==Phase::Slaughter) {
+                if (player.react<0) { b.wait(.7+1.2*luck()); m.hop(); continue; }
+                double next=9;
+                for (const auto& hen:v.herd) for (double t=0; t<6 && hen.hit<0; t+=.01)
+                    if (Slot::runnerAt(hen.gait,v.at+t+Slot::chopSeconds-hen.at)>=0) {
+                        if (t>0) next=std::min(next,t);
+                        break;
+                    }
+                if (next>8) { b.wait(.2); continue; }
+                b.wait(std::max(0.,next+(player.aim>0 ? .1*error(rng) : 0)));
+                m.hop();
+                b.wait(.15);
+            }
+            break;
+        }
         case Phase::Treat:
             treats+=v.treat;
             sums[size_t(v.mini)]+=v.treatTenths;
@@ -1199,8 +1490,8 @@ void payback() {
     for (size_t i=0; i<running.size(); ++i) {
         auto e=running[i].get();
         std::printf("  %s: payback %.1f%% (quick games %.1f%%, party games %.1f%%, basket %.1f%%), wins %.1f%%,\n"
-                    "    a quick game every %.1f games (%.1f %.1f %.1f %.1f %.1f %.1f tenths), a party game every %.1f\n",cases[i].name,
-                    100*e.payback,100*e.treats,100*e.big,100*e.basket,100*e.wins,e.minis,e.average[1],e.average[2],e.average[3],e.average[4],e.average[5],e.average[6],e.parties);
+                    "    a quick game every %.1f games (%.1f %.1f %.1f %.1f %.1f %.1f %.1f tenths), a party game every %.1f\n",cases[i].name,
+                    100*e.payback,100*e.treats,100*e.big,100*e.basket,100*e.wins,e.minis,e.average[1],e.average[2],e.average[3],e.average[4],e.average[5],e.average[6],e.average[7],e.parties);
         fine=fine && e.payback>cases[i].low && e.payback<cases[i].high;
     }
     check(fine,"payback");
@@ -1417,12 +1708,29 @@ void sound() {
             check(run(1)>.05f,"action");
             run(20);
             check(loud.view()->phase==Phase::Idle && run(.3)<.001f,"quick games end");
-            b.numbers={(24-loud.view()->light)%20,feather,egg,pan,feather,egg,pan,0,0,10+kind};
+            b.numbers={(24-loud.view()->light)%20,feather,egg,pan,feather,egg,pan,0,0,10+kind%6};
             loud.spin(lemon,1);
             check(run(6.5)>.05f,"surprise");
             run(6);
             check(run(.3)<.001f,"surprises end");
         }
+        // The hens sing without other music, which has to wait until they are done.
+        for (const char* event:{"choir","overrun"}) {
+            loud.trigger(event);
+            check(!loud.alone(),"the music fades first");
+            run(5,.5f);
+            check(loud.alone() && loud.view()->solo && has(loud,"\"solo\":1"),"alone");
+            loud.trigger("stop");
+            check(!loud.view()->solo,"over");
+            run(.1,.5f);
+            check(!loud.alone(),"the music goes on");
+            run(8,.5f);
+        }
+        loud.trigger("slaughter");
+        run(8,.5f);
+        check(!loud.alone() && !loud.view()->solo,"but only for them");
+        loud.trigger("stop");
+        run(8,.5f);
         // Music becomes quieter during a party game and returns.
         b.numbers={3,pan,pan,pan,0,0,0,0};
         loud.volume(0);
@@ -1487,6 +1795,10 @@ int main(int argc,char**) {
         road();
         tower();
         choir();
+        slaughter();
+        table();
+        purses(dir);
+        rush(dir);
         interrupted();
         fry();
         toss();

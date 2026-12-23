@@ -62,7 +62,7 @@ constexpr const char* scenes[]={"idle","spin","hold","win","lose","feathers","wi
     "taken","burnt","aim","flight","land","push","pop","hatch","fried","boiled","easter","golden",
     "smoke","basket","full","hens","wheel","spins","overrun","stampede","finale","points","rain","eggs",
     "pair","mark","ready","whack","race","finish","buckets","found","road","crossed","honk","tower","timber","choir","sing",
-    "champion","crown","world","papers","blackout","ufo","giant","parade","parachute","disco","splats","quake"};
+    "chop","chopped","table","roll","lucky","champion","crown","world","papers","blackout","ufo","giant","parade","parachute","disco","splats","quake"};
 
 void help() {
     std::cout << R"(Usage: fireplace [options]
@@ -84,16 +84,19 @@ void help() {
                         overrun, stampede, champion, crown, world, papers,
                         finale, points, rain, eggs, wheel, spins,
                         pair, mark, ready, whack, race, finish, buckets, found, road,
-                        crossed, honk, tower, timber, choir, sing, blackout, ufo, giant, parade, parachute,
-                        disco, splats or quake
+                        crossed, honk, tower, timber, choir, sing, chop, chopped, blackout,
+                        ufo, giant, parade, parachute, disco, splats or quake, or of the
+                        roulette table: table, roll, lucky
   --frames N            Exit after N frames and print performance
   --snapshot FILE.png   Render offscreen at window size and save the last frame
   --version             Print the app version and exit
   --help                Show this text
 Keys: W show remote URL, F fullscreen, Space pause, Up/Down heat, 1-5 flame colors,
       C clean up colors, V close video, S slot machine, R reload shader, Q/Esc quit
-Slot machine: 1-5 fruits, Left/Right stake, Space spin, 1-3 hold, S close.
+Slot machine: 1-5 fruits, Left/Right bet, Space spin, 1-3 hold, S close.
       In its games, Space acts, the arrows aim and 1-4 hit or choose
+Roulette (open it with a phone): 1-5 red, black, odd, even, 1 to 18, Right same bets,
+      Left no bets, Space spin, S close
 )";
 }
 
@@ -264,6 +267,23 @@ void prepareSlot(std::optional<SlotMachine>& slot,const Options& options,const s
     slot->open();
     slot->select(1|16,2);
     if (scene=="idle") return;
+    if (scene=="table" || scene=="roll" || scene=="lucky") {
+        namespace rl=roulette;
+        slot->play(SlotMachine::Machine::Roulette);
+        for (int pocket:{7,0,22,rl::doubleZero,31,18}) {
+            script->numbers={pocket};
+            slot->bet(rl::Red,100);
+            slot->roll();
+            wait(SlotMachine::rollSeconds);
+        }
+        for (auto [spot,amount]:{std::pair{17,500},{int(rl::Black),1000},{int(rl::Dozen2),1500},{int(rl::Column3),100},{32,5000},{int(rl::doubleZero),100}}) slot->bet(spot,amount);
+        wait(9);
+        if (scene=="table") return;
+        script->numbers={17};
+        slot->roll();
+        wait(scene=="roll" ? 3 : SlotMachine::rollSeconds+1);
+        return;
+    }
     if (scene=="spin" || scene=="hold") {
         spin(1,egg,pan,egg);
         if (scene=="hold") wait(2.5);
@@ -302,7 +322,7 @@ void prepareSlot(std::optional<SlotMachine>& slot,const Options& options,const s
         return;
     }
     constexpr const char* quick[]={"mark","ready","whack","race","finish","buckets","found","road","crossed","honk",
-                                   "tower","timber","choir","sing"};
+                                   "tower","timber","choir","sing","chop","chopped"};
     if (std::find(std::begin(quick),std::end(quick),scene)!=std::end(quick)) {
         auto start=[&](int kind) {
             int light=slot->view()->light;
@@ -311,12 +331,13 @@ void prepareSlot(std::optional<SlotMachine>& slot,const Options& options,const s
             wait(6.5);
         };
         bool road=scene=="road" || scene=="crossed" || scene=="honk";
-        bool tower=scene=="tower" || scene=="timber", choir=scene=="choir" || scene=="sing";
-        start(scene=="race" || scene=="finish" ? 1 : scene=="buckets" || scene=="found" ? 2 : road ? 3 : tower ? 4 : choir ? 5 : 0);
+        bool tower=scene=="tower" || scene=="timber", choir=scene=="choir" || scene=="sing", chop=scene=="chop" || scene=="chopped";
+        start(scene=="race" || scene=="finish" ? 1 : scene=="buckets" || scene=="found" ? 2 : road ? 3 : tower ? 4 : choir ? 5 : chop ? 6 : 0);
         if (scene=="mark") return;
         if (scene=="ready") { wait(1); return; }
         if (scene=="whack") script->numbers={1,1, 0,0, 0,1, 1,1, 2,1, 0,1, 1,0, 1,1, 0,1};
         else if (road) for (int i=0; i<SlotMachine::roads; ++i) script->numbers.push_back(int(1000*std::fmod((1.15+.3*i)/SlotMachine::roadPeriod[i]+1.5,1.)));
+        else if (chop) script->numbers={0,4,2,1,3,0,1};
         else script->numbers={2,1,0,1,2,0,1,1,2,0,3,1,2};
         wait(3.4);
         if (scene=="whack") {
@@ -338,6 +359,13 @@ void prepareSlot(std::optional<SlotMachine>& slot,const Options& options,const s
                 wait(.01);
             }
             wait(scene=="tower" ? .9 : .55);
+        } else if (chop) {
+            for (int left=scene=="chop" ? 2 : 7; left && slot->view()->phase==SlotMachine::Phase::Slaughter; wait(.01)) {
+                auto v=*slot->view();
+                for (const auto& hen:v.herd)
+                    if (hen.hit<0 && std::abs(SlotMachine::runnerAt(hen.gait,v.at+SlotMachine::chopSeconds-hen.at))<.1) { slot->hop(); --left; break; }
+            }
+            wait(scene=="chop" ? .3 : 1.2);
         } else if (choir) {
             wait(.85);
             if (scene=="sing") {

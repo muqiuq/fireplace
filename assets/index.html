@@ -244,17 +244,30 @@
     </section>
     <section class="card" id="slot" aria-labelledby="slotTitle" hidden>
       <div class="row">
-        <h1 id="slotTitle">Slot machine</h1>
+        <h1 id="slotTitle">Casino</h1>
         <button id="openMoney" class="outline">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
           Add credits
         </button>
       </div>
       <div class="row" id="slotAccount">
-        <div><span class="muted">Credits</span> <strong id="slotCredit"></strong></div>
+        <div><span class="muted" id="slotCreditLabel">Credits</span> <strong id="slotCredit"></strong></div>
         <div id="slotChips"><span id="slotEggs" title="Every game adds an egg. A full basket starts the egg panic."></span><span id="slotPot" title="Lay the golden egg to win the pot"></span></div>
       </div>
-      <button id="slotOpen" class="primary">Play on the fireplace</button>
+      <div class="row" id="purse">
+        <div id="purseText"></div>
+        <div id="purseButtons">
+          <button type="button" class="outline" id="payIn">Pay in</button>
+          <button type="button" class="outline" id="payOut">Pay out</button>
+          <button type="button" class="outline" id="cashOut" hidden>Cash out</button>
+          <button type="button" class="outline" id="rename">Rename</button>
+          <button type="button" class="outline" id="leaveSeat">I’m done</button>
+        </div>
+      </div>
+      <div id="slotMachines" role="group" aria-label="Play on the fireplace">
+        <button type="button" data-machine="slot">Chicken slots</button>
+        <button type="button" data-machine="roulette">Roulette</button>
+      </div>
       <div id="slotPanel" hidden>
         <div id="slotSay" role="status"></div>
         <div id="slotStage">
@@ -270,11 +283,11 @@
               </div>
             </fieldset>
             <fieldset>
-              <legend>Stake</legend>
+              <legend>Bet per fruit</legend>
               <div id="slotStakes">
-                <button type="button" data-stake="1" aria-pressed="false">1×</button>
-                <button type="button" data-stake="2" aria-pressed="false">2×</button>
-                <button type="button" data-stake="5" aria-pressed="false">5×</button>
+                <button type="button" data-stake="1" aria-pressed="false">100 C</button>
+                <button type="button" data-stake="2" aria-pressed="false">200 C</button>
+                <button type="button" data-stake="5" aria-pressed="false">500 C</button>
               </div>
             </fieldset>
           </div>
@@ -301,11 +314,16 @@
             <button type="button" aria-label="Lane 3">3</button>
             <button type="button" aria-label="Lane 4">4</button>
           </div>
+          <div id="tableBet">
+            <div id="tableChips" role="radiogroup" aria-label="Chip"></div>
+            <div id="tableSpots"></div>
+          </div>
           <div id="slotShow"><i class="picture"></i><strong></strong><span></span><div id="slotGauge"><i></i></div></div>
         </div>
         <button id="slotMain" class="primary"><b></b><small></small></button>
         <button id="slotClose" class="outline"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12v12H6Z"/></svg>Back to the fire</button>
       </div>
+      <button id="openAccounts" class="small subtle" hidden>Accounts</button>
       <button id="openDebug" class="small subtle" hidden>Debug: start an event</button>
       <div id="slotMessage" class="error" role="alert"></div>
     </section>
@@ -665,6 +683,7 @@
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
     </button>
   </div>
+  <label id="moneyFor" hidden>Account<select id="moneyAccount"></select></label>
   <div id="moneyCredit"></div>
   <div id="moneyAmounts">
     <button type="button" class="outline" data-money="500">+ 500 C</button>
@@ -684,6 +703,60 @@
     <span class="muted">Play money only</span>
     <button id="moneyReset" class="small subtle">Set to zero</button>
   </div>
+</dialog>
+<dialog id="accountsDialog" class="card inside" aria-labelledby="accountsTitle">
+  <div class="row">
+    <h1 id="accountsTitle">Accounts</h1>
+    <button class="iconBtn" id="closeAccounts" aria-label="Close">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+    </button>
+  </div>
+  <button class="row" type="button" role="switch" aria-checked="false" id="personal"><span>Everybody plays with their own account</span><i aria-hidden="true"></i></button>
+  <div class="muted" id="personalInfo"></div>
+  <div id="accountsError" class="error" role="alert"></div>
+  <ul id="accountList" class="list"></ul>
+  <section id="cashier">
+    <div class="row">
+      <div><strong>Cash out</strong><div class="muted" id="cashierState"></div></div>
+      <button type="button" class="outline" id="cashierSetup" aria-expanded="false" aria-controls="cashierForm">Set up</button>
+    </div>
+    <form id="cashierForm" hidden>
+      <div class="muted">Fireplace sends a signed code, the amount and the date to this URL. After the answer “OK”, the player sees the code and the credits are gone.</div>
+      <label for="cashierUrl">URL</label>
+      <input id="cashierUrl" type="url" maxlength="500" placeholder="https://example.com/cash" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+      <label for="cashierMethod">Send with</label>
+      <select id="cashierMethod"><option>POST</option><option>GET</option></select>
+      <label for="cashierKey">Preshared key</label>
+      <div class="row">
+        <input id="cashierKey" minlength="16" maxlength="128" pattern="[!-~]+" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button type="button" class="outline" id="cashierNew">Generate</button>
+      </div>
+      <div class="muted" id="cashierHint"></div>
+      <div class="row actionsRow"><button type="button" id="cashierOff">Turn off</button><button class="primary" id="cashierSave">Save</button></div>
+    </form>
+    <div id="cashierError" class="error" role="alert"></div>
+  </section>
+</dialog>
+<dialog id="cashDialog" class="card inside" aria-labelledby="cashTitle">
+  <div class="row">
+    <h1 id="cashTitle">Cash out</h1>
+    <button class="iconBtn" id="closeCash" aria-label="Close">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+    </button>
+  </div>
+  <div id="cashText"></div>
+  <button class="primary" id="cashGo"></button>
+  <div id="cashError" class="error" role="alert"></div>
+  <ul id="cashList" class="list"></ul>
+</dialog>
+<dialog id="nameDialog" class="card inside" aria-labelledby="nameTitle">
+  <h1 id="nameTitle">Your name</h1>
+  <form id="nameForm">
+    <label for="nameValue">The fireplace shows it while you play</label>
+    <input id="nameValue" maxlength="20" autocomplete="off" required>
+    <div id="nameError" class="error" role="alert"></div>
+    <div class="row actionsRow"><button type="button" id="cancelName">Cancel</button><button class="primary" id="saveName">Save</button></div>
+  </form>
 </dialog>
 <dialog id="debugDialog" class="card inside" aria-labelledby="debugTitle">
   <div class="row">

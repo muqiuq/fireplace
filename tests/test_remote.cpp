@@ -4,6 +4,8 @@
 #include "music.hpp"
 #include "screen.hpp"
 #include "slot.hpp"
+#include "cashier.hpp"
+#include "digest.hpp"
 #include "video.hpp"
 #include "video_library.hpp"
 #include "ytdlp.hpp"
@@ -133,6 +135,117 @@ void checkPairings(const std::string& home) {
     }
 }
 
+void checkCashier(const std::string& home) {
+    // RFC 4231, test case 2
+    check(hmacSha256("Jefe","what do ya want for nothing?")=="5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843","HMAC");
+    // Calculated with Python: int(hmac.new(key,b"00011800428",sha256).hexdigest()[:12],16)%10**9
+    check(Cashier::code(1180,428,std::string(16,'k'))=="0001-1800-4285-8608-2694","a code");
+    check(Cashier::code(1000000,9999,std::string(16,'k')).rfind("1000-0009-999",0)==0 &&
+          Cashier::code(1180,428,std::string(16,'l'))!=Cashier::code(1180,428,std::string(16,'k')),"amount, number and key");
+    for (auto yes:{"OK"," ok\r\n","\"OK\"",R"({"status":"OK"})",R"({ "id": 5, "list":[{"status":"no"}], "status" : "ok", "more":{"a":null} })",R"({"text":"a \"status\": b","status":"OK"})"})
+        check(Cashier::agrees(yes),yes);
+    for (auto no:{"","NO","OKAY","not OK","<html>OK</html>",R"({"status":"ERROR"})",R"({"status":"ERROR","message":"OK"})",R"({"status":200})",R"({"a":{"status":"OK"}})",
+                  R"({"text":"status","b":"OK"})",R"(["status","OK"])",R"({"status":"OK")",R"({"status":["OK"]})",R"({"status":"OK"} x)",R"({"a":"status":"OK"}})"})
+        check(!Cashier::agrees(no),no);
+    for (auto bad:{"","ftp://a","http://","https:///x","http://a b","http://a\"b","http://a\nb","javascript:alert(1)","http://a#b"}) check(!Cashier::validUrl(bad),bad);
+    check(Cashier::validUrl("http://192.168.1.4:8080/cash?token=a%20b") && Cashier::date().size()==25,"URL and date");
+    Cashier desk(home);
+    check(!desk.ready() && desk.save({"http://a/","short",true})==422 && desk.save({"http://a/","",true})==422 && desk.save({"a",std::string(16,'k'),true})==400 && !desk.ready(),"nothing saved");
+    check(desk.save({"http://a/",std::string(16,'k'),true})==204 && desk.save({"http://b/","",false})==204 && Cashier(home).settings().key==std::string(16,'k') &&
+          Cashier(home).settings().url=="http://b/" && !Cashier(home).settings().post,"the key stays");
+    struct stat info{};
+    check(stat((home+"/cashier").c_str(),&info)==0 && (info.st_mode&0777)==0600 && desk.forget() && desk.forget() && !desk.ready(),"private file");
+}
+
+// Credits leave as a code, against a real server and a real curl.
+template<typename Call,typename Status>
+void checkCash(Remote& remote,const httplib::Headers& host,const httplib::Headers& guest,Call call,Status status) {
+    const std::string key="preshared-key-0123456789";
+    struct Seen { std::string method,code,amount,date,rest; };
+    std::vector<Seen> seen;
+    std::mutex mutex;
+    std::string answer="OK";
+    int code=200;
+    std::atomic<int> delay{0};
+    httplib::Server other;
+    auto handle=[&](const httplib::Request& req,httplib::Response& res) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(int(delay)));
+        std::lock_guard<std::mutex> guard(mutex);
+        seen.push_back({req.method,req.get_param_value("code"),req.get_param_value("amount"),req.get_param_value("date"),req.get_param_value("token")});
+        res.status=code;
+        if (code==302) res.set_header("Location","/elsewhere");
+        res.set_content(answer,"text/plain");
+    };
+    other.Get("/cash",handle);
+    other.Post("/cash",handle);
+    int port=other.bind_to_any_port("127.0.0.1");
+    std::thread worker([&]{ other.listen_after_bind(); });
+    struct Stop { httplib::Server& s; std::thread& t; ~Stop() { s.stop(); t.join(); } } stop{other,worker};
+    other.wait_until_ready();
+    auto url="http://127.0.0.1:"+std::to_string(port)+"/cash";
+    auto has=[&](const httplib::Headers& who,const char* path,const std::string& text) { return status(who,path)->body.find(text)!=std::string::npos; };
+    auto offers=[&](const httplib::Headers& who,const char* text) { return httplib::Client(remote.address()).Get("/api/messages",who)->body.find(text)!=std::string::npos; };
+    call(host,"slot","action=reset");
+    call(guest,"slot","action=payin");
+    call(host,"slot","action=reset");
+    call(host,"slot","action=credit&amount=1100");
+    check(call(guest,"slot","action=payout")->status==204 && call(guest,"slot","action=cash")->status==412 && offers(guest,"\"cashier\":0"),"no cashier yet");
+    check(status(guest,"/api/cashier")->status==403 && call(guest,"cashier","action=save&method=POST&url="+url+"&key="+key)->status==403 &&
+          call(guest,"cashier","action=off")->status==403 && call(host,"cashier","action=save&method=PUT&url="+url+"&key="+key)->status==400 &&
+          call(host,"cashier","action=save&method=POST&url="+url)->status==422 && call(host,"cashier","action=save&method=POST&url="+url+"&key="+key)->status==204,"an admin sets the URL");
+    check(has(host,"/api/cashier",url) && has(host,"/api/cashier","\"key\":1") && !has(host,"/api/cashier",key) && offers(guest,"\"cashier\":1"),"the key stays here");
+    // Paid
+    auto paid=call(guest,"slot","action=cash");
+    check(paid->status==200,("cash out: "+std::to_string(paid->status)).c_str());
+    auto text=paid->body.substr(9,24);
+    check(paid->status==200 && seen.size()==1 && seen[0].method=="POST" && seen[0].code==text && seen[0].amount=="1100" && seen[0].date.size()==25 && seen[0].date[10]=='T' &&
+          paid->body.find(seen[0].date)!=std::string::npos,"the other side hears about it");
+    int serial=std::stoi(text.substr(8,1)+text.substr(10,3));
+    check(text.size()==24 && text==Cashier::code(1100,serial,key),"signed with the key");
+    check(has(guest,"/api/vouchers",text) && !has(host,"/api/vouchers",text) && status(httplib::Headers{},"/api/vouchers")->status==401 &&
+          has(guest,"/api/slot",R"("credit":0,"seated":0,"waiting":0})") && call(guest,"slot","action=cash")->status==402,"only this browser sees its code");
+    // Refused: the credits come back, and nobody sees the code.
+    auto fill=[&] { call(host,"slot","action=credit&amount=500"); call(guest,"slot","action=payout"); };
+    fill();
+    for (auto [status,body]:{std::pair{200,"no"},{200,R"({"status":"ERROR"})"},{201,"OK"},{302,"OK"},{403,"OK"}}) {
+        code=status; answer=body;
+        check(call(guest,"slot","action=cash")->status==422 && has(guest,"/api/slot",R"("credit":500,"seated":0,"waiting":0})"),"refused");
+    }
+    check(seen.size()==6 && !has(guest,"/api/vouchers",seen.back().code) && seen[1].code!=seen[2].code,"a new code each time");
+    // GET, with a parameter of its own
+    code=200; answer=R"({"status":"OK","id":7})";
+    check(call(host,"cashier","action=save&method=GET&url="+url+"%3Ftoken%3Dx")->status==204 && call(guest,"slot","action=cash")->status==200 &&
+          seen.back().method=="GET" && seen.back().rest=="x" && seen.back().amount=="500" && seen.back().date.size()==25 && seen.back().date[19]!=' ',"GET");
+    // The server fails: nobody knows whether it has the code, so it stays the same one.
+    fill();
+    code=500;
+    check(call(guest,"slot","action=cash")->status==504 && has(guest,"/api/slot",R"("credit":0,"seated":0,"waiting":500})") && has(guest,"/api/vouchers","\"code\":null"),"no answer");
+    auto lost=seen.back();
+    code=400;
+    check(call(guest,"slot","action=cash")->status==504 && has(guest,"/api/slot",R"("waiting":500})"),"only an OK or an admin ends it");
+    code=200; answer="OK";
+    delay=300;
+    int busy=0;
+    std::thread second([&]{ std::this_thread::sleep_for(std::chrono::milliseconds(100)); busy=call(guest,"slot","action=cash")->status; });
+    int first=call(guest,"slot","action=cash")->status;
+    second.join();
+    delay=0;
+    check(first==200 && busy==429 && seen.back().code==lost.code && seen.back().date==lost.date && has(guest,"/api/slot",R"("credit":0,"seated":0,"waiting":0})"),"the same code again");
+    // An admin gives it back.
+    fill();
+    code=503;
+    auto text2=status(guest,"/api/slot")->body;
+    auto at=text2.find("\"me\":{\"id\":")+11;
+    auto account="&account="+text2.substr(at,text2.find(',',at)-at);
+    check(call(guest,"slot","action=cash")->status==504 && has(host,"/api/accounts","\"waiting\":500}") && call(host,"slot","action=remove"+account)->status==409 &&
+          call(guest,"slot","action=refund"+account)->status==403 && call(host,"slot","action=refund"+account)->status==204 &&
+          call(host,"slot","action=refund"+account)->status==404 && has(guest,"/api/slot",R"("credit":500,"seated":0,"waiting":0})"),"give it back");
+    // Nobody is there: the code was never sent.
+    check(call(host,"cashier","action=save&method=GET&url=http://127.0.0.1:1/")->status==204 && call(guest,"slot","action=cash")->status==502 &&
+          has(guest,"/api/slot",R"("credit":500,"seated":0,"waiting":0})"),"unreachable");
+    check(call(host,"cashier","action=off")->status==204 && call(guest,"slot","action=cash")->status==412,"turn off");
+}
+
 // The PIN of the admins, with two paired browsers
 void checkAdmins(const std::string& home) {
     const char* type="application/x-www-form-urlencoded";
@@ -190,7 +303,51 @@ void checkAdmins(const std::string& home) {
         httplib::Client client(remote->address());
         check(url.size()>10 && client.Get(url)->status==204 && slot.status().find("\"credit\":1230,")!=std::string::npos,"the URL needs no PIN");
     }
+    // Everybody has an account, and one plays at a time.
+    auto status=[&](const httplib::Headers& who,const char* path="/api/slot") {
+        httplib::Client client(remote->address());
+        return client.Get(path,who);
+    };
+    auto has=[&](const httplib::Headers& who,const char* text){ return status(who)->body.find(text)!=std::string::npos; };
+    check(call(guest,"slot","action=personal&on=1")->status==403 && call(host,"slot","action=personal&on=2")->status==400 &&
+          call(host,"slot","action=personal&on=1")->status==204 && has(host,R"("credit":1230,"seated":0,)") && has(guest,R"("credit":0,"seated":0,)") &&
+          has(guest,R"("personal":1,"player":null)"),"personal accounts");
+    check(status(guest,"/api/accounts")->status==403 && status(host,"/api/accounts")->status==200 &&
+          status(host,"/api/accounts")->body.find(R"("credit":1230,)")!=std::string::npos,"the overview is for admins");
+    auto number=[&](const httplib::Headers& who) {
+        auto text=status(who)->body;
+        return text.substr(text.find("\"me\":{\"id\":")+11,text.find(",\"name\"")-text.find("\"me\":{\"id\":")-11);
+    };
+    auto account="&account="+number(guest);
+    check(call(guest,"slot","action=credit&amount=500"+account)->status==403 && call(host,"slot","action=credit&amount=500"+account)->status==204 &&
+          has(guest,R"("credit":500,"seated":0,)") && call(host,"slot","action=credit&amount=500&account=999")->status==404 &&
+          call(host,"slot","action=credit&amount=500&account=x")->status==400,"an admin fills an account");
+    check(call(guest,"slot","action=open")->status==204 && has(guest,R"("seated":1,)") && has(guest,R"("credit":500,)") &&
+          call(host,"slot","action=open&machine=roulette")->status==423 && call(host,"slot","action=spin&fruits=lemon&stake=1")->status==423 &&
+          call(host,"slot","action=select&fruits=lemon&stake=1")->status==423,"one at a time");
+    {
+        httplib::Client client(remote->address());
+        check(client.Get(url)->status==204 && has(guest,R"("credit":1500,"seated":1,)"),"the URL fills the account of the player");
+    }
+    check(call(guest,"slot","action=leave")->status==204 && has(guest,R"("credit":1500,"seated":0,)") &&
+          call(host,"slot","action=open&machine=roulette")->status==204 && call(guest,"slot","action=close")->status==423 &&
+          call(guest,"slot","action=leave")->status==423 && call(host,"slot","action=leave")->status==204,"the next one plays");
+    check(call(guest,"slot","action=open")->status==204 && call(host,"slot","action=leave")->status==204 && has(guest,R"("player":null)"),"an admin frees the seat");
+    {
+        // Signing out frees the seat, and the money stays.
+        auto visitor=pair();
+        auto theirs="&account="+number(visitor);
+        check(call(host,"slot","action=credit&amount=300"+theirs)->status==204 && call(visitor,"slot","action=open")->status==204 && !slot.vacant() &&
+              call(host,"slot","action=remove"+theirs)->status==409 && call(visitor,"logout","")->status==204 && slot.vacant() &&
+              status(host,"/api/accounts")->body.find(R"("credit":300,)")!=std::string::npos,"signing out leaves the seat");
+        check(call(guest,"slot","action=remove"+theirs)->status==403 && call(host,"slot","action=remove"+theirs)->status==204 &&
+              status(host,"/api/accounts")->body.find(R"("credit":300,)")==std::string::npos,"remove an account");
+    }
     start(remote);
+    check(has(guest,R"("credit":1500,"seated":0,)"),"accounts belong to the paired browser");
+    check(call(host,"slot","action=personal&on=0")->status==204 && call(host,"slot","action=payin")->status==204 && has(guest,R"("personal":0)"),"one machine for all");
+    slot.close();
+    checkCash(*remote,host,guest,call,status);
     check(sees(host,in) && refused(guest),"admins stay logged in after a restart");
     check(call(host,"admin","action=logout")->status==204 && refused(host) && sees(host,out),"log out");
     for (int i=0; i<4; ++i) check(call(guest,"admin","action=login&pin=0000")->status==403,"wrong PIN");
@@ -204,6 +361,9 @@ void checkAdmins(const std::string& home) {
     check(refused(host) && sees(host,out),"a damaged file keeps protecting");
     std::filesystem::remove(home+"/admin");
     check(sees(host,off) && call(host,"slot","action=credit&amount=100")->status==204,"deleting the file helps if the PIN is lost");
+    check(call(host,"admin","action=activate&pin=1234")->status==204 && call(host,"cashier","action=save&method=GET&url=http://127.0.0.1:9/&key=0123456789abcdef")->status==204 &&
+          Cashier(home).ready() && call(host,"admin","action=deactivate")->status==204 && !Cashier(home).ready() && call(host,"slot","action=cash")->status==412 &&
+          call(host,"cashier","action=save&method=GET&url=http://127.0.0.1:9/&key=0123456789abcdef")->status==403,"no codes without an admin");
     check(call(host,"admin","action=activate&pin=1234")->status==204 && call(host,"admin","action=deactivate")->status==204 &&
           sees(host,off) && call(host,"admin","action=dance")->status==400 && call(host,"slot","action=trigger&event=race")->status==403,"turn off");
 }
@@ -399,6 +559,7 @@ int main(int argc, char**) {
         ~Cleanup() { std::filesystem::remove_all(path); }
     } cleanup{dir};
     checkPairings(dir+"/home");
+    checkCashier(dir+"/cashier");
     checkAdmins(dir+"/admins");
     checkScreen(dir+"/schedule");
     bool monitor=true;
@@ -764,27 +925,50 @@ int main(int argc, char**) {
     check(game(R"("phase":"overrun")") && game(R"("spins":5,)") && game(R"("eggs":3,"basket":40,)") && game(R"("party":"overrun")") &&
           post("slot","action=push&taps=3")->status==204 && !game(R"("points":0,)"),"chicken overrun");
     slotSeconds+=60;
-    // Everything on the largest number: a marked field, a surprise and the choir.
+    // Everything on the largest number: a marked field, a surprise and the slaughterhouse.
     slotRandom=1000000;
     check(post("slot","action=hop")->status==409 && post("slot","action=spin&fruits=lemon&stake=1")->status==204 && game(R"("mini":"none")"),"spin for a quick game");
     slotSeconds+=7;
-    check(game(R"("phase":"ready")") && game(R"("mini":"choir","picking":0,)"),"quick game");
-    slotSeconds+=9;
-    check(game(R"("phase":"choir")") && game(R"("mini":"choir","picking":1,)") && post("slot","action=move&lane=0")->status==204 &&
-          post("slot","action=move&lane=3")->status==409,"a wrong note");
-    slotSeconds+=2;
-    check(game(R"("phase":"treat")") && !game(R"("treat":0,)"),"a small prize");
-    // The choir again, and then something else
+    check(game(R"("phase":"ready")") && game(R"("mini":"slaughter","picking":0,)") && game(R"("solo":0)"),"quick game");
+    slotSeconds+=4;
+    check(game(R"("phase":"slaughter")") && post("slot","action=hop")->status==204 && post("slot","action=move&lane=3")->status==409,"chop");
     slotSeconds+=60;
+    // The slaughterhouse again, and then something else
     check(post("slot","action=spin&fruits=lemon&stake=1")->status==204,"spin for the next quick game");
     slotSeconds+=7;
-    check(game(R"("mini":"choir")"),"twice in a row");
+    check(game(R"("mini":"slaughter")"),"twice in a row");
     slotSeconds+=60;
     check(post("slot","action=spin&fruits=lemon&stake=1")->status==204,"spin for the next quick game");
-    slotSeconds+=11;
-    check(game(R"("phase":"tower")") && game(R"("stacked":0,)") && post("slot","action=move&lane=3")->status==409 &&
-          post("slot","action=hop")->status==204,"never three times");
+    slotSeconds+=16;
+    check(game(R"("phase":"choir")") && game(R"("mini":"choir","picking":1,)") && game(R"("solo":1)") && post("slot","action=move&lane=0")->status==204 &&
+          post("slot","action=move&lane=3")->status==409,"never three times, and a wrong note");
+    slotSeconds+=2;
+    check(game(R"("phase":"treat")") && !game(R"("treat":0,)"),"a small prize");
     slotSeconds+=60;
+    // The other machine has the same money.
+    check(post("slot","action=reset")->status==204 && post("slot","action=credit&amount=2000")->status==204 &&
+          post("slot","action=bet&spot=17&amount=100")->status==409 && post("slot","action=roll")->status==409,"no chips on the slot machine");
+    check(post("slot","action=open&machine=poker")->status==400 && post("slot","action=open&machine=roulette")->status==204 &&
+          game(R"("credit":2000,)") && game(R"("machine":"roulette")") && post("slot","action=spin&fruits=lemon&stake=1")->status==409,"roulette");
+    check(post("slot","action=roll")->status==400 && post("slot","action=bet&spot=38&amount=100")->status==400 && post("slot","action=bet&spot=17")->status==400 &&
+          post("slot","action=bet&spot=17&amount=50")->status==400 && post("slot","action=bet&spot=17&amount=20100")->status==400 &&
+          post("slot","action=bet&spot=00&amount=100")->status==204 && post("slot","action=bet&spot=red&amount=500")->status==204 &&
+          game(R"("bets":{"00":100,"red":500},"total":600,)") && game(R"("credit":2000,)") && post("slot","action=bet&spot=17&amount=1500")->status==402,"chips");
+    check(post("slot","action=wipe")->status==204 && game(R"("total":0,)") && post("slot","action=bet&spot=00&amount=100")->status==204 &&
+          post("slot","action=bet&spot=red&amount=500")->status==204 && post("slot","action=roll")->status==204 && game(R"("phase":"roll")") &&
+          game(R"("credit":1400,)") && game(R"("pocket":null)") && game(R"("result":null)") && post("slot","action=wipe")->status==409 &&
+          post("slot","action=payout")->status==409,"the ball rolls and tells nothing");
+    slotSeconds+=60;
+    // The largest number is the double zero.
+    check(game(R"("result":{"pocket":"00","payout":3600})") && game(R"("credit":5000,)") && game(R"("past":["00"])") &&
+          post("slot","action=again")->status==204 && game(R"("total":600,)"),"double zero");
+    check(post("slot","action=payout")->status==204 && game(R"("credit":0,)") && game(R"("credit":5000,"seated":0,)") &&
+          post("slot","action=payout")->status==402 && post("slot","action=payin")->status==204 && game(R"("credit":5000,)") &&
+          game(R"("credit":0,"seated":0,)") && post("slot","action=payin")->status==402,"pay out and in");
+    check(post("slot","action=name&name=Berta")->status==204 && game(R"("name":"Berta")") && post("slot","action=name&name=")->status==400 &&
+          post("slot","action=personal&on=1")->status==403 && client.Get("/api/accounts",headers)->status==403 && client.Get("/api/accounts")->status==401,
+          "accounts need an admin");
+    check(post("slot","action=open")->status==204 && game(R"("machine":"slot")"),"back to the slot machine");
     check(post("slot","action=reset")->status==204 && post("slot","action=spin&fruits=lemon&stake=1")->status==402,"no money");
     auto credit=endpoint("slot-credit"), hit=endpoint("slot-main"), one=endpoint("slot-1"), four=endpoint("slot-4");
     auto amount=[&](const char* credits) { return client.Get(credit.substr(0,credit.rfind('/')+1)+credits)->status; };
@@ -920,7 +1104,7 @@ int main(int argc, char**) {
     check(display.smoke.message=="Hello" && display.embers.message=="Second" &&
           display.flames.message=="Third","independent effects");
     auto data=list()->body;
-    auto id=data.substr(data.find(R"("id":)")+5);
+    auto id=data.substr(data.find(R"("id":)",data.find(R"("messages":)"))+5);
     id=id.substr(0,id.find(','));
     check(data.find("queued")!=std::string::npos && data.find("Hello")!=std::string::npos,"manager");
     check(post("manage","id="+id+"&action=pause")->status==204 &&

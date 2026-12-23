@@ -1,6 +1,8 @@
 #include "slot.hpp"
+#include "purses.hpp"
 #include "slot_sound.hpp"
 #include "store.hpp"
+#include "text.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,18 +21,19 @@ constexpr auto idleLimit=std::chrono::minutes(5);
 constexpr double pi=3.14159265358979323846;
 constexpr double never=std::numeric_limits<double>::infinity();
 constexpr int fruitTenths=25, potPercent=2;         // Of the stake for one fruit
-constexpr int cornTenths=15, comfortTenths=5;       // Tenths of the price
+constexpr int cornTenths=15, comfortTenths=5;       // Tenths of the bet
 constexpr int pairTenths=1;
 constexpr int averageTenths=20, averageTreat=3;     // For a game that was interrupted
 // The quick games, by hits, place, a wrong or right bucket, and lanes crossed.
 constexpr int raceTenths[]={8,3,1,1}, bucketTenths[]={1,5}, roadTenths[]={1,1,2,3,5,8};
 constexpr int towerTenths[]={1,1,1,2,3,5,8}, choirTenths[]={1,2,3,6};
+constexpr int chopTenths[]={1,1,1,2,3,4,5,8};
 constexpr int boiledTenths=12, easterTenths=25, goldenTenths=100;
-constexpr double fryRate=.15;                       // 20 times the price after 20 seconds
+constexpr double fryRate=.15;                       // 20 times the bet after 20 seconds
 constexpr double burnLeast=1.8, burnShape=2.6;      // He never burns below 1.8 times
 constexpr double pushStep=.1, pushDecay=.42, popLimit=1.1, popRest=.3;
-constexpr int goldenCatch=5, rottenCatch=-3;        // In eggs. Two eggs are a tenth of the price
-// Points in thousandths of the price: nothing, a pair, three of a kind, the crowd, and all taps.
+constexpr int goldenCatch=5, rottenCatch=-3;        // In eggs. Two eggs are a tenth of the bet
+// Points in thousandths of the bet: nothing, a pair, three of a kind, the crowd, and all taps.
 constexpr int freeNothing=65, freePair=200, freeTriple=1350, crowdShare=200, tapShare=200;
 
 int count(unsigned picks) {
@@ -47,7 +50,7 @@ bool validStake(int stake) {
 enum class Kind { Stop, Quick, Party, Winner, Golden, Surprise, Light, Fruit, Reels };
 struct Event { const char* name; Kind kind; int value=0; };
 constexpr Event events[]={{"stop",Kind::Stop},
-    {"whack",Kind::Quick,1},{"race",Kind::Quick,2},{"buckets",Kind::Quick,3},{"road",Kind::Quick,4},{"tower",Kind::Quick,5},{"choir",Kind::Quick,6},
+    {"whack",Kind::Quick,1},{"race",Kind::Quick,2},{"buckets",Kind::Quick,3},{"road",Kind::Quick,4},{"tower",Kind::Quick,5},{"choir",Kind::Quick,6},{"slaughter",Kind::Quick,7},
     {"fry",Kind::Party,1},{"throw",Kind::Party,2},{"egg",Kind::Party,3},{"overrun",Kind::Party,4},{"basket",Kind::Party,5},
     {"winner",Kind::Winner},{"golden",Kind::Golden},
     {"blackout",Kind::Surprise,1},{"ufo",Kind::Surprise,2},{"giant",Kind::Surprise,3},{"parade",Kind::Surprise,4},
@@ -123,6 +126,10 @@ struct SlotMachine::Impl {
         double songSeconds=silentSeconds;
         std::array<double,cheers> cheeredAt{};
         int cheer=0;
+        std::array<Runner,runners> herd{};
+        double choppedAt=-10;
+        roulette::Bets bets{};
+        int pocket=-1;                              // Only at the roulette table
         bool trial=false;                           // An admin started it
         int treatTenths=0, treat=0;
         int tenths=0, prize=0, potWon=0;
@@ -137,6 +144,10 @@ struct SlotMachine::Impl {
     std::thread saver;
     bool changed=false, ending=false;
     Account account;
+    Purses purses;
+    Machine machine=Machine::Slot;
+    roulette::Bets bets{}, lastBets{};              // On the table, and those of the last game
+    std::vector<int> past;
     bool opened=false, golden=false;
     Clock::time_point openedAt, touched;
     Phase phase=Phase::Idle;
@@ -196,7 +207,10 @@ struct SlotMachine::Impl {
     void earn(int amount) {
         amount=std::min(amount,limit-account.balance);
         account.balance+=amount;
-        if (!game->trial) account.won+=amount;
+        if (!game->trial) {
+            account.won+=amount;
+            if (auto* mine=purses.find(purses.player)) mine->won+=amount;
+        }
         account.pending=std::max(0,account.pending-amount);
         game->paid+=amount;
         mark();
@@ -246,6 +260,13 @@ struct SlotMachine::Impl {
         case Phase::Road: return std::min(roadSeconds,game->step>roads ? game->hoppedAt+.7 : game->hitAt);
         case Phase::Tower: return !game->dropped || (lastHen(*game).good && game->dropped<towerHens) ? towerSeconds : lastHen(*game).at+dropSeconds+1;
         case Phase::Choir: return game->overAt<never ? game->overAt : answerFrom(*game)+answerSeconds(firstNotes+game->verse);
+        case Phase::Slaughter: {
+            // Until everybody has either lost her head or found the exit
+            double last=0;
+            for (const auto& hen:game->herd) last=std::max(last,hen.hit>=0 ? hen.hit+1 : outAt(hen));
+            return last;
+        }
+        case Phase::Roll: return rollSeconds;
         case Phase::Treat: return treatSeconds;
         case Phase::Prize: return game->potWon || game->tenths>=goldenTenths ? goldenSeconds : prizeSeconds;
         }
@@ -320,6 +341,18 @@ struct SlotMachine::Impl {
         case Phase::Choir:
             for (int i=0, before=-1; i<notes; ++i) before=g.melody[size_t(i)]=before<0 ? random(lanes) : (before+1+random(lanes-1))%lanes;
             singVerse(at,0);
+            break;
+        case Phase::Slaughter:
+            for (int i=0; i<runners; ++i) {
+                auto& hen=g.herd[size_t(i)];
+                hen.at=.5+runEvery*i;
+                hen.gait=Gait(random(5));
+                hen.hit=-1;
+                cue(hen.gait==Gait::Sprints ? slotsound::Panic : hen.gait==Gait::Sneaks ? slotsound::Bok : Cluck,after(at,hen.at),.5f,1+.07*(i*3%5));
+            }
+            g.choppedAt=-10;
+            loop(Scramble,at,.7f,Tune,.012,0,1.08);
+            cue(Cackle,after(at,.1),.6f,.75);
             break;
         case Phase::Idle:
             if (!g.trial) losses=g.paid ? 0 : losses+1;
@@ -570,6 +603,16 @@ struct SlotMachine::Impl {
             cue(slotsound::Sing,after(start,at+choirLead+noteEvery*i),1.1f,pitch(g.melody[size_t(i)]));
     }
 
+    // The slaughterhouse: when she reaches the exit.
+    static double outAt(const Runner& hen) {
+        static const auto needs=[] {
+            std::array<double,5> all{};
+            for (int i=0; i<5; ++i) while (runnerAt(Gait(i),all[size_t(i)])<runTo) all[size_t(i)]+=.02;
+            return all;
+        }();
+        return hen.at+needs[size_t(hen.gait)];
+    }
+
     void endMini(Clock::time_point at) {
         using namespace slotsound;
         auto& g=*game;
@@ -588,6 +631,7 @@ struct SlotMachine::Impl {
             g.treatTenths=towerTenths[hens];
             break;
         }
+        case Mini::Slaughter: good=g.hits>=4; g.treatTenths=chopTenths[std::min(g.hits,runners)]; break;
         case Mini::Choir: good=g.verse>1; g.treatTenths=choirTenths[g.verse]; break;
         default:
             good=g.step>roads;
@@ -874,18 +918,52 @@ struct SlotMachine::Impl {
         case Phase::Ready:
             enter(Phase(int(Phase::Whack)+int(g.mini)-1),end);
             break;
-        case Phase::Whack: case Phase::Race: case Phase::Buckets: case Phase::Road: case Phase::Tower: case Phase::Choir: endMini(end); break;
+        case Phase::Whack: case Phase::Race: case Phase::Buckets: case Phase::Road: case Phase::Tower: case Phase::Choir:
+        case Phase::Slaughter: endMini(end); break;
+        case Phase::Roll: settleTable(end); break;
         case Phase::Treat: goOn(end); break;
         case Phase::Prize: finish(end); break;
         case Phase::Idle: break;
         }
         return true;
     }
+    // The ball lies still.
+    void settleTable(Clock::time_point at) {
+        using namespace slotsound;
+        auto& g=*game;
+        past.insert(past.begin(),g.pocket);
+        if (past.size()>size_t(pastLimit)) past.pop_back();
+        int win=roulette::payout(g.bets,g.pocket);
+        if (win) earn(win);
+        enter(Phase::Idle,at);
+        hush(Tune,at);
+        if (win>=10*roulette::total(g.bets)) { cue(Fanfare,at,.9f); cue(Crowd,after(at,.2),.9f); cue(Crow,after(at,1.2),.7f); }
+        else if (win) { cue(slotsound::Win,at); cue(Cackle,after(at,.5),.7f); }
+        else { cue(Trombone,after(at,.1),.45f); cue(Cluck,after(at,.4),.5f); }
+    }
+    // The ball's angle on the wheel, against its direction, and how far out it runs.
+    static double ballAngle(int pocket,double t) {
+        double left=1-std::clamp(t/ballStops,0.,1.);
+        return 2*pi*roulette::place(pocket)/roulette::pockets-58*std::pow(left,2.2);
+    }
+    static double ballOut(double t) {
+        double u=t/ballStops;
+        if (u<.68) return 1;
+        if (u<.8) { double v=(u-.68)/.12; return 1-v*v; }
+        // Two hops over the frets
+        if (u<.91) { double v=(u-.8)/.11; return .34*4*v*(1-v); }
+        if (u<.98) { double v=(u-.91)/.07; return .13*4*v*(1-v); }
+        return 0;
+    }
+
     // End whatever is running, pay what it owes and silence it.
     void breakOff() {
         if (account.pending) {
             account.balance=std::min(limit,account.balance+account.pending);
-            if (!game || !game->trial) account.won+=account.pending;
+            if (!game || !game->trial) {
+                account.won+=account.pending;
+                if (auto* mine=purses.find(purses.player)) mine->won+=account.pending;
+            }
             account.pending=0;
         }
         mark();
@@ -896,11 +974,44 @@ struct SlotMachine::Impl {
     }
     void shut() {
         breakOff();
+        vacate();
         opened=false;
     }
+
+    // The seat. A player's whole money is in the machine as long as they sit there, so
+    // every game is saved together with it.
+    void vacate() {
+        bets.fill(0);
+        auto* mine=purses.personal ? purses.find(purses.player) : nullptr;
+        purses.player=0;
+        if (!mine) return;
+        mine->balance=std::min(limit,mine->balance+std::exchange(account.balance,0));
+        mark();
+    }
+    double seatLeft() const {
+        if (!purses.player || phase!=Phase::Idle) return 0;
+        auto since=game ? std::max(touched,started) : touched;
+        return std::max(0.,seatSeconds-seconds(now()-since));
+    }
+    int sit(const std::string& who) {
+        if (!purses.personal) return 204;
+        if (who.empty()) return 400;
+        int id=purses.enroll(who).id;
+        if (purses.player==id) return 204;
+        if (phase!=Phase::Idle || seatLeft()>0) return 423;
+        vacate();
+        purses.player=id;
+        account.balance=std::exchange(purses.find(id)->balance,0);
+        game.reset();                               // The last result was somebody else's
+        losses=0;
+        touched=now();
+        mark();
+        return 204;
+    }
+    int atTable() { return alive() && phase==Phase::Idle && machine==Machine::Roulette ? 204 : 409; }
     void begin(const Game& g,Clock::time_point at) {
         game=g;
-        light=wrap(g.from+g.steps);
+        if (g.pocket<0) light=wrap(g.from+g.steps);
         phase=Phase::Spin;
         started=touched=at;
         ++serial;
@@ -930,7 +1041,7 @@ struct SlotMachine::Impl {
         return action(*game,seconds(touched-started));
     }
     int check(unsigned picks,int stake) {
-        if (!alive() || phase!=Phase::Idle) return 409;
+        if (!alive() || phase!=Phase::Idle || machine!=Machine::Slot) return 409;
         return picks>=1u<<fruits || count(picks)>2 || !validStake(stake) ? 400 : 204;
     }
 
@@ -938,6 +1049,7 @@ struct SlotMachine::Impl {
         const auto& a=account;
         auto t=now();
         View v;
+        v.machine=machine;
         v.phase=phase;
         v.time=seconds(t-openedAt);
         v.at=game ? seconds(t-started) : v.time;
@@ -959,13 +1071,45 @@ struct SlotMachine::Impl {
             v.reels[i].symbol=symbolAt(rest[i]);
             v.reels[i].still=v.time;
         }
-        if (game) lookAtGame(v,*game);
+        v.personal=purses.personal;
+        if (const auto* mine=purses.find(purses.player)) v.player=mine->name;
+        v.solo=solo();
+        if (machine==Machine::Roulette) lookAtTable(v);
+        else if (game) lookAtGame(v,*game);
         if (v.wild) v.reels[1].symbol=Carmelo;
         v.message=describe(v);
         return v;
     }
+    // The hens sing alone, and nothing disturbs an overrun.
+    bool solo() const {
+        if (!opened || !game || phase==Phase::Idle) return false;
+        if (game->mini==Mini::Choir && (phase==Phase::Ready || phase==Phase::Choir || phase==Phase::Treat)) return true;
+        return game->party==Party::Overrun && (phase==Phase::Show || phase==Phase::Intro || phase==Phase::Wheel ||
+            phase==Phase::Overrun || phase==Phase::Winner || phase==Phase::Prize);
+    }
+    void lookAtTable(View& v) const {
+        bool rolls=phase==Phase::Roll;
+        v.bets=rolls ? game->bets : bets;
+        v.total=v.cost=roulette::total(v.bets);
+        v.lastTotal=roulette::total(lastBets);
+        v.wild=false;
+        v.ready=!rolls && v.total && v.total<=v.credit;
+        v.pasts=int(std::min(past.size(),v.past.size()));
+        std::copy_n(past.begin(),v.pasts,v.past.begin());
+        if (!game) return;
+        const auto& g=*game;
+        v.played=true;
+        v.payout=g.paid;
+        double t=rolls ? v.at : rollSeconds;
+        v.ball=ballAngle(g.pocket,t);
+        v.ballOut=ballOut(t);
+        if (rolls) v.left=rollSeconds-v.at;
+        // Everybody can see where it lies, but not a moment earlier.
+        if (t>=ballStops) v.pocket=g.pocket;
+    }
     void lookAtGame(View& v,const Game& g) const {
         v.played=true;
+        v.base=g.base ? g.base : g.price;
         v.wild|=g.wild;
         v.steps=g.steps;
         v.landed=phase!=Phase::Spin;
@@ -1087,6 +1231,11 @@ struct SlotMachine::Impl {
             v.hanging=phase==Phase::Tower && g.dropped<towerHens && (!g.dropped || lastHen(g).good) && t>=hangsFrom(g);
             if (v.hanging) v.swinging=swingAt(g,t);
         }
+        if (g.mini==Mini::Slaughter) {
+            v.herd=g.herd;
+            for (auto& hen:v.herd) hen.x=runnerAt(hen.gait,(hen.hit>=0 ? std::min(hen.hit,t) : t)-hen.at);
+            v.chopped=t-g.choppedAt;
+        }
         if (g.mini==Mini::Choir) {
             v.verse=g.verse;
             v.sung=g.sung;
@@ -1122,10 +1271,17 @@ struct SlotMachine::Impl {
         if (!v.reels[2].moving) v.gain=(long long)(freeWorth(stops))*g.base*pointsPerCredit/1000;
     }
 
-    static std::string tenthsText(int tenths) { return std::to_string(tenths/10)+"."+std::to_string(tenths%10)+"×"; }
-
+    static std::string pocketName(int pocket) {
+        return roulette::name(pocket)+(pocket<1 || pocket>36 ? " GREEN" : roulette::red(pocket) ? " RED" : " BLACK");
+    }
     static std::string describe(const View& v) {
         auto money=[](int amount) { return credits(amount); };
+        if (v.personal && v.player.empty() && v.phase==Phase::Idle) return "Who plays? Tap PLAY on your phone";
+        if (v.machine==Machine::Roulette) {
+            if (v.phase==Phase::Roll) return v.at<2.5 ? "Round and round she goes…" : v.pocket<0 ? "No more bets!" : pocketName(v.pocket)+"!";
+            if (v.played && !v.total && v.at<8) return pocketName(v.pocket)+(v.payout ? "! You win "+money(v.payout)+"!" : ". The house thanks you");
+            return v.total ? money(v.total)+" on the table" : v.credit<SlotMachine::game ? "Add credits to play" : "Place your bets!";
+        }
         switch (v.phase) {
         case Phase::Spin: return v.choosing ? "HOLD what you want to keep!" : "Good luck!";
         case Phase::Fox: return v.shooed>=0 ? "The fox drops "+money(v.ringWin)+" and runs!" : "The fox! Shoo him away!";
@@ -1152,13 +1308,15 @@ struct SlotMachine::Impl {
         }
         case Phase::Catch: return v.at<2.4 ? "Your 40 eggs are coming back. Catch them!" : std::to_string(v.score)+(v.score==1 ? " egg" : " eggs")+" · Dodge the rotten ones!";
         case Phase::Ready: return v.at<titleFrom ? "A quick game!" : v.mini==Mini::Whack ? "WHACK THE FOX!" : v.mini==Mini::Race ? "CHICKEN RACE!" :
-            v.mini==Mini::Buckets ? "WHERE IS CARMELO?" : v.mini==Mini::Road ? "CROSS THE ROAD!" : v.mini==Mini::Tower ? "CHICKEN TOWER!" : "CHICKEN CHOIR!";
+            v.mini==Mini::Buckets ? "WHERE IS CARMELO?" : v.mini==Mini::Road ? "CROSS THE ROAD!" : v.mini==Mini::Tower ? "CHICKEN TOWER!" : v.mini==Mini::Choir ? "CHICKEN CHOIR!" : "SLAUGHTERHOUSE!";
         case Phase::Whack: return "Hit the fox! Never Carmelo!";
         case Phase::Race: return v.picking ? "Bet on a hen! You have number "+std::to_string(v.lane+1) : "RUN, NUMBER "+std::to_string(v.lane+1)+"!";
         case Phase::Buckets: return v.picking ? "Which bucket?" : v.at<shuffleFrom ? "Watch him closely…" : "Round and round…";
         case Phase::Road: return v.step ? std::to_string(std::max(0,v.step-1))+" of "+std::to_string(roads)+" lanes. HOP!" : "HOP when it is clear!";
         case Phase::Tower: return v.stacked ? std::to_string(v.stacked)+" of "+std::to_string(towerHens)+" hens. DROP!" : "DROP her when she is above the hay!";
         case Phase::Choir: return v.wrong ? "Ouch! My ears!" : v.verse==verses ? "BRAVO! BRAVO!" : v.picking ? "Your turn! Sing it back!" : "Listen to the hens…";
+        case Phase::Slaughter: return v.hits ? std::to_string(v.hits)+" of "+std::to_string(runners)+" hens. CHOP!" : "CHOP when one runs over the block!";
+        case Phase::Roll: break;                    // See above
         case Phase::Treat: {
             auto win=" "+money(v.treat);
             if (v.mini==Mini::Whack) return std::to_string(v.hits)+(v.hits==1 ? " fox!" : " foxes!")+win;
@@ -1166,6 +1324,7 @@ struct SlotMachine::Impl {
             if (v.mini==Mini::Buckets) return (v.treatTenths>1 ? "Found him!" : "Not there.")+win;
             if (v.mini==Mini::Tower) return (v.stacked==towerHens ? "Six hens! An architect!" : v.stacked ? "A tower of "+std::to_string(v.stacked)+"!" : std::string("TIMBER!"))+win;
             if (v.mini==Mini::Choir) return (v.verse==verses ? "Standing ovation!" : v.verse ? "A lovely voice!" : "Sing in the shower, please.")+win;
+            if (v.mini==Mini::Slaughter) return (v.hits>=runners ? "Nobody got away!" : v.hits ? std::to_string(v.hits)+" of "+std::to_string(runners)+"! The others moved to the country." : std::string("They all escaped. Good for them!"))+win;
             return (v.step>roads ? "He made it! Nobody knows why." : v.flat ? "Honk." : "He likes it there.")+win;
         }
         case Phase::Prize: case Phase::Idle: break;
@@ -1236,27 +1395,33 @@ struct SlotMachine::Impl {
         if (!validStake(a.stake)) a.stake=1;
         if (count(a.picks)>2) a.picks=0;
         account=a;
+        purses.read(input,limit);
+        // Nobody sits at the machine any more.
+        if (purses.personal) vacate();
     }
     static constexpr int game_=SlotMachine::game;       // `game` is the running game here
 
     // Needs `saving`, not `lock`.
-    bool save(const Account& a) const {
+    bool save(const Account& a,const Purses& w) const {
         if (file.empty()) return true;
         std::ostringstream out;
         out<<"fireplace-slot\t2\n"<<a.balance<<'\t'<<a.pending<<'\t'<<a.pot<<'\t'<<a.wild<<'\t'
            <<a.picks<<'\t'<<a.stake<<'\t'<<a.games<<'\t'<<a.played<<'\t'<<a.won<<'\t'<<a.eggs<<'\t'<<a.eggMoney<<'\t'<<a.song<<'\n';
+        w.write(out);
         return store::write(file,out.str());
     }
     bool saveChanges() {
         std::lock_guard<std::mutex> order(saving);
         Account copy;
+        Purses money;
         {
             std::lock_guard<std::mutex> guard(lock);
             if (!changed) return true;
             changed=false;
             copy=account;
+            money=purses;
         }
-        if (save(copy)) return true;
+        if (save(copy,money)) return true;
         std::lock_guard<std::mutex> guard(lock);
         changed=true;
         return false;
@@ -1342,6 +1507,26 @@ int SlotMachine::zoneAt(double metres) {
     return zone;
 }
 
+double SlotMachine::runnerAt(Gait gait,double t) {
+    if (t<=0) return -runFrom;
+    // Runs, and then does something else from a place in front of the block.
+    auto then=[&](double speed,double until,double wait,double back,double dash) {
+        double first=(runFrom+until)/speed;
+        if (t<first) return -runFrom+speed*t;
+        double rest=t-first;
+        if (rest<wait) return until-back*std::sin(pi/2*rest/wait);
+        return until-back+dash*(rest-wait);
+    };
+    switch (gait) {
+    case Gait::Runs: return -runFrom+4*t;
+    case Gait::Sprints: return -runFrom+6.5*t;
+    case Gait::Stops: return then(4.2,-1.6,.6,0,6);
+    case Gait::Turns: return then(4.6,-1.2,.7,2,6);
+    case Gait::Sneaks: return -runFrom+2.6*t;
+    }
+    return 0;
+}
+
 void SlotMachine::open() {
     auto& p=*impl;
     std::lock_guard<std::mutex> order(p.saving);
@@ -1351,10 +1536,10 @@ void SlotMachine::open() {
         p.sounds=std::move(made);
     }
     std::lock_guard<std::mutex> guard(p.lock);
-    p.touched=p.now();
-    if (p.opened) return;
+    // Asking for a seat that is taken must not keep it taken.
+    if (p.alive()) return;
     p.opened=true;
-    p.openedAt=p.touched;
+    p.openedAt=p.touched=p.now();
     p.losses=p.naked=p.tanned=0;
     p.cue(slotsound::Cluck,p.touched,.6f);
 }
@@ -1394,14 +1579,16 @@ int SlotMachine::select(unsigned picks,int stake) {
 int SlotMachine::spin(unsigned picks,int stake) {
     auto& p=*impl;
     std::lock_guard<std::mutex> order(p.saving);
-    Impl::Account previous, next;
+    Impl::Account next;
+    Purses money;
     Impl::Game g;
     {
         std::lock_guard<std::mutex> guard(p.lock);
         int result=p.check(picks,stake);
         if (result!=204) return result;
         if (!picks) return 400;
-        previous=next=p.account;
+        next=p.account;
+        money=p.purses;
         g.price=game*stake*count(picks);
         if (next.balance<g.price) return 402;
         g.from=p.light;
@@ -1439,17 +1626,18 @@ int SlotMachine::spin(unsigned picks,int stake) {
         next.stake=stake;
         ++next.games;
         next.played+=g.price;
+        if (auto* mine=money.find(money.player)) { ++mine->games; mine->played+=g.price; }
     }
     // Save before the light starts, so a power cut can't lose or repeat a game.
-    if (!p.save(next)) return 500;
+    if (!p.save(next,money)) return 500;
     std::lock_guard<std::mutex> guard(p.lock);
-    p.account=next;
     if (!p.opened) {
-        // Closed in the meantime. The game can't be shown, so take it back.
-        p.account=previous;
+        // Closed in the meantime. The game can't be shown, so forget what was saved.
         p.mark();
         return 409;
     }
+    p.account=next;
+    if (auto* mine=p.purses.find(p.purses.player)) { ++mine->games; mine->played+=g.price; }
     p.turn(g,p.now());
     return 204;
 }
@@ -1578,6 +1766,25 @@ int SlotMachine::hop() {
         }
         return 204;
     });
+    if (done==409) done=impl->act(Phase::Slaughter,[&](Impl::Game& g,double at) {
+        if (at-g.choppedAt<chopRest) return 204;
+        g.choppedAt=at;
+        double lands=at+chopSeconds;
+        auto then=Impl::after(impl->touched,chopSeconds);
+        int all=0;
+        for (auto& hen:g.herd) if (hen.hit<0 && std::abs(runnerAt(hen.gait,lands-hen.at))<=chopWidth) {
+            hen.hit=lands;
+            ++all;
+        }
+        g.hits+=all;
+        impl->cue(slotsound::Whoosh,impl->touched,.6f,1.6);
+        impl->cue(slotsound::Clack,then,1.4f,.55);
+        if (all) {
+            impl->cue(slotsound::Pop,then,.9f);
+            impl->cue(slotsound::Panic,Impl::after(then,.08),.6f,1.4);
+        }
+        return 204;
+    });
     if (done!=409) return done;
     return impl->act(Phase::Road,[&](Impl::Game& g,double at) {
         if (g.step>roads || at-g.hoppedAt<.15) return 204;
@@ -1651,6 +1858,10 @@ int SlotMachine::digit(int index) {
     auto v=view();
     if (index<0 || index>=fruits) return 400;
     if (!v) return 409;
+    if (v->machine==Machine::Roulette) {
+        constexpr int simple[]={roulette::Red,roulette::Black,roulette::Odd,roulette::Even,roulette::Low};
+        return bet(simple[index],game);
+    }
     if (v->phase==Phase::Catch || v->phase==Phase::Choir || (v->phase>=Phase::Whack && v->phase<=Phase::Buckets)) return move(index);
     if (v->choosing && index<3) return hold(index,!v->reels[size_t(index)].held);
     // Without a phone: weaker, stronger, flatter and steeper
@@ -1664,13 +1875,14 @@ int SlotMachine::digit(int index) {
 }
 
 int SlotMachine::main(const View& v) {
+    if (v.machine==Machine::Roulette) return v.phase!=Phase::Idle ? 409 : v.total ? roll() : again();
     switch (v.phase) {
     case Phase::Idle: return v.picks ? spin(v.picks,v.stake) : 409;
     case Phase::Fox: return shoo();
     case Phase::Fry: return take();
     case Phase::Aim: return launch(v.power,v.angle);
     case Phase::Push: case Phase::Overrun: case Phase::Race: case Phase::Winner: return push(1);
-    case Phase::Road: case Phase::Tower: return hop();
+    case Phase::Road: case Phase::Tower: case Phase::Slaughter: return hop();
     default: return 409;
     }
 }
@@ -1705,6 +1917,10 @@ bool SlotMachine::press(Key key) {
             return true;
         }
         if (v->phase!=Phase::Idle) return true;
+        if (v->machine==Machine::Roulette) {
+            if (key==Key::Left) wipe(); else again();
+            return true;
+        }
         int index=int(std::find(std::begin(stakes),std::end(stakes),v->stake)-std::begin(stakes));
         select(v->picks,stakes[std::clamp(index+(key==Key::Right ? 1 : -1),0,int(std::size(stakes))-1)]);
         return true;
@@ -1718,11 +1934,13 @@ int SlotMachine::trigger(const std::string& name) {
     if (event==std::end(events)) return 400;
     if (event->kind!=Kind::Stop) open();
     auto& p=*impl;
+    std::lock_guard<std::mutex> order(p.saving);
     std::lock_guard<std::mutex> guard(p.lock);
     if (!p.alive()) return 409;
     auto at=p.touched=p.now();
     if (p.game) p.breakOff();
     if (event->kind==Kind::Stop) return 204;
+    p.machine=Machine::Slot;
     Impl::Game g;
     g.trial=true;
     unsigned picks=p.account.picks;
@@ -1790,40 +2008,397 @@ int SlotMachine::trigger(const std::string& name) {
     return 204;
 }
 
-int SlotMachine::credit(int amount) {
+int SlotMachine::play(Machine machine,const std::string& who) {
     auto& p=*impl;
-    if (amount<game || amount>limit/10 || amount%game) return 400;
+    open();
     std::lock_guard<std::mutex> order(p.saving);
-    Impl::Account next;
-    {
-        std::lock_guard<std::mutex> guard(p.lock);
-        next=p.account;
-    }
-    if (next.balance+amount>limit) return 409;
-    next.balance+=amount;
-    if (!p.save(next)) return 500;
     std::lock_guard<std::mutex> guard(p.lock);
-    // A prize may have arrived while the disk was busy.
-    p.account.balance=std::min(limit,p.account.balance+amount);
+    if (!p.alive()) return 409;
+    if (int seated=p.sit(who); seated!=204) return seated;
+    if (machine!=p.machine) {
+        if (p.phase!=Phase::Idle) return 409;
+        p.machine=machine;
+        p.game.reset();
+        p.bets.fill(0);
+        p.cut=p.issued;
+        ++p.epoch;
+        p.cue(slotsound::Cluck,p.now(),.6f,machine==Machine::Roulette ? .85 : 1);
+    }
     p.touched=p.now();
     return 204;
 }
 
-int SlotMachine::reset() {
+int SlotMachine::leave(const std::string& who,bool force) {
     auto& p=*impl;
     std::lock_guard<std::mutex> order(p.saving);
+    std::lock_guard<std::mutex> guard(p.lock);
+    p.alive();
+    const auto* mine=p.purses.find(who);
+    if (!p.purses.player || p.phase!=Phase::Idle) return 409;
+    if (!force && (!mine || mine->id!=p.purses.player)) return 423;
+    p.vacate();
+    p.game.reset();
+    return 204;
+}
+
+int SlotMachine::allowed(const std::string& who,bool cheering) {
+    auto& p=*impl;
+    std::lock_guard<std::mutex> guard(p.lock);
+    if (!p.purses.personal || !p.alive()) return 204;
+    if (cheering && (p.phase==Phase::Overrun || p.phase==Phase::Race || p.phase==Phase::Winner)) return 204;
+    const auto* mine=p.purses.find(who);
+    if (!mine || mine->id!=p.purses.player) return 423;
+    // Nobody can take the seat between this answer and the action.
+    p.touched=p.now();
+    return 204;
+}
+
+bool SlotMachine::mayClose(const std::string& who) {
+    auto& p=*impl;
+    std::lock_guard<std::mutex> guard(p.lock);
+    if (!p.purses.personal || !p.alive() || !p.purses.player) return true;
+    const auto* mine=p.purses.find(who);
+    return (mine && mine->id==p.purses.player) || (p.phase==Phase::Idle && p.seatLeft()<=0);
+}
+
+bool SlotMachine::vacant() {
+    std::lock_guard<std::mutex> guard(impl->lock);
+    impl->alive();
+    return impl->purses.personal && !impl->purses.player;
+}
+
+int SlotMachine::payOut(const std::string& who) {
+    auto& p=*impl;
+    if (who.empty()) return 400;
+    std::lock_guard<std::mutex> order(p.saving);
+    std::lock_guard<std::mutex> guard(p.lock);
+    p.alive();
+    if (p.purses.personal || p.phase!=Phase::Idle) return 409;
+    auto& mine=p.purses.enroll(who);
+    int amount=std::min(p.account.balance,limit-mine.balance);
+    if (!amount) return 402;
+    p.account.balance-=amount;
+    mine.balance+=amount;
+    p.bets.fill(0);
+    p.touched=p.now();
+    p.cue(slotsound::Cherry,p.touched,.8f);
+    p.mark();
+    return 204;
+}
+
+int SlotMachine::payIn(const std::string& who) {
+    auto& p=*impl;
+    std::lock_guard<std::mutex> order(p.saving);
+    std::lock_guard<std::mutex> guard(p.lock);
+    p.alive();
+    if (p.purses.personal) return 409;
+    auto* mine=p.purses.find(who);
+    int amount=mine ? std::min(mine->balance,limit-p.account.balance) : 0;
+    if (!amount) return 402;
+    mine->balance-=amount;
+    p.account.balance+=amount;
+    p.touched=p.now();
+    p.cue(slotsound::Cherry,p.touched,.8f,.9);
+    p.mark();
+    return 204;
+}
+
+int SlotMachine::rename(const std::string& who,const std::string& name) {
+    if (who.empty() || !visibleLength(name,Purses::nameLimit)) return 400;
+    auto& p=*impl;
+    std::lock_guard<std::mutex> guard(p.lock);
+    auto& mine=p.purses.enroll(who);
+    for (const auto& other:p.purses.all) if (other.id!=mine.id && other.name==name) return 409;
+    mine.name=name;
+    p.mark();
+    return 204;
+}
+
+int SlotMachine::personalise(bool on,const std::string& who) {
+    auto& p=*impl;
+    std::lock_guard<std::mutex> order(p.saving);
+    std::lock_guard<std::mutex> guard(p.lock);
+    p.alive();
+    if (on==p.purses.personal) return 204;
+    if (p.phase!=Phase::Idle) return 409;
+    if (on) {
+        if (who.empty()) return 400;
+        auto& mine=p.purses.enroll(who);
+        if (mine.balance+p.account.balance>limit) return 409;
+        mine.balance+=std::exchange(p.account.balance,0);
+        p.bets.fill(0);
+    } else p.vacate();
+    p.purses.personal=on;
+    p.game.reset();
+    p.mark();
+    return 204;
+}
+
+int SlotMachine::remove(int account) {
+    auto& p=*impl;
+    std::lock_guard<std::mutex> guard(p.lock);
+    p.alive();
+    if (!p.purses.find(account)) return 404;
+    if (account==p.purses.player || p.purses.waiting(p.purses.find(account)->key)) return 409;
+    p.purses.remove(account);
+    p.mark();
+    return 204;
+}
+
+int SlotMachine::cash(const std::string& who,int serials,const std::function<std::string(int,int)>& sign,const std::string& date,Voucher& out) {
+    auto& p=*impl;
+    if (who.empty()) return 400;
+    std::lock_guard<std::mutex> order(p.saving);
+    // Whoever plays has their money in the machine.
+    auto own=[&](Impl::Account& a,Purses& w) -> int& {
+        auto& mine=w.enroll(who);
+        return mine.id==w.player ? a.balance : mine.balance;
+    };
+    auto take=[&](Impl::Account& a,Purses& w) {
+        own(a,w)-=out.amount;
+        w.serial=(w.serial+1)%serials;
+        w.vouchers.push_back(out);
+        w.trim();
+    };
     Impl::Account next;
+    Purses money;
     {
         std::lock_guard<std::mutex> guard(p.lock);
         p.alive();
-        if (p.phase!=Phase::Idle) return 409;
+        if (const auto* old=p.purses.waiting(who)) { out=*old; return 200; }
+        if (p.purses.enroll(who).id==p.purses.player && p.phase!=Phase::Idle) return 409;
+        out=Voucher{who,{},date,own(p.account,p.purses),true};
+        if (!out.amount) return 402;
+        // A lost file must not start with the same codes again.
+        if (p.purses.serial<0) p.purses.serial=p.random(serials);
+        out.code=sign(out.amount,(p.purses.serial+1)%serials);
         next=p.account;
+        money=p.purses;
     }
-    next.balance=0;
-    if (!p.save(next)) return 500;
+    take(next,money);
+    if (!p.save(next,money)) return 500;
     std::lock_guard<std::mutex> guard(p.lock);
-    p.account.balance=0;
+    // The machine may have closed meanwhile. Then the same money is in the purse.
+    if (own(p.account,p.purses)<out.amount) { p.mark(); return 409; }
+    take(p.account,p.purses);
+    if (p.purses.enroll(who).id==p.purses.player) {
+        p.bets.fill(0);
+        p.touched=p.now();
+        p.cue(slotsound::Cherry,p.touched,.8f);
+    }
+    p.mark();
+    return 204;
+}
+
+int SlotMachine::settle(const std::string& code,bool paid) {
+    auto& p=*impl;
+    std::lock_guard<std::mutex> order(p.saving);
+    std::lock_guard<std::mutex> guard(p.lock);
+    p.alive();
+    auto& all=p.purses.vouchers;
+    auto v=std::find_if(all.begin(),all.end(),[&](const Voucher& x) { return x.open && x.code==code; });
+    if (v==all.end()) return 404;
+    if (paid) v->open=false;
+    else {
+        auto& mine=p.purses.enroll(v->key);
+        auto& balance=mine.id==p.purses.player ? p.account.balance : mine.balance;
+        if (balance+v->amount>limit) return 409;     // It waits until there is room
+        balance+=v->amount;
+        all.erase(v);
+    }
+    p.mark();
+    return 204;
+}
+
+std::string SlotMachine::waiting(int account) {
+    std::lock_guard<std::mutex> guard(impl->lock);
+    const auto* purse=impl->purses.find(account);
+    const auto* v=purse ? impl->purses.waiting(purse->key) : nullptr;
+    return v ? v->code : std::string{};
+}
+
+std::string SlotMachine::vouchers(const std::string& who) {
+    std::lock_guard<std::mutex> guard(impl->lock);
+    std::ostringstream out;
+    out<<"{\"vouchers\":[";
+    bool first=true;
+    const auto& all=impl->purses.vouchers;
+    for (auto v=all.rbegin(); v!=all.rend(); ++v) if (!who.empty() && v->key==who) {
+        // Nobody sees a code before the other side knows it.
+        out<<(first ? "" : ",")<<"{\"open\":"<<v->open<<",\"amount\":"<<v->amount<<",\"date\":"<<jsonString(v->date)
+           <<",\"code\":"<<(v->open ? "null" : jsonString(v->code))<<'}';
+        first=false;
+    }
+    out<<"]}";
+    return out.str();
+}
+
+std::string SlotMachine::accounts(const std::string& who) {
+    auto& p=*impl;
+    std::lock_guard<std::mutex> guard(p.lock);
+    p.alive();
+    const auto* mine=p.purses.find(who);
+    std::ostringstream out;
+    out<<"{\"personal\":"<<p.purses.personal<<",\"accounts\":[";
+    bool first=true;
+    for (const auto& w:p.purses.all) {
+        bool plays=w.id==p.purses.player;
+        out<<(first ? "" : ",")<<"{\"id\":"<<w.id<<",\"name\":"<<jsonString(w.name)<<",\"credit\":"<<w.balance+(plays ? p.account.balance : 0)
+           <<",\"games\":"<<w.games<<",\"played\":"<<w.played<<",\"won\":"<<w.won<<",\"playing\":"<<plays<<",\"me\":"<<(&w==mine);
+        const auto* open=p.purses.waiting(w.key);
+        out<<",\"waiting\":"<<(open ? open->amount : 0)<<'}';
+        first=false;
+    }
+    out<<"]}";
+    return out.str();
+}
+
+int SlotMachine::bet(int spot,int amount) {
+    auto& p=*impl;
+    if (spot<0 || spot>=roulette::spots || amount<0 || amount%game || amount>tableLimit) return 400;
+    std::lock_guard<std::mutex> guard(p.lock);
+    if (int ready=p.atTable(); ready!=204) return ready;
+    int total=roulette::total(p.bets);
+    if (amount && total+amount>tableLimit) return 422;
+    if (amount && total+amount>p.account.balance) return 402;
     p.touched=p.now();
+    auto& chips=p.bets[size_t(spot)];
+    chips=amount ? chips+amount : 0;
+    p.cue(slotsound::Clack,p.touched,.5f,amount ? 1.9 : 1.4);
+    return 204;
+}
+
+int SlotMachine::wipe() {
+    auto& p=*impl;
+    std::lock_guard<std::mutex> guard(p.lock);
+    if (int ready=p.atTable(); ready!=204) return ready;
+    p.touched=p.now();
+    p.bets.fill(0);
+    p.cue(slotsound::Whoosh,p.touched,.5f,1.3);
+    return 204;
+}
+
+int SlotMachine::again() {
+    auto& p=*impl;
+    std::lock_guard<std::mutex> guard(p.lock);
+    if (int ready=p.atTable(); ready!=204) return ready;
+    int total=roulette::total(p.lastBets);
+    if (!total) return 400;
+    if (total>p.account.balance) return 402;
+    p.touched=p.now();
+    p.bets=p.lastBets;
+    p.cue(slotsound::Clack,p.touched,.5f,1.7);
+    return 204;
+}
+
+int SlotMachine::roll() {
+    auto& p=*impl;
+    std::lock_guard<std::mutex> order(p.saving);
+    Impl::Account next;
+    Purses money;
+    Impl::Game g;
+    {
+        std::lock_guard<std::mutex> guard(p.lock);
+        if (int ready=p.atTable(); ready!=204) return ready;
+        next=p.account;
+        money=p.purses;
+        g.bets=p.bets;
+        g.price=roulette::total(g.bets);
+        if (!g.price) return 400;
+        if (next.balance<g.price) return 402;
+        g.pocket=p.random(roulette::pockets);
+        next.balance-=g.price;
+        next.pending=roulette::payout(g.bets,g.pocket);
+        ++next.games;
+        next.played+=g.price;
+        if (auto* mine=money.find(money.player)) { ++mine->games; mine->played+=g.price; }
+    }
+    // As with the reels: first the disk, then the ball.
+    if (!p.save(next,money)) return 500;
+    std::lock_guard<std::mutex> guard(p.lock);
+    if (!p.opened) {
+        p.mark();
+        return 409;
+    }
+    p.account=next;
+    if (auto* mine=p.purses.find(p.purses.player)) { ++mine->games; mine->played+=g.price; }
+    p.lastBets=g.bets;
+    p.bets.fill(0);
+    using namespace slotsound;
+    auto at=p.now();
+    p.begin(g,at);
+    p.enter(Phase::Roll,at);
+    auto then=[&](double part) { return Impl::after(at,part*ballStops); };
+    p.cue(Whoosh,at,.7f,.8);
+    p.loop(Whirr,at,.4f,Tune,-.09,-.12,1.5);
+    p.hush(Tune,then(.8));
+    p.cue(Cackle,then(.3),.5f,1.1);
+    // The ball hits the frets, faster and softer.
+    for (auto [part,gain]:{std::pair{.74,.7f},{.78,.8f},{.8,1.f},{.835,.5f},{.875,.45f},{.91,.7f},{.945,.35f},{.98,.5f}})
+        p.cue(TickB,then(part),1.8f*gain,1.3);
+    return 204;
+}
+
+int SlotMachine::credit(int amount,int account) {
+    auto& p=*impl;
+    if (amount<game || amount>limit/10 || amount%game || account<0) return 400;
+    std::lock_guard<std::mutex> order(p.saving);
+    // Where this money goes: the machine, or the purse of somebody who is not playing.
+    auto pocket=[&](Impl::Account& a,Purses& w) -> int* {
+        int to=account ? account : w.personal ? w.player : 0;
+        if (!to) return w.personal ? nullptr : &a.balance;
+        if (to==w.player) return &a.balance;
+        auto* purse=w.find(to);
+        return purse ? &purse->balance : nullptr;
+    };
+    Impl::Account next;
+    Purses money;
+    {
+        std::lock_guard<std::mutex> guard(p.lock);
+        p.alive();
+        next=p.account;
+        money=p.purses;
+    }
+    int* target=pocket(next,money);
+    if (!target) return account ? 404 : 409;
+    if (*target+amount>limit) return 409;
+    *target+=amount;
+    if (!p.save(next,money)) return 500;
+    std::lock_guard<std::mutex> guard(p.lock);
+    // A prize may have arrived while the disk was busy, or the player has left.
+    target=pocket(p.account,p.purses);
+    if (!target) { p.mark(); return 409; }
+    *target=std::min(limit,*target+amount);
+    p.mark();
+    if (target==&p.account.balance) p.touched=p.now();
+    return 204;
+}
+
+int SlotMachine::reset(int account) {
+    auto& p=*impl;
+    std::lock_guard<std::mutex> order(p.saving);
+    Impl::Account next;
+    Purses money;
+    bool machine;
+    {
+        std::lock_guard<std::mutex> guard(p.lock);
+        p.alive();
+        machine=account ? account==p.purses.player : !p.purses.personal || p.purses.player;
+        if (account ? !p.purses.find(account) : !machine) return account ? 404 : 409;
+        if (machine && p.phase!=Phase::Idle) return 409;
+        next=p.account;
+        money=p.purses;
+    }
+    auto empty=[&](Impl::Account& a,Purses& w) {
+        if (machine) a.balance=0;
+        else if (auto* purse=w.find(account)) purse->balance=0;
+    };
+    empty(next,money);
+    if (!p.save(next,money)) return 500;
+    std::lock_guard<std::mutex> guard(p.lock);
+    empty(p.account,p.purses);
+    if (machine) { p.bets.fill(0); p.touched=p.now(); }
+    p.mark();
     return 204;
 }
 
@@ -1832,7 +2407,9 @@ void SlotMachine::volume(int percent) {
     impl->level=std::clamp(percent,0,100);
 }
 
-std::string SlotMachine::status() {
+bool SlotMachine::alone() const { return impl->audio.behind==0 && impl->audio.mixer.hushed(); }
+
+std::string SlotMachine::status(const std::string& who) {
     auto& p=*impl;
     std::lock_guard<std::mutex> guard(p.lock);
     bool open=p.alive();
@@ -1840,8 +2417,8 @@ std::string SlotMachine::status() {
     const auto& a=p.account;
     std::ostringstream out;
     constexpr const char* phases[]={"idle","spin","fox","show","intro","fry","aim","flight","push","hatch","wheel","overrun","winner","catch",
-                                    "ready","whack","race","buckets","road","tower","choir","treat","prize"};
-    constexpr const char* minis[]={"none","whack","race","buckets","road","tower","choir"};
+                                    "ready","whack","race","buckets","road","tower","choir","slaughter","treat","prize","roll"};
+    constexpr const char* minis[]={"none","whack","race","buckets","road","tower","choir","slaughter"};
     constexpr const char* parties[]={"none","fry","throw","egg","overrun","basket"};
     constexpr const char* eggs[]={"fried","boiled","easter","golden"};
     out<<"{\"open\":"<<open<<",\"phase\":\""<<phases[int(v.phase)]<<"\",\"at\":"<<int(1000*v.at*(open && v.played))
@@ -1865,8 +2442,35 @@ std::string SlotMachine::status() {
     out<<"],\"choosing\":"<<v.choosing<<",\"wild\":"<<v.wild<<",\"shooed\":"<<(v.shooed>=0)<<",\"attempt\":"<<v.attempt<<",\"power\":"<<v.power
        <<",\"angle\":"<<v.angle<<",\"wind\":"<<v.wind<<",\"pressure\":"<<int(100*v.pressure)<<",\"smoking\":"<<v.smoking
        <<",\"spins\":"<<v.spins<<",\"points\":"<<v.points<<",\"lane\":"<<v.lane<<",\"score\":"<<v.score<<",\"party\":\""<<parties[int(v.party)]
-       <<"\",\"mini\":\""<<minis[int(v.mini)]<<"\",\"picking\":"<<v.picking<<",\"hits\":"<<v.hits<<",\"step\":"<<v.step<<",\"stacked\":"<<v.stacked<<",\"treat\":"<<v.treat<<",\"prize\":"<<v.prize<<",\"result\":";
-    if (open && v.played && v.phase==Phase::Idle) {
+       <<"\",\"mini\":\""<<minis[int(v.mini)]<<"\",\"picking\":"<<v.picking<<",\"hits\":"<<v.hits<<",\"step\":"<<v.step<<",\"stacked\":"<<v.stacked<<",\"treat\":"<<v.treat<<",\"prize\":"<<v.prize<<",\"base\":"<<v.base<<",\"solo\":"<<v.solo
+       <<",\"machine\":\""<<(v.machine==Machine::Roulette ? "roulette" : "slot")<<"\",\"bets\":{";
+    first=true;
+    for (int i=0; i<roulette::spots; ++i) if (int amount=v.bets[size_t(i)]) {
+        out<<(first ? "\"" : ",\"")<<roulette::name(i)<<"\":"<<amount;
+        first=false;
+    }
+    out<<"},\"total\":"<<v.total<<",\"lastTotal\":"<<v.lastTotal<<",\"tableLimit\":"<<tableLimit<<",\"past\":[";
+    for (int i=0; i<v.pasts; ++i) out<<(i ? ",\"" : "\"")<<roulette::name(v.past[size_t(i)])<<'"';
+    out<<"],\"pocket\":";
+    if (v.pocket<0) out<<"null";
+    else out<<'"'<<roulette::name(v.pocket)<<'"';
+    out<<",\"personal\":"<<v.personal<<",\"player\":";
+    if (v.player.empty()) out<<"null";
+    else out<<jsonString(v.player);
+    out<<",\"seat\":"<<int(std::ceil(p.seatLeft()));
+    if (!who.empty()) {
+        // Everybody gets a purse as soon as they need one.
+        const auto* mine=p.purses.personal ? &p.purses.enroll(who) : p.purses.find(who);
+        bool seated=mine && mine->id==p.purses.player;
+        out<<",\"me\":{\"id\":"<<(mine ? mine->id : 0)<<",\"name\":"<<jsonString(mine ? mine->name : "")
+           <<",\"credit\":"<<(mine ? mine->balance : 0)+(seated ? a.balance : 0)<<",\"seated\":"<<seated;
+        const auto* waits=p.purses.waiting(who);
+        out<<",\"waiting\":"<<(waits ? waits->amount : 0)<<'}';
+    }
+    out<<",\"result\":";
+    if (open && v.played && v.phase==Phase::Idle && v.machine==Machine::Roulette) {
+        out<<"{\"pocket\":\""<<roulette::name(v.pocket)<<"\",\"payout\":"<<v.payout<<'}';
+    } else if (open && v.played && v.phase==Phase::Idle) {
         out<<"{\"field\":\""<<name(v.landing)<<"\",\"three\":";
         if (v.three<0) out<<"null";
         else out<<'"'<<name(v.three)<<'"';
@@ -1889,7 +2493,7 @@ void SlotMachine::mix(float* stereo,int frames) {
         a.sounds=p.sounds.get();
         a.opened=p.opened;
         a.level=p.opened ? p.level*.01f : 0;
-        a.behind=!p.opened || p.phase<Phase::Show ? 1 : p.phase==Phase::Winner ? 0 : .35f;
+        a.behind=p.solo() ? 0 : !p.opened || p.phase<Phase::Show ? 1 : p.phase==Phase::Roll ? .6f : .35f;
         if (a.epoch!=p.epoch) {
             a.epoch=p.epoch;
             a.heard=p.cut;

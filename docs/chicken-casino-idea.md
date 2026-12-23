@@ -13,6 +13,10 @@ In 1.1.24: credits ("C") instead of francs, 100 for each franc. Two more quick g
 choir, but 20% fewer quick games overall and never the same one three times in a row. The overrun ends with a coronation to
 one of four songs instead of a joke about the prize. Admins have a debug mode.
 
+In 1.1.25: the slaughterhouse as the seventh quick game, credits instead of factors on the screen, and "bet" instead of
+"price". Roulette with a double zero as a second machine, pockets to pay out and in, personal accounts, and signed codes to cash out into another system. Music pauses for the
+choir and the overrun. The measured payback is 91.9% perfect, 84.8% typical and 66.6% careless.
+
 Still open: party mode, your own recorded shouts, and the bandage, wool jumper, costumes, hen visits and
 "union" sign from section 5. What differed from the idea in 1.1.20:
 

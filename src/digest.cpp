@@ -6,6 +6,7 @@
 
 #ifdef __APPLE__
 #include <CommonCrypto/CommonDigest.h>
+#include <CommonCrypto/CommonHMAC.h>
 #else
 #include <glib.h>
 #endif
@@ -46,10 +47,8 @@ void Sha256::update(const void* data,size_t size) {
     }
 }
 
-std::string Sha256::hex() {
 #ifdef __APPLE__
-    unsigned char hash[CC_SHA256_DIGEST_LENGTH];
-    CC_SHA256_Final(hash,&impl->context);
+static std::string hexadecimal(const unsigned char (&hash)[CC_SHA256_DIGEST_LENGTH]) {
     constexpr char digits[]="0123456789abcdef";
     std::string result;
     for (auto byte:hash) {
@@ -57,6 +56,14 @@ std::string Sha256::hex() {
         result+=digits[byte&15];
     }
     return result;
+}
+#endif
+
+std::string Sha256::hex() {
+#ifdef __APPLE__
+    unsigned char hash[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256_Final(hash,&impl->context);
+    return hexadecimal(hash);
 #else
     return g_checksum_get_string(impl->checksum);
 #endif
@@ -66,6 +73,20 @@ std::string sha256(const std::string& data) {
     Sha256 digest;
     digest.update(data.data(),data.size());
     return digest.hex();
+}
+
+std::string hmacSha256(const std::string& key,const std::string& data) {
+#ifdef __APPLE__
+    unsigned char hash[CC_SHA256_DIGEST_LENGTH];
+    CCHmac(kCCHmacAlgSHA256,key.data(),key.size(),data.data(),data.size(),hash);
+    return hexadecimal(hash);
+#else
+    char* text=g_compute_hmac_for_data(G_CHECKSUM_SHA256,reinterpret_cast<const guchar*>(key.data()),key.size(),
+                                       reinterpret_cast<const guchar*>(data.data()),data.size());
+    std::string result(text);
+    g_free(text);
+    return result;
+#endif
 }
 
 std::string sha256File(const std::filesystem::path& file) {

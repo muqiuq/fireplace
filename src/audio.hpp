@@ -36,7 +36,8 @@ class SlotMachine;
 
 class FireAudio {
 public:
-    // Music waits at its position while a video is open. The slot machine plays over it.
+    // Music waits at its position while a video is open. The slot machine plays
+    // over it, and for its own songs the music waits as well.
     explicit FireAudio(Music* music=nullptr,VideoPlayer* video=nullptr,SlotMachine* slot=nullptr);
     ~FireAudio();
     FireAudio(const FireAudio&)=delete;
