@@ -17,7 +17,7 @@ public:
     using Clock=std::chrono::steady_clock;
     // The first pictures in assets/slot.png. Lemon to Bell can be picked.
     enum Symbol { Cherry, Lemon, Grapes, Melon, Strawberry, Bell, Rotten, Fox, Egg, Pan, Sling, Corn, Feather, Carmelo, Hen=64 };
-    enum class Phase { Idle, Spin, Fox, Show, Intro, Fry, Aim, Flight, Push, Hatch, Overrun, Catch,
+    enum class Phase { Idle, Spin, Fox, Show, Intro, Fry, Aim, Flight, Push, Hatch, Wheel, Overrun, Catch,
                        Ready, Whack, Race, Buckets, Road, Treat, Prize };
     enum class Party { None, Fry, Throw, Egg, Overrun, Basket };
     // Quick games for small prizes. They start on the ring's marked fields.
@@ -39,10 +39,16 @@ public:
     static constexpr double airSeconds=2.4, flightSeconds=4.6, warmupSeconds=1.5, pushSeconds=9.5, hatchSeconds=3.2;
     static constexpr double prizeSeconds=4.5, goldenSeconds=10, countSeconds=9;
     static constexpr double smokeSeconds=2;         // He smokes this long before he burns
-    // The chicken overrun: five free spins in a stampede. A million points are CHF 1.
-    static constexpr double overrunSeconds=34, freeFrom=3.5, freeEvery=5.2;
-    static constexpr double freeStop[]={1.6,2.3,3.1};
-    static constexpr int freeSpins=5, pointsPerRappen=10000;
+    // The chicken overrun: free spins in a stampede. A million points are CHF 1.
+    // First a wheel with one field for each number of spins decides how many.
+    static constexpr int leastSpins=3, mostSpins=12, wheelFields=mostSpins-leastSpins+1, pointsPerRappen=10000;
+    static constexpr std::array<int,wheelFields> wheel{3,9,5,11,4,8,12,6,10,7};  // As they pass the pointer
+    static constexpr double wheelFrom=3, wheelStop=wheelFrom+10, wheelSeconds=wheelStop+2.2;
+    static constexpr double freeFrom=3.5, freeStop[]={1.6,2.3,3.1};
+    // Many free spins follow each other faster. All times of one spin shrink with it.
+    static constexpr double freePace(int spins) { return spins>5 ? 1-.04*(spins-5) : 1; }
+    static constexpr double freeEvery(int spins) { return 5.2*freePace(spins); }
+    static constexpr double overrunSeconds(int spins) { return freeFrom+spins*freeEvery(spins)+4.5; }
     // Every game puts an egg into the basket. When it is full, all of them rain down.
     static constexpr int basketSize=40, lanes=4;
     static constexpr double catchSeconds=36;
@@ -128,7 +134,9 @@ public:
         double pressure=0, green=0;                 // Green counts from 0 to 1
         double popped=-1;                           // Seconds since he lost his feathers, or -1
         Laid laid=Laid::Fried;
-        int freeSpin=-1;                            // In the overrun, 0 to 4
+        double wheel=0, wheelSpeed=0;               // Fields that have passed the pointer, and fields per second
+        int spins=0;                                // Free spins, once the wheel has stopped
+        int freeSpin=-1;                            // The current one, from 0
         long long points=0, gain=0;                 // The gain once the free spin has stopped
         std::array<Drop,basketSize> rain{};
         int lane=0, laneBefore=0;                   // Where the basket stands and where it came from
@@ -173,9 +181,11 @@ public:
     int push(int taps);                             // Also clucks along in the overrun
     int move(int lane);                             // Run, hit, bet on a hen or lift a bucket
     int hop();
-    // The keyboard. Digits pick fruits or hold reels, and Main does what the phase asks for.
+    // The keyboard. Digits pick fruits, hold reels, choose or aim. Main does what the phase asks for.
     enum class Key { Main, Left, Right, Up, Down };
-    void digit(int index);
+    int digit(int index);
+    // A real button: 0 is Main and opens a closed machine, 1 to 4 are digits.
+    int button(int number);
     // False if the machine has no use for the key.
     bool press(Key key);
 
@@ -196,4 +206,5 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl;
+    int main(const View& v);
 };

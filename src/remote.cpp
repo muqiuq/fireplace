@@ -89,7 +89,19 @@ std::string randomSecret(bool digits) {
 // Each URL grants one action. Keep the original add-log file for existing buttons.
 constexpr const char* controls[]={"add-log","fire-on","fire-off","music-on","music-off",
                                  "music-next","music-volume","screen-on","screen-off",
-                                 "chemicals-clear","status","message"};
+                                 "chemicals-clear","status","message",
+                                 "slot-main","slot-1","slot-2","slot-3","slot-4","slot-credit"};
+
+// These URLs end with a number that anybody may change. This is the suggested one.
+std::string suggestedLevel(const std::string& control) {
+    return control=="music-volume" ? "/50" : control=="slot-credit" ? "/10" : "";
+}
+
+// "/35" as 35, or -1.
+int level(const std::string& suffix) {
+    if (suffix.size()<2 || suffix.size()>5 || suffix.find_first_not_of("0123456789",1)!=std::string::npos) return -1;
+    return std::stoi(suffix.substr(1));
+}
 
 std::filesystem::path buttonFile(const std::filesystem::path& home,const std::string& control) {
     if (home.empty() || std::find(std::begin(controls),std::end(controls),control)==std::end(controls))
@@ -245,19 +257,23 @@ struct Remote::Impl {
     Clock::time_point codeUntil{}, codeBlocked{};
     int codeFailures=0;
     std::atomic<int> downloads{0};
+    // Wrong admin PINs. Everybody waits together, or a new pairing would allow more guesses.
+    Clock::time_point adminBlocked{};
+    int adminFailures=0;
     int failures=0, nextMessage=1, nextOwner=1;
     int crackleQuietMs=0;
     unsigned crackleRecoveries=0;
-    struct Session { Clock::time_point expires; int owner; };
+    struct Session { Clock::time_point expires; int owner; std::string admin; };
     std::map<std::string,Session> sessions;
     Pairings pairings;
+    Admins admins;
     std::filesystem::path home;
     std::map<std::string,int> pairedOwners;
     std::string url;
     httplib::Server server;
     std::thread worker;
 
-    explicit Impl(const std::filesystem::path& home) : pairings(home),home(home) {}
+    explicit Impl(const std::filesystem::path& home) : pairings(home),admins(home),home(home) {}
 
     ~Impl() {
         if (worker.joinable()) {
@@ -301,6 +317,48 @@ struct Remote::Impl {
         return {it->second,std::move(digest)};
     }
 
+    bool isAdmin(const Request& req,const Identity& who) {
+        if (!who.pairing.empty()) return admins.includes(who.pairing);
+        auto it=sessions.find(req.get_header_value("Authorization"));
+        return it!=sessions.end() && !it->second.admin.empty() && it->second.admin==admins.ticket();
+    }
+    // Without a PIN, everybody who is paired may do everything.
+    bool trusted(const Request& req,const Identity& who) { return !admins.active() || isAdmin(req,who); }
+
+    void administer(const Request& req,Response& res,const Identity& who,Clock::time_point now) {
+        auto action=req.get_param_value("action"), pin=req.get_param_value("pin");
+        auto enter=[&](bool in) {
+            if (!who.pairing.empty()) return admins.enter(who.pairing,in);
+            sessions[req.get_header_value("Authorization")].admin=in ? admins.ticket() : std::string{};
+            return true;
+        };
+        if (action=="login") {
+            if (!admins.active()) { res.status=409; return; }
+            if (now<adminBlocked) { res.status=429; return; }
+            if (!admins.matches(pin)) {
+                res.status=403;
+                if (++adminFailures>=5) {
+                    adminFailures=0;
+                    adminBlocked=now+30s;
+                    res.status=429;
+                }
+                return;
+            }
+            adminFailures=0;
+            res.status=enter(true) ? 204 : 500;
+        } else if (action=="logout") {
+            res.status=enter(false) ? 204 : 500;
+        } else if (action=="activate") {
+            // The first PIN, or a new one from an admin
+            if (!trusted(req,who)) { res.status=403; return; }
+            if (!Admins::valid(pin)) { res.status=400; return; }
+            res.status=admins.activate(pin,randomSecret(false)) && enter(true) ? 204 : 500;
+        } else if (action=="deactivate") {
+            if (!trusted(req,who)) { res.status=403; return; }
+            res.status=admins.deactivate() ? 204 : 500;
+        } else res.status=400;
+    }
+
     void addLog(Response* res=nullptr) {
         bool added=display.burn.addWood();
         display.paused=false;
@@ -342,6 +400,7 @@ struct Remote::Impl {
     bool supported(const std::string& control) const {
         if (control.rfind("screen-",0)==0) return screen!=nullptr;
         if (control.rfind("music-",0)==0) return music!=nullptr;
+        if (control.rfind("slot-",0)==0) return slot!=nullptr;
         return true;
     }
 
@@ -350,7 +409,7 @@ struct Remote::Impl {
         auto buttonUrl=[&](const std::string& control,const std::string& key) {
             auto base=req.local_addr=="127.0.0.1" ? url :
                 "http://"+req.local_addr+":"+std::to_string(req.local_port);
-            return base+"/button/"+control+"/"+key+(control=="music-volume" ? "/50" : "");
+            return base+"/button/"+control+"/"+key+suggestedLevel(control);
         };
         if (action=="list" || action=="export") {
             // Listing never exposes credentials. Export only creates URLs on
@@ -387,7 +446,7 @@ struct Remote::Impl {
     }
 
     // Only a paired viewer may receive a message list or see their own text.
-    void status(Response& res,int viewer=0) {
+    void status(Response& res,int viewer=0,bool admin=false) {
         std::ostringstream out;
         const auto& burn=display.burn;
         out<<"{\"heat\":"<<display.heat<<",\"speed\":"<<display.speed
@@ -435,6 +494,7 @@ struct Remote::Impl {
                <<",\"remaining\":"<<(last ? std::ceil(last->schedule.seconds-last->elapsed) : 0)
                <<",\"frequency\":"<<(last ? last->schedule.frequency : 100)<<"}";
         } else {
+            out<<",\"admin\":{\"active\":"<<admins.active()<<",\"me\":"<<admin<<'}';
             out<<",\"messages\":[";
             bool first=true;
             for (const auto& m:messages.items) {
@@ -509,7 +569,7 @@ struct Remote::Impl {
         for (size_t i=0;i<key.size();++i) mismatch|=key[i]^supplied[i];
         if (mismatch) { res.status=403; return; }
         if (!supported(control)) { res.status=503; return; }
-        if (control!="music-volume" && !suffix.empty()) { res.status=400; return; }
+        if (suggestedLevel(control).empty() && !suffix.empty()) { res.status=400; return; }
         expire(Clock::now());
         if (control=="status" || control=="message") {
             const char* method=control=="status" ? "GET" : "POST";
@@ -545,15 +605,24 @@ struct Remote::Impl {
             return;
         }
         bool available=display.audioAvailable;
-        guard.unlock(); // Music may need to refresh its queue from the library.
+        guard.unlock(); // Music may need to refresh its queue, and the slot machine writes its file.
+        if (control=="slot-credit") {
+            int francs=level(suffix);
+            res.status=francs<1 || francs>1000 ? 400 : slot->credit(francs*100);
+            return;
+        }
+        if (control.rfind("slot-",0)==0) {
+            bool open=slot->active();
+            // A video keeps its place. Close it first.
+            if (!open && video && video->active()) { res.status=409; return; }
+            res.status=slot->button(control=="slot-main" ? 0 : control.back()-'0');
+            if (!open && res.status==204 && screen && screen->asleep()) screen->power(true);
+            return;
+        }
         if (control=="music-volume") {
-            if (suffix.size()<2 || suffix.size()>4 || suffix.find_first_not_of("0123456789",1)!=std::string::npos) {
-                res.status=400;
-                return;
-            }
-            int level=std::stoi(suffix.substr(1));
-            if (level>100) { res.status=400; return; }
-            music->volume(level);
+            int percent=level(suffix);
+            if (percent<0 || percent>100) { res.status=400; return; }
+            music->volume(percent);
         } else if (control=="music-off") {
             music->control("stop",""); // Already stopped if the queue is empty.
         } else if (control=="music-on" || control=="music-next") {
@@ -607,14 +676,19 @@ struct Remote::Impl {
             }
             if (sessions.size()>=16) sessions.erase(std::min_element(sessions.begin(),sessions.end(),
                 [](const auto& a,const auto& b){return a.second.expires<b.second.expires;}));
-            sessions["Bearer "+token]={now+12h,nextOwner++};
+            sessions["Bearer "+token]={now+12h,nextOwner++,{}};
             json(res,"{\"token\":\""+token+"\"}");
             return;
         }
 
-        auto [owner,pairing]=authenticate(req,res,now);
+        auto who=authenticate(req,res,now);
+        const auto& [owner,pairing]=who;
         if (!owner) { res.status=401; return; }
-        if (req.path=="/api/button") {
+        if (req.path=="/api/admin") {
+            administer(req,res,who,now);
+            return;
+        } else if (req.path=="/api/button") {
+            if (!trusted(req,who)) { res.status=403; return; }
             manageButton(req,res);
             return;
         } else if (req.path=="/api/add-log") {
@@ -687,7 +761,8 @@ struct Remote::Impl {
         } else if (req.path=="/api/clear") {
             messages.items.clear();
         } else if (req.path=="/api/state" || req.path=="/api/messages") {
-            status(res,req.path=="/api/messages" ? owner : 0);
+            bool list=req.path=="/api/messages";
+            status(res,list ? owner : 0,list && isAdmin(req,who));
             return;
         } else { res.status=404; return; }
         res.status=204;
@@ -712,15 +787,19 @@ struct Remote::Impl {
     // Library, playlist, download and yt-dlp routes read files or wait for
     // worker threads. They never hold the lock the render loop needs each frame.
     void media(const Request& req,Response& res) {
+        auto action=req.get_param_value("action");
         bool available;
         {
             std::lock_guard<std::mutex> guard(lock);
             auto now=Clock::now();
             expire(now);
-            if (!authenticate(req,res,now).owner) { res.status=401; return; }
+            auto who=authenticate(req,res,now);
+            if (!who.owner) { res.status=401; return; }
+            bool guarded=req.method=="POST" && ((req.path=="/api/library" && action=="delete") ||
+                                                (req.path=="/api/slot" && (action=="credit" || action=="reset")));
+            if (guarded && !trusted(req,who)) { res.status=403; return; }
             available=display.audioAvailable;
         }
-        auto action=req.get_param_value("action");
         if (req.path=="/api/music") {
             if (!music || (action=="play" && !available)) { res.status=503; return; }
             res.status=music->control(action,req.get_param_value("value")) ? 204 : 400;
@@ -998,12 +1077,12 @@ struct Remote::Impl {
         server.Get("/api/state",handle);
         server.Get("/api/messages",handle);
         server.Post("/api/restart",[this](const Request& req,Response& res){restart(req,res);});
-        server.Post("/api/(pin|login|logout|settings|message|manage|clear|screen|button|add-log|chemicals)",handle);
+        server.Post("/api/(pin|login|logout|admin|settings|message|manage|clear|screen|button|add-log|chemicals)",handle);
         auto media=[this](const Request& req,Response& res){this->media(req,res);};
         server.Get("/api/(library|download|videos|slot|ytdlp|ytdlp/log)",media);
         server.Post("/api/(library|playlist|music|video|slot|ytdlp)",media);
         auto button=[this](const Request& req,Response& res){press(req,res);};
-        const char* route="/button/([a-z-]{1,24})/([a-f0-9]{64})(/[^/]{0,12})?";
+        const char* route="/button/([a-z0-9-]{1,24})/([a-f0-9]{64})(/[^/]{0,12})?";
         server.Get(route,button);
         server.Post(route,button);
         server.Post("/api/upload",[this](const Request& req,Response& res,const httplib::ContentReader& read) {

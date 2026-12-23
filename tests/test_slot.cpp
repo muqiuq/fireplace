@@ -141,9 +141,8 @@ void rules() {
     m.digit(4);
     m.digit(0);
     check(t.now().picks==bell && t.now().cost==100,"digits pick fruits");
-    m.digit(1);
-    m.digit(2);
-    check(t.now().picks==(bell|2),"at most two fruits");
+    check(m.digit(1)==204 && t.now().picks==(bell|2) && m.digit(2)==204 && t.now().picks==4 && m.digit(1)==204 &&
+          t.now().picks==6 && m.digit(5)==400 && m.digit(-1)==400,"a third fruit replaces the others");
     for (int i=0; i<3; ++i) check(m.press(Slot::Key::Right),"stake");
     check(t.now().stake==5 && t.now().cost==1000 && !m.press(Slot::Key::Up),"stake");
     check(m.reset()==204 && t.now().credit==0 && !t.now().ready && t.now().pot>0 && m.press(Slot::Key::Main) &&
@@ -601,11 +600,32 @@ void overrun() {
     Table t;
     auto& m=t.m;
     t.party(hen);
-    // Nothing, a pair, three of a kind, nothing, nothing
-    t.b.numbers={0,1,3, 1,1,3, 2,2,2, 0,1,3, 0,1,3};
+    // First the wheel. It waits, turns for ten seconds and tells nothing before it stands still.
+    t.b.numbers={2,500};
     t.b.wait(.02);
     auto v=t.now();
     int before=v.credit;
+    check(v.phase==Phase::Wheel && t.b.numbers.empty() && !v.spins && v.wheel==0 && v.left<=3 && v.left>2.9 &&
+          m.press(Slot::Key::Main) && m.push(1)==409,"the wheel");
+    t.b.wait(2.9);
+    check(t.now().wheel==0 && t.now().wheelSpeed==0,"the wheel waits three seconds");
+    double turned=0, fastest=0;
+    for (int i=0; i<99; ++i) {
+        t.b.wait(.1);
+        v=t.now();
+        check(v.phase==Phase::Wheel && v.wheel>=turned && !v.spins && has(m,"\"spins\":0,"),"the wheel turns and keeps its secret");
+        turned=v.wheel;
+        fastest=std::max(fastest,v.wheelSpeed);
+        if (i==90) check(v.wheelSpeed>0 && v.wheelSpeed<1,"it runs out slowly");
+    }
+    t.b.wait(.2);
+    v=t.now();
+    check(fastest>9 && v.spins==5 && int(v.wheel)==52 && v.wheelSpeed==0 && has(m,"\"spins\":5,") &&
+          v.message=="5 FREE SPINS!","the wheel stops at five");
+    // Nothing, a pair, three of a kind, nothing, nothing
+    t.b.numbers={0,1,3, 1,1,3, 2,2,2, 0,1,3, 0,1,3};
+    t.b.wait(2.2);
+    v=t.now();
     check(v.phase==Phase::Overrun && t.b.numbers.empty() && v.freeSpin<0 && v.points<1000 && m.take()==409,"overrun");
     long long last=0;
     int spins=0;
@@ -621,20 +641,54 @@ void overrun() {
     check(spins==31 && has(m,"\"credit\":"+std::to_string(before)+','),"five free spins");
     t.b.wait(.2);
     v=t.now();
-    // 100 + 300 + 2000 + 100 + 100 + 200 thousandths, and three clucks of 1000 points
-    check(v.phase==Phase::Prize && v.points==2803000 && v.prize==280 && v.credit==before+280,"a million points are one franc");
+    // 65 + 200 + 1350 + 65 + 65 + 200 thousandths, and three clucks of 1000 points
+    check(v.phase==Phase::Prize && v.points==1948000 && v.prize==194 && v.credit==before+194,"a million points are one franc");
     t.b.wait(4);
-    check(t.now().message=="2’803’000 points are CHF 2.80. Sorry.","the exchange rate");
+    check(t.now().message=="1’948’000 points are CHF 1.94. Sorry.","the exchange rate");
     t.b.wait(5.1);
     check(t.now().phase==Phase::Idle && has(m,R"("party":"overrun")"),"the chickens leave");
     t.party(hen);
+    t.b.numbers={2,0};
     t.b.wait(.02);
+    t.now();
+    t.b.wait(15.2);
     t.now();
     for (int i=0; i<300; ++i) { t.b.numbers.assign(20,8999); m.push(20); t.b.wait(.1); }
     t.b.numbers.clear();
-    check(t.now().points>10300000 && t.now().points<=10400000,"taps are limited"); // Five times three of a kind
+    check(t.now().points>7050000 && t.now().points<=7150000,"taps are limited"); // Five times three of a kind
     t.b.wait(20);
     check(t.now().phase==Phase::Idle,"overrun ends");
+    // Every field of the wheel, from its start to its end
+    std::set<int> seen;
+    for (int field=0; field<Slot::wheelFields; ++field) {
+        t.party(hen);
+        t.b.numbers={field,field%2 ? 999 : 0};
+        t.b.wait(.02);
+        t.now();
+        t.b.wait(13.1);
+        v=t.now();
+        int spins=v.spins;
+        seen.insert(spins);
+        check(spins==Slot::wheel[size_t(field)] && int(v.wheel)%Slot::wheelFields==field,"the pointer shows the number");
+        t.b.wait(2.1);
+        double whole=Slot::overrunSeconds(spins);
+        long long points=0;
+        int last=-1;
+        for (double at=0; at<whole-.2; at+=.1) {
+            v=t.now();
+            check(v.phase==Phase::Overrun && v.spins==spins && v.points>=points && v.freeSpin>=last && v.freeSpin<=last+1,"free spins in order");
+            // The reels stand still before the next spin starts, and their points are counted.
+            if (v.freeSpin>last && last>=0) check(points>=(last+1)*1350000LL,"every free spin counts");
+            points=v.points;
+            last=v.freeSpin;
+            t.b.wait(.1);
+        }
+        check(last==spins-1 && whole<54,"all free spins");
+        t.b.wait(12);
+        check(t.now().phase==Phase::Idle && t.now().prize==135*spins+20,"every free spin pays");
+        m.credit(10000);
+    }
+    check(int(seen.size())==10 && *seen.begin()==3 && *seen.rbegin()==12,"three to twelve free spins");
 }
 
 void basket() {
@@ -737,7 +791,7 @@ void light() {
             v=next;
         }
         check(v.landed && Slot::ring[size_t(v.light)]==v.landing,"stop at the target");
-        b.wait(150);
+        b.wait(180);
         m.view();
     }
 }
@@ -814,7 +868,7 @@ Evening evening(Player player,unsigned seed) {
         }
         case Phase::Overrun:
             for (int k=0; k<(player.hold ? 5 : 1); ++k) m.push(12);
-            b.wait(34);
+            b.wait(m.view()->left+.001);
             break;
         case Phase::Catch:
             for (const auto& d:v.rain) if (player.grab>0) {
@@ -1012,6 +1066,44 @@ void opening() {
     check(Slot::francs(5)=="CHF 0.05" && Slot::francs(1234567)=="CHF 12’345.67","amounts");
 }
 
+// Real buttons: Main and four numbers, without any phone
+void hardware() {
+    Bench b;
+    Slot m({},b.options());
+    m.credit(100000);
+    check(m.button(1)==409 && m.button(5)==400 && m.button(-1)==400 && !m.active() && m.button(0)==204 && m.active(),"Main opens the machine");
+    check(m.button(0)==409 && m.view()->phase==Phase::Idle,"no spin without a fruit");
+    check(m.button(1)==204 && m.button(4)==204 && m.view()->picks==(1|8) && m.button(2)==204 && m.view()->picks==2,"pick fruits");
+    auto start=[&](int reel) {
+        b.numbers={0,reel,reel,reel,feather,egg,pan};
+        check(m.button(0)==204 && m.view()->phase==Phase::Spin && b.numbers.empty() && m.button(0)==409,"spin");
+    };
+    b.numbers={0,feather,egg,pan,feather,egg,pan};
+    check(m.button(0)==204 && m.button(1)==409,"spin");
+    b.wait(2.5);
+    check(m.button(3)==204 && m.view()->reels[2].held && m.button(3)==204 && !m.view()->reels[2].held && m.button(4)==409,"hold");
+    b.wait(4.1);
+    check(m.view()->phase==Phase::Idle && m.button(0)==409,"a late hit starts nothing");
+    b.wait(1.3);
+    start(sling);
+    b.wait(11.2);
+    auto v=*m.view();
+    check(v.phase==Phase::Aim && m.button(0)==409,"a late hit throws nothing");
+    check(m.button(1)==204 && m.view()->power==v.power-10 && m.button(2)==204 && m.view()->power==v.power &&
+          m.button(3)==204 && m.view()->angle==v.angle-5 && m.button(4)==204 && m.view()->angle==v.angle,"aim");
+    b.wait(.7);
+    check(m.button(0)==204 && m.view()->phase==Phase::Flight && m.button(0)==409,"throw");
+    b.wait(60);
+    check(m.view()->phase==Phase::Idle,"the game ends");
+    start(pan);
+    b.wait(14);
+    check(m.view()->phase==Phase::Fry && m.button(2)==409 && m.button(0)==204 && m.view()->phase==Phase::Prize,"take him out");
+    b.wait(20);
+    start(egg);
+    b.wait(12);
+    check(m.button(0)==204 && m.view()->pressure>0,"push");
+}
+
 void sound() {
     for (const char* clucks:{"assets/chicken.wav","","assets/slot.png"}) {
         Table t;
@@ -1150,6 +1242,7 @@ int main(int argc,char**) {
         payback();
         storage(dir);
         opening();
+        hardware();
         sound();
         threads(dir);
         std::cout<<"Slot machine tests passed\n";

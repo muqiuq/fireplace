@@ -19,6 +19,8 @@ header { padding:25px 0; border-bottom:1px solid #ffffff15 }
 .status { gap:9px; color:var(--muted); font-size:14px }
 .status i { width:7px; height:7px; background:#acd6a0; border-radius:100%; box-shadow:0 0 8px #acd6a050 }
 .status.off i { background:#ff9162 }
+#adminButton,#logout { white-space:nowrap }
+#adminButton { margin-left:11px; padding:4px 0 4px 20px; border-left:1px solid var(--line) }
 #logout { margin-left:11px; padding:4px 0 4px 20px; border-left:1px solid var(--line); color:#ffdec5 }
 main { padding:36px 0 }
 footer { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px 24px; padding:20px 0 28px; border-top:1px solid #ffffff15; color:var(--muted); font-size:14px }
@@ -89,9 +91,18 @@ fieldset:has(input[value=flames]:not(:checked)) #flameHint { display:none }
 @media (max-width:420px) {
   .status span { display:none }
   #logout { border:0; margin:0; padding-left:0 }
+  #adminButton { border:0; margin:0; padding-left:0 }
+  #adminButton:not([hidden])~#logout { margin-left:4px; padding-left:10px; border-left:1px solid var(--line) }
+  .status:has(#adminButton:not([hidden])) { font-size:13px; gap:7px }
+  header:has(#adminButton:not([hidden])) .brand { font-size:22px; gap:6px }
+  header:has(#adminButton:not([hidden])) .brand svg { height:25px }
   .inside { padding:18px }
   .outline { font-size:13px; padding:8px 12px }
   h1 { font-size:26px }
+}
+
+@media (max-width:365px) {
+  header:has(#adminButton:not([hidden])) .brand { font-size:0 }
 }
 
 /* The fire and its messages */
@@ -253,6 +264,18 @@ select { font:inherit; font-size:14px; color:#ffebd6; background:#191411; border
 #endpointDialog>.row { position:sticky; top:0; padding:20px 0 12px; background:#251f1a; z-index:1 }
 #endpointTitle { font-size:29px }
 #endpointStatus:not(:empty) { margin-top:15px; color:var(--gold) }
+#endpointLevelName { font-weight:500 }
+#endpointUnit { font-style:normal }
+#adminPanel { margin-top:18px; padding:14px 16px 16px; border:1px solid var(--line); border-radius:14px; background:#17130f }
+#adminHeading { font-size:16px; color:var(--gold); margin-bottom:4px }
+#adminTools { margin-top:12px }
+#adminForm { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:14px; font-size:14px }
+#adminForm input,#adminPin { width:100%; margin-top:6px; padding:10px; text-align:center; font:22px ui-monospace,monospace; letter-spacing:.3em }
+#adminForm .primary { grid-column:1/-1; height:44px }
+#adminDialog { width:min(400px,94vw) }
+#adminLogin { margin:18px 0 0 }
+#adminDialog>.muted { margin-top:14px }
+#adminPin { font-size:30px; margin-bottom:14px }
 #endpointList h2 { display:flex; gap:8px; align-items:center; font-size:16px; color:var(--gold); margin:22px 0 6px }
 #endpointList h2 .icon { width:18px }
 .endpointRow { min-height:46px; width:100%; border-top:1px solid var(--line); color:#fff3e7; font-size:15px; font-weight:500 }

@@ -6,7 +6,7 @@
 - **Audio** · [Fire sounds](#fire-sounds) · [Music](#music) · [Playlists](#playlists) · [yt-dlp downloads](#yt-dlp-downloads)
 - **Video and games** · [Videos](#videos) · [Slot machine](#slot-machine)
 - **Messages** · [Effects](#message-effects) · [Timing](#message-timing) · [Queue and privacy](#message-queue)
-- **Remote and display** · [Pairing](#pairing) · [Raspberry Pi startup](#raspberry-pi-startup) · [Raspberry Pi screen](#raspberry-pi-screen) · [Network and privacy](#network-and-privacy)
+- **Remote and display** · [Pairing](#pairing) · [Admins](#admins) · [Raspberry Pi startup](#raspberry-pi-startup) · [Raspberry Pi screen](#raspberry-pi-screen) · [Network and privacy](#network-and-privacy)
 
 ## Fire
 
@@ -73,9 +73,10 @@ Fireplace only simulates these colors. Don’t throw chemicals into a real fire.
 <a id="external-button"></a>
 ### HTTP endpoints
 
-1. Pair with Fireplace, then select **HTTP endpoints** below the log count. The window groups actions by
-   automation, fire, music and screen. Each action has its own private token. Existing add-log URLs still work.
-2. Select **Create URL** or **Show URL** for an action. For music volume, choose a whole percentage.
+1. Pair with Fireplace, then select **HTTP endpoints** below the log count. With an [admin PIN](#admins), only admins
+   see this button. The window groups actions by automation, fire, music, screen and slot machine. Each action has its own private token. Existing add-log URLs still work.
+2. Select **Create URL** or **Show URL** for an action. For music volume, choose a whole percentage. For money,
+   choose an amount in francs.
 3. Select **Copy URL**. Use **GET** for status and **POST** with form data for messages.
    Other actions accept either **GET** or an empty **POST**. The URL itself grants access to that action.
 
@@ -93,10 +94,16 @@ Fireplace only simulates these colors. Don’t throw chemicals into a real fire.
 | Screen on | `/button/screen-on/<token>` | Wakes all Raspberry Pi displays. |
 | Screen off | `/button/screen-off/<token>` | Puts Raspberry Pi displays in standby. Fire and music continue. |
 | Clean up colors | `/button/chemicals-clear/<token>` | Removes all chemicals. The flames return to their natural color within seconds. |
+| Slot machine, main button | `/button/slot-main/<token>` | Opens the slot machine, then does what the big button on the phone does: spin, shoo, take him out, throw, push, cluck, cheer or hop. |
+| Slot machine, buttons 1 to 4 | `/button/slot-1/<token>` to `/button/slot-4/<token>` | Pick lemon, grapes, melon or strawberry. A third fruit replaces the other two. During a spin, 1 to 3 hold or release a reel. In the games they choose a lane, hole, hen or bucket. At the slingshot, 1 and 2 pull less or more, 3 and 4 aim lower or higher. |
+| Slot machine, add money | `/button/slot-credit/<token>/10` | Adds CHF 10. Replace the last number with 1 to 1000. **This URL needs no admin PIN.** |
 
 Screen requests return HTTP 202 while the Pi applies the change. The next scheduled switch still takes effect.
 Add log returns HTTP 200 with the effect and log count, such as `{"effect":"log","logs":5}`. Fire, color and
 music controls return HTTP 204. Invalid volume values return 400. An empty hearth or queue can return 409.
+The slot machine returns 204, 402 without enough credit, and 409 if a button has nothing to do at the moment, the
+machine is closed or a video plays. The main button ignores presses for about a second after a game, so
+that hammering it doesn't start the next spin.
 
 **Replace URL** invalidates the selected token and creates a new one. **Disable** revokes it without creating
 a replacement. Replacing or disabling the music volume URL affects every percentage using that token.
@@ -158,7 +165,11 @@ its on and off URLs. Screen controls appear only on Raspberry Pi.
 | `button.fireplace_music_next` | Next track |
 | `button.fireplace_fire_add_log` | Add a log |
 | `button.fireplace_chemicals_clear` | Clean up flame colors |
+| `button.fireplace_slot_main` | The slot machine's main button |
+| `button.fireplace_slot_1` to `button.fireplace_slot_4` | The slot machine's buttons 1 to 4 |
 | `number.fireplace_music_volume` | Music volume from 0 to 100% |
+
+The action `rest_command.fireplace_slot_credit` adds money to the slot machine. Set its `amount` in francs.
 
 The switches and volume control are optimistic. They show the last setting sent by Home Assistant.
 Changes made in Fireplace or by a schedule won’t sync back. Keep the file private because its URLs
@@ -271,7 +282,8 @@ Tap **⋯** next to a track for more:
 - **Add to playlist**, **Go to artist** and **Go to album**.
 - **Download MP3** saves a copy on the device you're using, named after the artist and title.
 - **Edit details** changes the title, artist and album that the remote shows. The MP3 file stays unchanged.
-- **Delete from library** removes the file from the fireplace computer and from every playlist.
+- **Delete from library** removes the file from the fireplace computer and from every playlist. With an
+  [admin PIN](#admins), only admins can delete music.
 
 To change many tracks at once, tap **Select**, then tap tracks or **Select all**. **Select all** picks every track
 the search shows. Then tap **Add to playlist** or **Delete**.
@@ -359,7 +371,7 @@ The trash button deletes a video from the fireplace computer. Files stay in `~/.
 **Carmelo’s Chicken Casino** is a slot machine with play money, made for a party. It runs on the fireplace screen, and
 every paired phone is a control panel. Carmelo is a chicken. He has opinions, and he always survives.
 
-1. In **Slot machine**, tap **Add money** and choose an amount.
+1. In **Slot machine**, tap **Add money** and choose an amount. With an [admin PIN](#admins), only admins can do this.
 2. Tap **Play on the fireplace**.
 3. Pick one or two fruits and a stake, then tap **SPIN**. This big button never moves. In the games it becomes
    the one to tap, and everything else changes above it.
@@ -398,9 +410,12 @@ Three equal reels start something bigger. The prizes are multiples of the price 
 | Pans | **Fry the Chicken**, over the real fire | The prize grows from 1× to 20×. He never burns below 1.8×, and he smokes for two seconds first: take him out! If he burns, 0.5× is left |
 | Slingshots | **Throw the Chicken** | Pull back on the phone and let go, twice. Mind the wind. The church tower pays 2×, the window before it nothing |
 | Eggs | **Lay THE GOLDEN EGG** | Tap **PUSH!** and keep the pressure in the green zone. All phones can help |
-| Hens | **CHICKEN OVERRUN** | Five free spins while 200 chickens lose their heads and lay eggs everywhere. Tap **CLUCK!** for more points. A million points are CHF 1.00 |
+| Hens | **CHICKEN OVERRUN** | A wheel decides how many free spins you get, from 3 to 12. Then they run while 100 chickens lose their heads and lay eggs everywhere. Tap **CLUCK!** for more points. A million points are CHF 1.00 |
 | Corn cobs | Carmelo eats them | You get 1.5× |
 | Feathers | Carmelo has none left | Look away |
+
+**The wheel of free spins** has one field for each number from 3 to 12, and all are equally likely. It waits three
+seconds, turns for ten and stops at the pointer. The more free spins there are, the faster they follow each other.
 
 **The golden egg** pays 10× and the whole pot. The pot is always visible and grows by 2% of every price. Back at the
 fire, the flames then burn golden for a while if there is wood.
@@ -410,8 +425,8 @@ With 40 eggs, after a little under 40 games, **EGG PANIC** starts: your own eggs
 catch them. Tap **1** to **4** to send him to a lane. Two eggs are worth a tenth of the average price you paid while
 collecting. Golden eggs count five times, and a rotten one costs three. The basket survives a restart.
 
-On average the machine pays back about 85% of the money played. Perfect play raises that to about 93%, and careless play
-lowers it to about 69%. Almost 80% of all games pay something, mostly a little. Three equal reels start a party game about
+On average the machine pays back about 85% of the money played. Perfect play raises that to about 92%, and careless play
+lowers it to about 68%. Almost 80% of all games pay something, mostly a little. Three equal reels start a party game about
 every 13 games.
 
 The credit is shared by everyone who is paired, and it survives a restart. If a game is interrupted, its prize or the
@@ -428,7 +443,7 @@ With a keyboard on the fireplace computer:
 | --- | --- |
 | **1**–**5** | Pick or remove lemon, grapes, melon, strawberry or bell |
 | **1**–**3** | While the reels wait: hold or release a reel |
-| **1**–**4** | In the egg panic and the quick games: run to a lane, hit, bet or lift a bucket. **←** and **→** also run and bet |
+| **1**–**4** | At the slingshot: less or more force, lower or higher. In the egg panic and the quick games: run to a lane, hit, bet or lift a bucket. **←** and **→** also run and bet |
 | **←** or **→** | Lower or raise the stake, or change the angle of the slingshot |
 | **↑** or **↓** | Change the force of the slingshot |
 | **Space** | Spin, shoo, take him out, throw, push, cluck, cheer or hop |
@@ -496,6 +511,29 @@ address, pair again. Private browsing can discard the cookie when you close the 
 
 Fireplace stores pairing hashes in `~/.fireplace/pairings/` on the fireplace computer. To disconnect every browser,
 quit Fireplace, remove that directory and relaunch the app.
+
+### Admins
+
+Without an admin PIN, everybody who is paired can do everything. For a party, you can keep a few things to yourself:
+
+1. Open **HTTP endpoints** and tap **Turn on admin PIN**.
+2. Enter four digits twice and tap **Save PIN**. This device is now an admin.
+3. On other devices, tap **Log in as admin** at the top of the remote and enter the PIN.
+
+From then on, only admins can
+
+- add money to the slot machine or set its credit to zero,
+- delete music,
+- see **HTTP endpoints** and change the PIN there.
+
+Everything else stays open to all paired devices. The URLs you have created keep working without a PIN, including the
+one that adds money.
+
+An admin stays logged in until **Log out as admin** or **Sign out**, also after a restart of the browser or Fireplace.
+Changing the PIN logs out all other admins. After five wrong PINs, nobody can log in as admin for 30 seconds.
+
+If you forget the PIN, delete the file `~/.fireplace/admin` on the fireplace computer. This turns the admin PIN off. The file
+holds only a salted hash, but four digits are quickly guessed by somebody who can read it, so don't reuse a PIN that matters.
 
 ### Raspberry Pi startup
 

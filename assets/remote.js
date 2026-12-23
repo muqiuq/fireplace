@@ -10,6 +10,9 @@ let library = {revision:-1,tracks:[],playlists:[]}, tracksById = new Map();
 let music = null, musicAt = 0, audioAvailable = false;
 let videos = {revision:-1,videos:[]}, video = null, videoAt = 0;
 let slot = null, slotTimer = 0;
+// Without an admin PIN, everybody who is paired may do everything.
+let admin = {active:0,me:0};
+const trusted = () => !admin.active || !!admin.me;
 let yt = {revision:-1}, editingSource = false, codeDeadline = 0;
 // The library dialog shows a tab or one artist, album or playlist inside it.
 let view = {tab:'tracks',detail:null}, selecting = false, selection = new Set(), addingTo = null;
@@ -39,7 +42,8 @@ function paired(ready) {
     screenState = null;
     $('screenPanel').hidden = true;
     $('startupPanel').hidden = true;
-    for (const id of ['libraryDialog','videoDialog','trackMenu','trackEditor','playlistPicker','outputDialog','moneyDialog']) $(id).close();
+    updateAdmin();
+    for (const id of ['adminDialog','libraryDialog','videoDialog','trackMenu','trackEditor','playlistPicker','outputDialog','moneyDialog']) $(id).close();
     library = {revision:-1,tracks:[],playlists:[]};
     tracksById = new Map();
     music = video = slot = null;
@@ -256,6 +260,77 @@ $('restart').onclick = () => confirmAction('Restart Fireplace?',
     }
   });
 
+// Admins log in with a PIN. The fireplace checks every request, this only tidies the page.
+function updateAdmin(state={active:0,me:0}) {
+  const before = trusted();
+  admin = state;
+  const on = !!state.active, me = on && !!state.me;
+  $('adminButton').hidden = !on;
+  $('adminButton').textContent = me ? 'Log out as admin' : 'Log in as admin';
+  $('openEndpoints').hidden = $('openMoney').hidden = !trusted();
+  $('adminHeading').textContent = on ? 'Admin PIN is on' : 'Admin PIN';
+  $('adminText').textContent = on ? 'Only admins can open this window, add money to the slot machine or delete music. A new PIN logs out all other admins.' :
+    'With a PIN, only admins can open this window, add money to the slot machine or delete music.';
+  $('adminSetup').textContent = on ? 'Change PIN' : 'Turn on admin PIN';
+  $('adminOff').hidden = !on;
+  if (before===trusted()) return;
+  drawMain();
+  if (!before) { $('adminDialog').close(); renderLibrary(true); return; }
+  for (const id of ['endpointDialog','moneyDialog','trackMenu']) $(id).close();
+  updateSelection();
+}
+async function adminCommand(data,target,errors={}) {
+  $(target).textContent = '';
+  try {
+    await request('admin',data,{403:'Wrong PIN.',409:'The admin PIN is turned off.',400:'Choose four digits.',
+      429:'Too many wrong PINs. Wait 30 seconds.',500:'Fireplace can’t save this. Check the disk and permissions.',...errors});
+    ++version; // An answer that is already on its way is out of date
+    updateAdmin({active:data.action!=='deactivate',me:['login','activate'].includes(data.action)});
+    return true;
+  } catch (e) { $(target).textContent = e.message; return false; }
+}
+$('adminButton').onclick = () => {
+  if (admin.me) return confirmAction('Log out as admin?','You need the PIN to become an admin again.','Log out',
+    () => adminCommand({action:'logout'},'error'));
+  $('adminLogin').reset();
+  $('adminLoginError').textContent = '';
+  $('adminDialog').showModal();
+};
+$('closeAdmin').onclick = () => $('adminDialog').close();
+$('adminDialog').onclose = () => $('adminLogin').reset();
+$('adminLogin').onsubmit = async event => {
+  event.preventDefault();
+  $('adminEnter').disabled = true;
+  if (await adminCommand({action:'login',pin:$('adminPin').value},'adminLoginError')) $('adminDialog').close();
+  else $('adminPin').select();
+  $('adminEnter').disabled = false;
+};
+function setupAdmin(open) {
+  $('adminForm').hidden = !open;
+  $('adminSetup').setAttribute('aria-expanded',open);
+  $('adminForm').reset();
+  $('adminError').textContent = '';
+  if (open) $('newPin').focus();
+}
+$('adminSetup').onclick = () => setupAdmin($('adminForm').hidden);
+$('adminForm').onsubmit = async event => {
+  event.preventDefault();
+  if ($('newPin').value!==$('repeatPin').value) {
+    $('adminError').textContent = 'The two PINs are different.';
+    $('repeatPin').select();
+    return;
+  }
+  $('adminSave').disabled = true;
+  if (await adminCommand({action:'activate',pin:$('newPin').value},'adminError',{403:'Only an admin can change the PIN.'})) setupAdmin(false);
+  $('adminSave').disabled = false;
+};
+$('adminOff').onclick = () => {
+  if (window.confirm('Turn off the admin PIN? Everybody who is paired can then do everything.')) {
+    setupAdmin(false);
+    adminCommand({action:'deactivate'},'adminError',{403:'Only an admin can turn it off.'});
+  }
+};
+
 let refreshing = false;
 async function refresh() {
   if (!connection || pending || refreshing) return;
@@ -276,6 +351,7 @@ async function refresh() {
     $('autostart').setAttribute('aria-checked',state.autostart===1);
     $('startupError').textContent = state.autostart===null ?
       'Check the Pi’s autostart folder. Fireplace can’t manage its startup entry.' : '';
+    updateAdmin(state.admin);
     updateVideo(state.video);
     state.videoVolume = state.video?.volume ?? 0;
     if (state.video && state.video.libraryRevision!==videos.revision) loadVideos();
@@ -351,6 +427,7 @@ const icons = {
   up:'m6 15 6-6 6 6', down:'m6 9 6 6 6-6', cancel:'m6 6 12 12M6 18 18 6',
   retry:'M4 12a8 8 0 1 0 3-6.2M4 4v4h4', output:'M3 5h18v14H3ZM7 10l3 2-3 2m5 0h4',
   more:'M5 11.2a.8.8 0 1 0 0 1.6.8.8 0 1 0 0-1.6Zm7 0a.8.8 0 1 0 0 1.6.8.8 0 1 0 0-1.6Zm7 0a.8.8 0 1 0 0 1.6.8.8 0 1 0 0-1.6Z',
+  coin:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v10m3-7.5a3 2 0 0 0-6 0c0 3 6 2 6 5a3 2 0 0 1-6 0',
   grip:'M5 8h14M5 12h14M5 16h14',
   edit:'m4 16-1 5 5-1L21 7l-4-4ZM14 6l4 4',
   remove:'M3 6h18m-15 0 1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7'
@@ -561,9 +638,19 @@ const endpointGroups = [
   ['Screen','display',[
     ['screen-on','Screen on','Wake all displays until the next scheduled change.'],
     ['screen-off','Screen off','Put all displays in standby. The fire and music continue.']
+  ]],
+  ['Slot machine','coin',[
+    ['slot-main','Main button','Opens the slot machine, then spins. In the games: shoo, take him out, throw, push, cluck, cheer or hop.'],
+    ['slot-1','Button 1','Pick lemon, hold the first wheel, or lane 1. Throws the chicken with less force.'],
+    ['slot-2','Button 2','Pick grapes, hold the second wheel, or lane 2. Throws the chicken with more force.'],
+    ['slot-3','Button 3','Pick melon, hold the third wheel, or lane 3. Throws the chicken flatter.'],
+    ['slot-4','Button 4','Pick strawberry, or lane 4. Throws the chicken steeper.'],
+    ['slot-credit','Add money','Change the last number in the URL to 1 to 1000 francs. This URL needs no PIN, so whoever has it can add money.']
   ]]
 ];
-const endpointErrors = {500:'Can’t access the URL. Check storage permissions on the fireplace.',
+// These URLs end with a number.
+const endpointLevels = {'music-volume':['Music volume','%',0,100,'50'],'slot-credit':['Amount','CHF',1,1000,'10']};
+const endpointErrors = {403:'Only an admin can manage URLs.',500:'Can’t access the URL. Check storage permissions on the fireplace.',
   503:'This action is unavailable on this device.'};
 let endpointRequest=0, endpointRow=null, endpointUrl='';
 function collapseEndpoint() {
@@ -593,10 +680,12 @@ function homeAssistantPackage(urls) {
   ];
   const command=key=>'fireplace_'+(key==='add-log' ? 'fire_add_log' : key.replaceAll('-','_'));
   for (const key of ['screen-on','screen-off','music-on','music-off','music-next','music-volume',
-                     'fire-on','fire-off','add-log','chemicals-clear','status','message']) {
+                     'fire-on','fire-off','add-log','chemicals-clear','status','message',
+                     'slot-main','slot-1','slot-2','slot-3','slot-4','slot-credit']) {
     if (!urls[key]) continue;
     const url=key==='music-volume'
-      ? urls[key].replace(/\d+$/, '{{ [[volume | int, 0] | max, 100] | min }}') : urls[key];
+      ? urls[key].replace(/\d+$/, '{{ [[volume | int, 0] | max, 100] | min }}')
+      : key==='slot-credit' ? urls[key].replace(/\d+$/, '{{ [[amount | int, 1] | max, 1000] | min }}') : urls[key];
     lines.push('  '+command(key)+':','    url: '+JSON.stringify(url));
     if (key==='message') {
       lines.push('    method: post','    content_type: application/x-www-form-urlencoded',
@@ -626,7 +715,9 @@ function homeAssistantPackage(urls) {
     action('turn_off',key+'-off');
   }
   for (const [key,name,icon] of [['music-next','Next Track','skip-next'],['add-log','Add Log','tree'],
-                                 ['chemicals-clear','Clean Up Colors','broom']]) {
+                                 ['chemicals-clear','Clean Up Colors','broom'],['slot-main','Slot Main Button','slot-machine'],
+                                 ['slot-1','Slot Button 1','numeric-1-box'],['slot-2','Slot Button 2','numeric-2-box'],
+                                 ['slot-3','Slot Button 3','numeric-3-box'],['slot-4','Slot Button 4','numeric-4-box']]) {
     if (!urls[key]) continue;
     entity('button',key,name,icon);
     action('press',key);
@@ -720,11 +811,11 @@ $('haDownload').onclick=()=>{
 
 function showEndpointUrl() {
   const percent=$('endpointPercent');
-  const volume=endpointRow?.dataset.control==='music-volume';
-  const valid=!volume || percent.checkValidity();
-  $('buttonUrl').value=!valid ? '' : volume ? endpointUrl.replace(/\d+$/,String(percent.valueAsNumber)) : endpointUrl;
+  const level=endpointLevels[endpointRow?.dataset.control];
+  const valid=!level || percent.checkValidity();
+  $('buttonUrl').value=!valid ? '' : level ? endpointUrl.replace(/\d+$/,String(percent.valueAsNumber)) : endpointUrl;
   $('copyButton').disabled=!valid;
-  $('buttonInfo').textContent=valid ? '' : 'Enter a whole number from 0 to 100.';
+  $('buttonInfo').textContent=valid ? '' : 'Enter a whole number from '+level[2]+' to '+level[3]+'.';
 }
 $('endpointPercent').oninput=showEndpointUrl;
 
@@ -745,8 +836,12 @@ async function manageEndpoint(row,action) {
     }
     row.dataset.label='Show URL';
     endpointUrl=data.url;
-    $('endpointLevel').hidden=control!=='music-volume';
-    if (action==='show') $('endpointPercent').value=music?.volume ?? 50;
+    const level=endpointLevels[control];
+    $('endpointLevel').hidden=!level;
+    if (level) {
+      [$('endpointLevelName').textContent,$('endpointUnit').textContent,$('endpointPercent').min,$('endpointPercent').max]=level;
+      if (action==='show') $('endpointPercent').value=control==='music-volume' && music ? music.volume : level[4];
+    }
     detail.querySelectorAll('button').forEach(b=>b.disabled=false);
     showEndpointUrl();
     if (action==='rotate') $('buttonInfo').textContent='Old URL disabled. Update your button.';
@@ -789,7 +884,8 @@ $('openEndpoints').onclick=async()=>{
   const id=endpointRequest;
   const list=$('endpointList');
   list.replaceChildren();
-  $('haPanel').hidden=true;
+  $('haPanel').hidden=$('adminPanel').hidden=true;
+  setupAdmin(false);
   $('endpointStatus').textContent='Loading…';
   $('endpointDialog').showModal();
   $('endpointDialog').scrollTop=0;
@@ -797,7 +893,7 @@ $('openEndpoints').onclick=async()=>{
     const state=await request('button',{action:'list'},endpointErrors);
     if (id!==endpointRequest || !$('endpointDialog').open) return;
     $('endpointStatus').textContent='';
-    $('haPanel').hidden=false;
+    $('haPanel').hidden=$('adminPanel').hidden=false;
     for (const [title,symbol,items] of endpointGroups) {
       const section=document.createElement('section');
       const heading=document.createElement('h2');
@@ -807,7 +903,7 @@ $('openEndpoints').onclick=async()=>{
       if (state[items[0][0]]==null) {
         const note=document.createElement('div');
         note.className='muted';
-        note.textContent=title==='Screen' ? 'Screen controls are available on Raspberry Pi.' : 'Music is unavailable.';
+        note.textContent=title==='Screen' ? 'Screen controls are available on Raspberry Pi.' : title+' is unavailable.';
         section.append(note);
       } else for (const item of items) section.append(endpointButton(item,state[item[0]]));
       list.append(section);
@@ -1540,7 +1636,7 @@ function confirmDelete(ids) {
     'Delete',async () => {
       for (const part of chunks(ids)) {
         const done = await libraryCommand('library',{action:'delete',ids:part.join(',')},
-          {404:'These tracks were already deleted.',500:'Fireplace can’t delete some files. Check the music folder’s permissions.'});
+          {403:'Only an admin can delete music.',404:'These tracks were already deleted.',500:'Fireplace can’t delete some files. Check the music folder’s permissions.'});
         if (done===undefined) return;
       }
       if (selecting) endSelection();
@@ -1583,7 +1679,7 @@ function openMenu(t,context) {
     }
     add('Remove from playlist',() => libraryCommand('playlist',{action:'remove',id:playlist.id,index:i},playlistErrors));
   }
-  add('Delete from library…',() => confirmDelete([t.id]),'danger');
+  if (trusted()) add('Delete from library…',() => confirmDelete([t.id]),'danger');
   $('menuItems').replaceChildren(...items);
   $('trackMenu').showModal();
 }
@@ -1652,7 +1748,7 @@ function updateSelection() {
   $('bulkAdd').disabled = $('bulkDelete').disabled = !count;
   const target = addingTo && library.playlists.find(p=>p.id===addingTo);
   $('bulkAdd').textContent = target ? 'Add to “'+target.name+'”' : 'Add to playlist';
-  $('bulkDelete').hidden = !!target;
+  $('bulkDelete').hidden = !!target || !trusted();
   const all = currentTracks.length>0 && currentTracks.every(t=>selection.has(t.id));
   $('selectAll').textContent = all ? 'Select none' : 'Select all';
   $('selectAll').disabled = !currentTracks.length;
@@ -2179,7 +2275,7 @@ function drawMain() {
   let action = slotActions[s.phase], label = 'Watch the fireplace!', hint = '';
   if ((s.phase==='fox' && s.shooed) || s.picking || (s.phase==='road' && s.step>5)) action = null;
   if (action) [,label,hint] = action;
-  else if (s.phase==='idle') label = !count ? 'Pick a fruit' : s.credit>=cost ? 'SPIN' : 'Add money to play';
+  else if (s.phase==='idle') label = !count ? 'Pick a fruit' : s.credit>=cost ? 'SPIN' : trusted() ? 'Add money to play' : 'Ask an admin for money';
   else if (choosesLane(s)) label = laneTexts[s.phase][1];
   else if (s.choosing) label = 'Tap a wheel to keep it';
   if (label==='SPIN') { action = ['spin']; hint = francs(cost); }
@@ -2193,7 +2289,7 @@ function drawShow() {
   const s = slot, show = $('slotShow');
   if (!s) return;
   let big = '', small = '', quick = ['ready','whack','race','buckets','road','treat'].includes(s.phase);
-  let picture = s.phase==='fox' ? 'fox' : quick ? quickPictures[s.mini] : slotPictures[s.party] || 'carmelo';
+  let picture = s.phase==='wheel' ? 'hen' : s.phase==='fox' ? 'fox' : quick ? quickPictures[s.mini] : slotPictures[s.party] || 'carmelo';
   if (s.phase==='fry') {
     // Both numbers climb smoothly between two answers from the fireplace.
     const tenths = Math.floor(10*Math.min(20,Math.exp(.15*(s.at+performance.now()-slotAt)/1000)));
@@ -2203,6 +2299,9 @@ function drawShow() {
     shownPoints = shownPoints>s.points || s.phase==='prize' ? s.points : Math.ceil(shownPoints+(s.points-shownPoints)*.3);
     big = String(shownPoints).replace(/\B(?=(\d{3})+$)/g,'’');
     small = 'points · 1 million = CHF 1.00';
+  } else if (s.phase==='wheel') {
+    big = s.spins ? String(s.spins) : '3 – 12';
+    small = 'free spins';
   } else if (s.phase==='push') picture = '';
   else if (s.phase==='race') { big = 'Number '+(s.lane+1); small = 'That’s your hen'; }
   else if (s.phase==='road') { big = Math.max(0,s.step-1)+' / 5'; small = 'lanes'; }
@@ -2290,7 +2389,7 @@ async function slotCommand(data,errors={},target='slotMessage') {
   ++version;
   $(target).textContent = '';
   try {
-    await request('slot',data,{402:'Not enough money. Add some to play.',409:'The machine is busy or closed. Try again.',
+    await request('slot',data,{402:trusted() ? 'Not enough money. Add some to play.' : 'Not enough money. Ask an admin for more.',403:'Only an admin can add money.',409:'The machine is busy or closed. Try again.',
       500:'Fireplace can’t save the credit. Check the disk and permissions.',503:'The slot machine isn’t available on this fireplace.',...errors});
     return true;
   } catch (e) { $(target).textContent = e.message; return false; }

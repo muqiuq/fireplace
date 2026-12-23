@@ -212,6 +212,10 @@ struct Renderer::SlotPainter {
         for (int k:{0,1,2,2,1,3})
             corner(k&1 ? float(width) : 0,k&2 ? bottom : top,0,0,{1e5f,1e5f,0,1},k&2 ? b : a);
     }
+    // A plain triangle. Its edges are rough, so cover them.
+    void triangle(float x1,float y1,float x2,float y2,float x3,float y3,Paint p) {
+        for (auto [x,y]:{std::pair{x1,y1},{x2,y2},{x3,y3}}) corner(x,y,0,0,{1e5f,1e5f,0,1},p);
+    }
     // Top and bottom clip the picture in pixels. A negative width mirrors it.
     void cut(int index,float x,float y,float w,float h,float angle=0,Paint p={},float top=0,float bottom=0) {
         // Column, row and size in cells of 256 pixels. The sheet has 8 by 12.
@@ -256,7 +260,7 @@ struct Renderer::SlotPainter {
         return float(letters(value,pixels).width-2*margin(pixels));
     }
     // Align -1 starts at x, 0 centers on it and 1 ends there. Zoom scales the finished letters.
-    float text(const std::string& value,float x,float y,float size,int align,Paint p,float room=1e6f,float zoom=1) {
+    float text(const std::string& value,float x,float y,float size,int align,Paint p,float room=1e6f,float zoom=1,float angle=0) {
         int pixels=whole(size);
         auto& t=letters(value,pixels);
         flush();
@@ -265,8 +269,8 @@ struct Renderer::SlotPainter {
         float scale=std::min(1.f,room/t.width)*zoom, w=t.width*scale, h=t.height*scale;
         // Whole pixels keep unscaled letters sharp.
         float left=x-w*(align+1)*0.5f+align*margin(pixels)*scale, top=y-h/2;
-        if (zoom==1) { left=std::round(left); top=std::round(top); }
-        quad(left+w/2,top+h/2,w/2,h/2,0,{0,0,1,1},{0,0,0,3},p);
+        if (zoom==1 && angle==0) { left=std::round(left); top=std::round(top); }
+        quad(left+w/2,top+h/2,w/2,h/2,angle,{0,0,1,1},{0,0,0,3},p);
         flush();
         return w;
     }
@@ -376,6 +380,7 @@ struct Renderer::SlotScene {
     void reel(const Slot::Reel& r,float x,float y,float w,float h,float pitch,float size,Paint paper);
     void shade(float x,float y,float w,float h);
     void basket(float x,float y,float size,int eggs);
+    void wheel();
     void overrun();
     void rain();
     void nonsense(float bx,float stage,float cx,float floor,float big);
@@ -1010,9 +1015,109 @@ void Renderer::SlotScene::basket(float x,float y,float size,int eggs) {
     p.art(Basket,x,y,size);
 }
 
+void Renderer::SlotScene::wheel() {
+    p.use(pictures);
+    p.slope(0,H,{.2f,.02f,.17f,1},{.5f,.06f,.42f,1});
+    bool stopped=v.spins>0;
+    float since=at-float(Slot::wheelStop);
+    rays(W/2,H*.5f,stopped ? 1.1f : .3f,{1,.85f,.4f,stopped ? .2f : .1f});
+
+    constexpr int fields=Slot::wheelFields, parts=6;
+    constexpr float field=2*pi/fields;
+    constexpr Paint colors[]={{.93f,.25f,.2f,1},{1,.76f,.12f,1},{.55f,.22f,.95f,1},{.1f,.68f,.38f,1},{.98f,.5f,.12f,1},
+                              {.12f,.5f,.92f,1},{.93f,.25f,.2f,1},{1,.76f,.12f,1},{.55f,.22f,.95f,1},{.1f,.68f,.38f,1}};
+    float x=W/2, y=H*.535f, r=H*.31f;
+    auto place=[&](double turn) { return float(-pi/2-(turn-v.wheel)*field); }; // The pointer is at the top
+    // The stand, the rim and its lights
+    for (int s:{-1,1}) p.line(x,y,x+s*H*.22f,H*.96f,H*.045f,{.3f,.14f,.08f,1});
+    p.glow(x,y,r*1.6f,r*1.6f,r*.5f,{0,0,0,.35f});
+    p.box(x,y,r*2.26f,r*2.26f,r*1.13f,{.42f,.19f,.06f,1});
+    p.box(x,y,r*2.2f,r*2.2f,r*1.1f,{.85f,.55f,.13f,1});
+    int now=((int(std::floor(v.wheel))%fields)+fields)%fields;
+    for (int i=0; i<fields; ++i) {
+        Paint c=colors[size_t(i)];
+        if (stopped) c=i==now ? blend(c,{1,1,1,1},.35f+.35f*std::cos(since*12)) : blend(c,{.1f,.03f,.1f,1},.55f*smooth(since*3));
+        for (int k=0; k<parts; ++k) {
+            float a=place(i+k/float(parts)), b=place(i+(k+1)/float(parts));
+            p.triangle(x,y,x+std::cos(a)*r,y+std::sin(a)*r,x+std::cos(b)*r,y+std::sin(b)*r,c);
+        }
+    }
+    for (int i=0; i<fields*parts; ++i) {
+        float a=place(i/float(parts)), b=place((i+1)/float(parts));
+        p.line(x+std::cos(a)*r,y+std::sin(a)*r,x+std::cos(b)*r,y+std::sin(b)*r,H*.008f,{1,.93f,.7f,1});
+    }
+    for (int i=0; i<fields; ++i) {
+        float a=place(i);
+        p.line(x,y,x+std::cos(a)*r,y+std::sin(a)*r,H*.007f,{1,.93f,.7f,1});
+        p.box(x+std::cos(a)*r,y+std::sin(a)*r,H*.022f,H*.022f,H*.011f,{1,.98f,.9f,1});
+    }
+    for (int i=0; i<20; ++i) {
+        float a=i*pi/10;
+        bool on=stopped ? std::fmod(since*5,2.f)<1 : (i+int(time*(v.wheelSpeed>0 ? 9 : 3)))%3==0;
+        float bx=x+std::cos(a)*r*1.065f, by=y+std::sin(a)*r*1.065f;
+        if (on) p.glow(bx,by,H*.008f,H*.008f,H*.022f,{1,.9f,.5f,.9f});
+        p.box(bx,by,H*.018f,H*.018f,H*.009f,on ? Paint{1,1,.85f,1} : Paint{.5f,.27f,.08f,1});
+    }
+    for (int i=0; i<fields; ++i) {
+        float a=place(i+.5), far=r*.76f;
+        bool here=stopped && i==now;
+        auto number=std::to_string(Slot::wheel[size_t(i)]);
+        float zoom=here ? 1.2f+.1f*std::cos(since*12) : 1;
+        for (auto [d,tone]:{std::pair{H*.004f,here ? Paint{1,1,1,1} : ink},{0.f,here ? ink : Paint{1,1,1,1}}}) {
+            p.text(number,x+std::cos(a)*far+d,y+std::sin(a)*far+d,H*.075f,0,tone,1e6f,zoom,a+pi/2);
+            if (number!="6" && number!="9") continue;       // They look the same upside down
+            float low=far-H*.037f*zoom, w=H*.014f*zoom, mx=x+std::cos(a)*low+d, my=y+std::sin(a)*low+d;
+            p.line(mx+std::sin(a)*w,my-std::cos(a)*w,mx-std::sin(a)*w,my+std::cos(a)*w,H*.007f,tone);
+        }
+    }
+    // One of the cousins sits in the middle and turns with it.
+    p.box(x,y,r*.56f,r*.56f,r*.28f,{.85f,.55f,.13f,1});
+    p.box(x,y,r*.5f,r*.5f,r*.25f,{.98f,.93f,.8f,1});
+    p.art(v.wheelSpeed>1 ? int(Crazy) : int(Slot::Hen),x,y,r*.46f,float(v.wheel)*field);
+    // The pointer bends when a stud passes.
+    float part=float(v.wheel-std::floor(v.wheel)), bend=v.wheelSpeed>0 ? -.38f*std::max(0.f,1-part*5)*std::min(1.f,float(v.wheelSpeed)) : 0;
+    if (v.wheelSpeed>9) bend=-.22f+.1f*std::sin(time*70);
+    float px=x, py=y-r*1.2f, tall=r*.3f, wide=r*.11f, c=std::cos(bend), s=std::sin(bend);
+    auto turn=[&](float dx,float dy) { return std::pair{px+dx*c-dy*s,py+dx*s+dy*c}; };
+    auto [lx,ly]=turn(-wide,0);
+    auto [rx,ry]=turn(wide,0);
+    auto [tx,ty]=turn(0,tall);
+    for (auto [thick,tone]:{std::pair{H*.022f,ink},{H*.01f,Paint{1,.2f,.16f,1}}}) {
+        p.triangle(lx,ly,rx,ry,tx,ty,tone);
+        p.line(lx,ly,rx,ry,thick,tone);
+        p.line(rx,ry,tx,ty,thick,tone);
+        p.line(tx,ty,lx,ly,thick,tone);
+    }
+    p.box(px,py,r*.11f,r*.11f,r*.055f,{1,.93f,.7f,1});
+
+    // Carmelo hopes for a small number, his family for a large one.
+    float size=H*.36f, side=std::min(W*.36f,H*.62f), floor=H*.93f;
+    bool many=v.spins>=8;
+    float hop=stopped ? H*.03f*std::abs(std::sin(since*9)) : 0;
+    p.art(stopped && !many ? int(Proud) : int(Squawk),x-side,floor-size*.42f-(many ? 0 : hop),size,(stopped && many ? .1f : .03f)*std::sin(time*(many ? 37 : 5)));
+    for (int i=0; i<3; ++i) {
+        float jump=H*.035f*std::abs(std::sin(time*(v.wheelSpeed>0 || many ? 8 : 4)+i*1.3f));
+        p.cut(many ? int(Crazy) : int(Slot::Hen),x+side+(i-1)*H*.1f,floor-size*(i==1 ? .4f : .27f)-jump,-size*.62f,size*.62f,.06f*std::sin(time*7+i));
+    }
+    const char* words=stopped ? v.spins==12 ? "TWELVE?!\nI need a nap." : many ? "Who invited\nALL of them?!" : v.spins==3 ? "Three.\nThank you." : "I can live\nwith that." :
+        at<Slot::wheelFrom ? "Please say\nthree." : v.wheelSpeed>3 ? "Three, three,\nthree…" : "Stop.\nSTOP. NOW!";
+    float age=stopped ? since-.3f : at<Slot::wheelFrom ? at-.4f : v.wheelSpeed>3 ? at-float(Slot::wheelFrom)-.3f : 1;
+    bubble(words,x-side+size*.06f,floor-size*.88f,H*.036f,0,age);
+    if (stopped) {
+        confetti(since,60,false);
+        p.glow(x,y+H*.045f,H*.3f,H*.16f,H*.09f,{.05f,.01f,.08f,.85f*smooth(since*4)});
+        if (since>.1f) {
+            p.bold(std::to_string(v.spins),x,y,H*.21f,0,yellow,1e6f,slam(since-.1f));
+            p.bold("FREE SPINS!",x,y+H*.13f,H*.075f,0,cream,1e6f,slam(since-.25f));
+        }
+    } else p.bold("FREE SPINS",x,H*.06f,H*.075f,0,cream,W*.9f);
+    if (float left=float(Slot::wheelSeconds)-at; left<.25f) p.box(W/2,H/2,W+4,H+4,0,{1,.95f,.8f,smooth(1-left/.25f)});
+    banner(H*.955f,yellow,.04f);
+}
+
 void Renderer::SlotScene::overrun() {
     bool done=v.phase==Phase::Prize;
-    float t=done ? float(Slot::overrunSeconds) : at, wild=std::min(1.f,t/20);
+    float whole=float(Slot::overrunSeconds(v.spins)), t=done ? whole : at, wild=std::min(1.f,t/20);
     p.use(pictures);
     // The colors wander slowly. Everything else doesn't.
     auto hue=[&](float shift,float light) {
@@ -1026,13 +1131,13 @@ void Renderer::SlotScene::overrun() {
     }
     float shake=done ? 0 : H*.006f*wild, sx=shake*std::sin(time*31), sy=shake*std::cos(time*27);
 
-    constexpr int count=210;
+    constexpr int count=105;
     constexpr Paint skins[]={{1,1,1,1},{1,.8f,.62f,1},{1,1,1,1},{.8f,1,.72f,1},{1,.76f,.95f,1},{.8f,.6f,.45f,1},{.72f,.95f,1,1}};
     float range=W*1.5f;
     for (int i=0; i<count; ++i) {
         // Back to front. They keep coming for most of the time.
         float depth=float(i)/count, size=H*(.13f+.21f*depth), ground=H*(.36f+.72f*depth)+sy;
-        float born=.2f+27*std::pow(scatter(i,1),1.35f), age=t-born;
+        float born=.2f+(whole-7)*std::pow(scatter(i,1),1.35f), age=t-born;
         if (age<0) continue;
         int kind=int(scatter(i,3)*12);
         float way=scatter(i,4)<.5f ? 1.f : -1.f, speed=W*(.1f+.26f*scatter(i,5))*(1+.5f*wild);
@@ -1089,11 +1194,11 @@ void Renderer::SlotScene::overrun() {
     }
     if (!done) {
         // Now and then somebody gets much too close to the glass.
-        for (int i=0; i<7; ++i) {
-            float a=(t-6.2f-i*3.9f)/1.9f;
+        for (int i=0; i<4; ++i) {
+            float a=(t-6.2f-i*(whole-7)/4)/1.9f;
             if (a<=0 || a>=1) continue;
             float up=std::sin(a*pi), side=i%2 ? .8f : .2f;
-            constexpr int faces[]={Crazy,Slot::Hen,Squawk,LooseHead,Disco,Naked,Crazy};
+            constexpr int faces[]={Crazy,Slot::Hen,LooseHead,Naked};
             p.cut(faces[i],W*side,H*(1.62f-.86f*up),H*(i%2 ? -1.35f : 1.35f),H*1.35f,.12f*std::sin(time*17));
         }
         constexpr const char* shouts[]={"BOK!","MY HEAD!","EGG!","BOKBOKBOK!","AAAAAH!","WHO’S THERE?","CLUCK!","WRONG HEAD!","MOM?!","CORN!"};
@@ -1118,7 +1223,7 @@ void Renderer::SlotScene::overrun() {
         }
     }
 
-    // Five free spins in the middle of it all
+    // The free spins in the middle of it all
     if (v.freeSpin>=0) {
         float y=H*.53f+H*.008f*std::sin(time*9), w=H*.2f, h=H*.25f, grow=pop((t-float(Slot::freeFrom))*1.2f);
         if (grow>.9f) {
@@ -1131,10 +1236,10 @@ void Renderer::SlotScene::overrun() {
                 reel(v.reels[size_t(i)],x,y,w,h,H*.17f,H*.165f,{.84f,.8f,.95f,1});
                 shade(x,y,w,h);
             }
-            p.bold("FREE SPIN "+std::to_string(v.freeSpin+1)+" OF "+std::to_string(Slot::freeSpins),W/2,y-h/2-H*.055f,H*.045f,0,cream);
+            p.bold("FREE SPIN "+std::to_string(v.freeSpin+1)+" OF "+std::to_string(v.spins),W/2,y-h/2-H*.055f,H*.045f,0,cream);
             if (good) p.bold("+"+Slot::grouped(v.gain),W/2,y+h/2+H*.065f,H*.085f,0,yellow,W*.9f,pop(float(v.reels[2].still)));
         }
-    } else if (!done) p.bold("5 FREE SPINS!",W/2,H*.53f,H*.15f,0,yellow,W*.9f,slam(at-.5f));
+    } else if (!done) p.bold(std::to_string(v.spins)+" FREE SPINS!",W/2,H*.53f,H*.15f,0,yellow,W*.9f,slam(at-.5f));
     // The counter
     float y=done ? H*.24f : H*.12f, size=H*(done ? .15f : .125f+.02f*wild);
     p.glow(W/2,y,H*.7f,H*.06f,H*.12f,{.05f,.01f,.08f,.75f});
@@ -1148,8 +1253,8 @@ void Renderer::SlotScene::overrun() {
     if (done) {
         float big=H*.4f;
         p.art(at<3 ? int(Proud) : int(Squawk),W*.16f,H*.9f-big*.42f,big,.04f*std::sin(time*4));
-        bubble(at<3 ? "We’re RICH!\nMILLIONS!" : at<4 ? nullptr : "Two hundred hens.\nFor THIS?!",W*.19f,H*.9f-big*.9f,std::min(H*.042f,W*.026f),0,at<3 ? at-.4f : at-4);
-    } else if (t>Slot::overrunSeconds-.8) p.box(W/2,H/2,W+4,H+4,0,{1,.97f,.9f,smooth((t-float(Slot::overrunSeconds)+.8f)/.8f)});
+        bubble(at<3 ? "We’re RICH!\nMILLIONS!" : at<4 ? nullptr : "A hundred hens.\nFor THIS?!",W*.19f,H*.9f-big*.9f,std::min(H*.042f,W*.026f),0,at<3 ? at-.4f : at-4);
+    } else if (t>whole-.8f) p.box(W/2,H/2,W+4,H+4,0,{1,.97f,.9f,smooth((t-whole+.8f)/.8f)});
     banner(H*.95f,yellow,.045f);
 }
 
@@ -1682,6 +1787,7 @@ void Renderer::drawSlot(const SlotMachine::View& v,int width,int height,int limi
     case Phase::Fry: scene.fry(overFire); break;
     case Phase::Aim: case Phase::Flight: scene.toss(); break;
     case Phase::Push: case Phase::Hatch: scene.nest(); break;
+    case Phase::Wheel: scene.wheel(); break;
     case Phase::Overrun: scene.overrun(); break;
     case Phase::Catch: scene.rain(); break;
     case Phase::Ready: case Phase::Whack: case Phase::Race: case Phase::Buckets: case Phase::Road: case Phase::Treat: scene.quick(); break;

@@ -60,7 +60,7 @@ struct Options {
 
 constexpr const char* scenes[]={"idle","spin","hold","win","lose","feathers","wild","fox","shoo","show","intro","fry","crisp",
     "taken","burnt","aim","flight","land","push","pop","hatch","fried","boiled","easter","golden",
-    "smoke","basket","full","hens","overrun","stampede","finale","points","rain","eggs",
+    "smoke","basket","full","hens","wheel","spins","overrun","stampede","finale","points","rain","eggs",
     "pair","mark","ready","whack","race","finish","buckets","found","road","crossed","honk",
     "blackout","ufo","giant","parade","parachute","disco","splats","quake"};
 
@@ -81,9 +81,10 @@ void help() {
                         spin, hold, win, lose, feathers, wild, fox, shoo, show, intro,
                         fry, crisp, taken, burnt, aim, flight, land, push, pop, hatch,
                         fried, boiled, easter, golden, smoke, basket, full, hens,
-                        overrun, stampede, finale, points, rain, eggs, pair, mark,
-                        ready, whack, race, finish, buckets, found, road, crossed, honk,
-                        blackout, ufo, giant, parade, parachute, disco, splats or quake
+                        overrun, stampede, finale, points, rain, eggs, wheel, spins,
+                        pair, mark, ready, whack, race, finish, buckets, found, road,
+                        crossed, honk, blackout, ufo, giant, parade, parachute,
+                        disco, splats or quake
   --frames N            Exit after N frames and print performance
   --snapshot FILE.png   Render offscreen at window size and save the last frame
   --version             Print the app version and exit
@@ -337,14 +338,18 @@ void prepareSlot(std::optional<SlotMachine>& slot,const Options& options,const i
         if (scene=="eggs") wait(3);
         return;
     }
-    if (scene=="hens" || scene=="overrun" || scene=="stampede" || scene=="finale" || scene=="points") {
+    if (scene=="hens" || scene=="wheel" || scene=="spins" || scene=="overrun" || scene=="stampede" || scene=="finale" || scene=="points") {
         spin(13,2,2,2);
         wait(6.5);
         if (scene=="hens") return;
-        script->numbers={0,1,3, 1,1,3, 2,2,2, 0,1,3, 4,4,3};
+        // Twelve free spins, or eight in the stampede
+        script->numbers={scene=="spins" ? 6 : 5,500, 0,1,3, 1,1,3, 2,2,2, 0,1,3, 4,4,3, 0,1,3, 2,1,2, 0,3,4};
         wait(1.8);
         wait(2.8);
-        if (scene!="overrun") wait(scene=="stampede" ? 17 : scene=="finale" ? 28 : 34);
+        if (scene=="wheel" || scene=="spins") { wait(scene=="wheel" ? 6 : 13.9); return; }
+        wait(SlotMachine::wheelSeconds);
+        double whole=SlotMachine::overrunSeconds(8);
+        if (scene!="overrun") wait(scene=="stampede" ? 17 : scene=="finale" ? whole-6 : whole);
         return;
     }
     bool fry=scene=="show" || scene=="intro" || scene=="fry" || scene=="crisp" || scene=="taken" || scene=="burnt" || scene=="smoke";

@@ -27,7 +27,7 @@ Listen to the coals crackle, put on a song, or hide a message in the flames.
 - **[Flame colors](docs/features.md#flame-colors)** from five chemicals turn the flames crimson, yellow, green,
   blue or lilac for up to about 10 minutes. **Clean up** brings back the natural fire.
 - **[HTTP endpoints](docs/features.md#http-endpoints)** let buttons and automations read live status, send messages, add logs, control the fire,
-  clean up flame colors, play music, set its volume and switch the Raspberry Pi screen on or off.
+  clean up flame colors, play music, set its volume, play the slot machine and switch the Raspberry Pi screen on or off.
 - **[Home Assistant](docs/features.md#home-assistant)** adds switches, buttons, a music volume control and
   REST commands. Download `fireplace.yaml` and copy automation examples from the web remote.
 
@@ -50,7 +50,7 @@ Listen to the coals crackle, put on a song, or hide a message in the flames.
 
 - **[Carmelo’s Chicken Casino](docs/features.md#slot-machine)** plays on the fireplace, with every phone as a control panel.
   Add play money, hold the reels, and try to **Fry the Chicken**, **Throw the Chicken** or **Lay THE GOLDEN EGG**.
-- **Three hens call their friends.** In the **CHICKEN OVERRUN**, 200 chickens lose their heads during five free spins, and
+- **Three hens call their friends.** In the **CHICKEN OVERRUN**, a wheel decides on 3 to 12 free spins, 100 chickens lose their heads, and
   millions of points turn into a few francs. A full egg basket ends in **EGG PANIC**.
 - **Something always happens.** Whack the fox, bet on a hen, find Carmelo under the buckets or help him cross the road.
   Now and then, somebody turns off the light.
@@ -69,6 +69,7 @@ Listen to the coals crackle, put on a song, or hide a message in the flames.
 
 - **[Pair a phone or browser](docs/features.md#pairing)** with a six-digit PIN shown on the fire.
   Switch to fullscreen or adjust the fire from across the room.
+- **[Set an admin PIN](docs/features.md#admins)** so that only you can add play money, delete music and see the HTTP endpoints.
 - **[Raspberry Pi screen power](docs/features.md#raspberry-pi-screen)** puts the display to sleep and wakes it
   on a daily schedule, including overnight hours. Music can keep playing while the screen sleeps.
 - **[Open after reboot](docs/features.md#raspberry-pi-startup)** launches Fireplace when the Raspberry Pi desktop starts.

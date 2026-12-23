@@ -133,6 +133,76 @@ void checkPairings(const std::string& home) {
     }
 }
 
+// The PIN of the admins, with two paired browsers
+void checkAdmins(const std::string& home) {
+    const char* type="application/x-www-form-urlencoded";
+    SlotMachine slot({});
+    auto start=[&](std::unique_ptr<Remote>& remote) {
+        remote.reset();
+        remote=std::make_unique<Remote>("assets/",18082,1.f,true,nullptr,nullptr,home,nullptr,nullptr,nullptr,nullptr,nullptr,&slot);
+    };
+    std::unique_ptr<Remote> remote;
+    start(remote);
+    auto call=[&](const httplib::Headers& who,const std::string& path,const std::string& form) {
+        httplib::Client client(remote->address());
+        return client.Post("/api/"+path,who,form,type);
+    };
+    auto pair=[&] {
+        httplib::Headers headers={{"X-Fireplace","1"}};
+        call(headers,"pin","");
+        auto cookie=call(headers,"login","remember=1&pin="+remote->state().pin)->get_header_value("Set-Cookie");
+        headers.emplace("Cookie",cookie.substr(0,cookie.find(';')));
+        return headers;
+    };
+    auto sees=[&](const httplib::Headers& who,const char* text) {
+        httplib::Client client(remote->address());
+        return client.Get("/api/messages",who)->body.find(text)!=std::string::npos;
+    };
+    auto host=pair(), guest=pair();
+    constexpr const char* off=R"("admin":{"active":0,"me":0})", *in=R"("admin":{"active":1,"me":1})", *out=R"("admin":{"active":1,"me":0})";
+    check(call({{"X-Fireplace","1"}},"admin","action=activate&pin=1234")->status==401 && sees(host,off),"only paired browsers");
+    check(call(guest,"admin","action=login&pin=1234")->status==409 && call(guest,"slot","action=credit&amount=100")->status==204 &&
+          call(guest,"button","action=list")->status==200,"no restrictions without a PIN");
+    for (auto pin:{"","123","12345","12a4","-123"})
+        check(call(host,"admin",std::string("action=activate&pin=")+pin)->status==400 && sees(host,off),"four digits");
+    check(call(host,"admin","action=activate&pin=0427")->status==204 && sees(host,in) && sees(guest,out),"turn on");
+    struct stat info{};
+    std::ifstream saved(home+"/admin");
+    std::string text((std::istreambuf_iterator<char>(saved)),{});
+    check(stat((home+"/admin").c_str(),&info)==0 && (info.st_mode&0777)==0600 && text.size()==129 && text.find("0427 ")==std::string::npos,
+          "private admin file");
+    auto url=call(host,"button","action=show&control=slot-credit")->body;
+    url=url.substr(url.find("/button/"),url.rfind('"')-url.find("/button/"));
+    auto refused=[&](const httplib::Headers& who) {
+        return call(who,"slot","action=credit&amount=100")->status==403 && call(who,"slot","action=reset")->status==403 &&
+               call(who,"button","action=list")->status==403 && call(who,"button","action=show&control=status")->status==403 &&
+               call(who,"button","action=export&create=1")->status==403 && call(who,"admin","action=activate&pin=1111")->status==403 &&
+               call(who,"admin","action=deactivate")->status==403;
+    };
+    check(refused(guest) && call(guest,"slot","action=open")->status==204 && call(guest,"slot","action=close")->status==204,"a guest can only play");
+    check(call(host,"slot","action=credit&amount=100")->status==204 && call(host,"button","action=list")->status==200,"an admin may");
+    {
+        httplib::Client client(remote->address());
+        check(url.size()>10 && client.Get(url)->status==204 && slot.status().find("\"credit\":1200,")!=std::string::npos,"the URL needs no PIN");
+    }
+    start(remote);
+    check(sees(host,in) && refused(guest),"admins stay logged in after a restart");
+    check(call(host,"admin","action=logout")->status==204 && refused(host) && sees(host,out),"log out");
+    for (int i=0; i<4; ++i) check(call(guest,"admin","action=login&pin=0000")->status==403,"wrong PIN");
+    check(call(guest,"admin","action=login&pin=0427")->status==204 && sees(guest,in) && sees(host,out),"log in");
+    check(call(host,"admin","action=login&pin=0427")->status==204 && call(guest,"admin","action=activate&pin=9999")->status==204 &&
+          sees(guest,in) && refused(host),"a new PIN ends other logins");
+    for (int i=0; i<5; ++i) check(call(host,"admin","action=login&pin=0427")->status==(i<4 ? 403 : 429),"limited guesses");
+    check(call(host,"admin","action=login&pin=9999")->status==429 && refused(host),"wait after five wrong PINs");
+    check(call(guest,"logout","")->status==204 && call(guest,"slot","action=credit&amount=100")->status==401,"signing out ends the admin login");
+    std::ofstream(home+"/admin")<<"damaged";
+    check(refused(host) && sees(host,out),"a damaged file keeps protecting");
+    std::filesystem::remove(home+"/admin");
+    check(sees(host,off) && call(host,"slot","action=credit&amount=100")->status==204,"deleting the file helps if the PIN is lost");
+    check(call(host,"admin","action=activate&pin=1234")->status==204 && call(host,"admin","action=deactivate")->status==204 &&
+          sees(host,off) && call(host,"admin","action=dance")->status==400,"turn off");
+}
+
 template<typename Get,typename Post,typename List>
 void checkMedia(Remote& remote,Ytdlp& ytdlp,const std::string& tone,Get get,Post post,List list) {
     auto data=get("library");
@@ -174,6 +244,10 @@ void checkMedia(Remote& remote,Ytdlp& ytdlp,const std::string& tone,Get get,Post
     check(post("playlist","action=delete&id="+playlist)->status==204 &&
           list()->body.find(R"("source":"library")")!=std::string::npos,"deleted playlist falls back to the library");
     check(post("library","action=rescan")->status==204,"rescan");
+    check(post("admin","action=activate&pin=1234")->status==204 && list()->body.find(R"("me":1})")!=std::string::npos &&
+          post("admin","action=logout")->status==204 && post("library","action=delete&ids=998")->status==403 &&
+          post("library","action=rescan")->status==204 && post("admin","action=login&pin=1234")->status==204 &&
+          post("library","action=delete&ids=998")->status==404 && post("admin","action=deactivate")->status==204,"only admins delete music");
     check(post("library","action=delete&ids=1,x")->status==400 && post("library","action=delete&ids=998,999")->status==404,
           "bulk delete validation");
     check(list()->body.find(R"("tracks":[)")==std::string::npos && list()->body.find(R"("next":[)")!=std::string::npos,
@@ -320,6 +394,7 @@ int main(int argc, char**) {
         ~Cleanup() { std::filesystem::remove_all(path); }
     } cleanup{dir};
     checkPairings(dir+"/home");
+    checkAdmins(dir+"/admins");
     checkScreen(dir+"/schedule");
     bool monitor=true;
     ScreenPower screen(dir+"/screen.conf",[&](std::optional<bool> target){
@@ -522,7 +597,8 @@ int main(int argc, char**) {
           "package preview leaves revoked URLs disabled");
     auto exported=post("button","action=export&create=1")->body;
     for (auto control:{"screen-on","screen-off","music-on","music-off","music-next","music-volume",
-                       "fire-on","fire-off","add-log","chemicals-clear","status","message"})
+                       "fire-on","fire-off","add-log","chemicals-clear","status","message",
+                       "slot-main","slot-1","slot-2","slot-3","slot-4","slot-credit"})
         check(exported.find("\""+std::string(control)+"\":\""+remote.address()+endpoint(control)+"\"")
               !=std::string::npos,"package uses each scoped URL");
     check(endpoint("fire-on")==fireOn && endpoint("fire-off")!=rotated && client.Get(rotated)->status==403 &&
@@ -678,7 +754,9 @@ int main(int argc, char**) {
     slotRandom=2;
     check(post("slot","action=credit&amount=1000")->status==204 && post("slot","action=spin&fruits=lemon&stake=1")->status==204,"spin for hens");
     slotSeconds+=16;
-    check(game(R"("phase":"overrun")") && game(R"("eggs":3,"basket":40,)") && game(R"("party":"overrun")") &&
+    check(game(R"("phase":"wheel")") && game(R"("spins":0,"points":0,)") && post("slot","action=push&taps=3")->status==409,"the wheel");
+    slotSeconds+=14;
+    check(game(R"("phase":"overrun")") && game(R"("spins":5,)") && game(R"("eggs":3,"basket":40,)") && game(R"("party":"overrun")") &&
           post("slot","action=push&taps=3")->status==204 && !game(R"("points":0,)"),"chicken overrun");
     slotSeconds+=60;
     // Everything on the largest number: a marked field, a surprise and the road.
@@ -699,6 +777,20 @@ int main(int argc, char**) {
     check(game(R"("picking":0,)") && post("slot","action=push&taps=5")->status==204 && post("slot","action=move&lane=1")->status==409,"cheer");
     slotSeconds+=60;
     check(post("slot","action=reset")->status==204 && post("slot","action=spin&fruits=lemon&stake=1")->status==402,"no money");
+    auto credit=endpoint("slot-credit"), hit=endpoint("slot-main"), one=endpoint("slot-1"), four=endpoint("slot-4");
+    auto amount=[&](const char* francs) { return client.Get(credit.substr(0,credit.rfind('/')+1)+francs)->status; };
+    check(credit.substr(credit.size()-3)=="/10" && amount("0")==400 && amount("1001")==400 && amount("-5")==400 && amount("1.5")==400 &&
+          amount("99999")==400 && client.Get(credit.substr(0,credit.size()-3))->status==400 && amount("12")==204 &&
+          game(R"("credit":1200,)"),"add money by URL");
+    check(client.Post(four)->status==204 && game(R"("fruits":["lemon","strawberry"])") && client.Get(four+"/1")->status==400 &&
+          client.Get(one)->status==204 && game(R"("fruits":["strawberry"])") && client.Post(hit)->status==204 &&
+          game(R"("phase":"spin")") && client.Get(hit)->status==409,"play by URL");
+    check(post("slot","action=close")->status==204 && client.Get(four)->status==409 && post("video","action=play&id="+movieId)->status==204 &&
+          client.Get(hit)->status==409 && !slot.active() && post("video","action=stop")->status==204,"a video keeps its place");
+    screen.power(false);
+    waitFor([&]{return screen.asleep();},"sleep before the button");
+    check(client.Get(hit)->status==204 && slot.active(),"open by URL");
+    waitFor([&]{return !screen.asleep();},"the button wakes the display");
     check(setting("slotVolume",101)==400 && setting("slotVolume",33)==204 && shows(R"("stake":1,"volume":33,)"),"slot volume");
     check(post("video","action=play&id="+movieId)->status==204 && !slot.active() && post("video","action=stop")->status==204,
           "a video closes the slot machine");

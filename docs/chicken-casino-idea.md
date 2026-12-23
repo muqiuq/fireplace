@@ -6,6 +6,9 @@ In 1.1.22: four quick games, small prizes for pairs, and surprises during spins.
 games, without doubling anything. Fruit pays 2.5×, the other prizes shrank a little, and the measured payback is 92.7%
 perfect, 84.9% typical and 68.8% careless.
 
+In 1.1.23: a wheel decides on 3 to 12 free spins in the chicken overrun, with half as many chickens. Each free spin pays
+about a third less, and the measured payback is 91.9% perfect, 84.5% typical and 68.4% careless.
+
 Still open: party mode, your own recorded shouts, and the bandage, wool jumper, costumes, hen visits and
 "union" sign from section 5. What differed from the idea in 1.1.20:
 

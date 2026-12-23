@@ -30,7 +30,7 @@ constexpr double burnLeast=1.8, burnShape=2.6;      // He never burns below 1.8 
 constexpr double pushStep=.1, pushDecay=.42, popLimit=1.1, popRest=.3;
 constexpr int goldenCatch=5, rottenCatch=-3;        // In eggs. Two eggs are a tenth of the price
 // Points in thousandths of the price: nothing, a pair, three of a kind, the crowd, and all taps.
-constexpr int freeNothing=100, freePair=300, freeTriple=2000, crowdShare=200, tapShare=200;
+constexpr int freeNothing=65, freePair=200, freeTriple=1350, crowdShare=200, tapShare=200;
 
 int count(unsigned picks) {
     int n=0;
@@ -76,7 +76,9 @@ struct SlotMachine::Impl {
         std::array<int,2> zone{-1,-1};
         double pressure=0, pressedAt=0, green=0, poppedAt=-1;
         Laid laid=Laid::Fried;
-        std::array<std::array<int,3>,freeSpins> free{};
+        int spins=0;                                // Free spins, and where in its field the wheel stops
+        double wheelTurn=0;
+        std::array<std::array<int,3>,mostSpins> free{};
         long long tapped=0;
         std::array<Drop,basketSize> rain{};
         int landed=0, streak=0, lane=1, laneBefore=1, score=0;
@@ -207,7 +209,8 @@ struct SlotMachine::Impl {
         case Phase::Flight: return flightSeconds;
         case Phase::Push: return pushSeconds;
         case Phase::Hatch: return hatchSeconds;
-        case Phase::Overrun: return overrunSeconds;
+        case Phase::Wheel: return wheelSeconds;
+        case Phase::Overrun: return overrunSeconds(game->spins);
         case Phase::Catch: return catchSeconds;
         case Phase::Ready: return readySeconds;
         case Phase::Whack: return whackSeconds;
@@ -263,6 +266,7 @@ struct SlotMachine::Impl {
             cue(Boook,after(at,1.65),1,.9);
             cue(Plop,after(at,2.05),1);
             break;
+        case Phase::Wheel: turnWheel(at); break;
         case Phase::Overrun: stampede(at); break;
         case Phase::Catch: rainEggs(at); break;
         case Phase::Ready:
@@ -351,7 +355,7 @@ struct SlotMachine::Impl {
     void award(Clock::time_point at) {
         using namespace slotsound;
         auto& g=*game;
-        g.prize=g.party==Party::Overrun ? int(std::min<long long>(limit,points(g,overrunSeconds)/pointsPerRappen)) : prizeOf(g.tenths)+g.potWon;
+        g.prize=g.party==Party::Overrun ? int(std::min<long long>(limit,points(g,overrunSeconds(g.spins))/pointsPerRappen)) : prizeOf(g.tenths)+g.potWon;
         account.pending=g.prize;
         enter(Phase::Prize,at);
         earn(g.prize);
@@ -526,32 +530,63 @@ struct SlotMachine::Impl {
         }
     }
 
+    // The wheel of free spins. Every field is equally likely, and it stops somewhere inside of it.
+    void turnWheel(Clock::time_point at) {
+        using namespace slotsound;
+        auto& g=*game;
+        int field=random(wheelFields);
+        g.spins=wheel[size_t(field)];
+        g.wheelTurn=5*wheelFields+field+.08+.84*random(1000)/1000;
+        cue(Cackle,after(at,.05),.7f);
+        for (int i=0; i<3; ++i) cue(Ding,after(at,wheelFrom-1.8+.6*i),.6f,.8+.1*i);
+        cue(Whoosh,after(at,wheelFrom),1,.8);
+        loop(Drums,at,.3f,Tune,.03,.08);
+        // One click for every field that passes the pointer
+        double passed=0;
+        for (double t=wheelFrom; t<wheelStop; t+=.004) if (double now=std::floor(turned(g,t)); now>passed) {
+            passed=now;
+            cue(TickA+int(now)%3,after(at,t),1.6f,.75);
+        }
+        hush(Tune,after(at,wheelStop));
+        cue(g.spins>=8 ? Fanfare : slotsound::Win,after(at,wheelStop+.1),.9f);
+        cue(Crowd,after(at,wheelStop+.2),.8f);
+        cue(g.spins>=8 ? slotsound::Panic : BokBok,after(at,wheelStop+.9),.7f,1.1);
+    }
+    // Fields that have passed the pointer: a short push, then the wheel runs out slowly.
+    static double turned(const Game& g,double t) {
+        constexpr double push=.06;
+        double u=std::clamp((t-wheelFrom)/(wheelStop-wheelFrom),0.,1.);
+        u=(u<push ? u*u/(2*push) : u-push/2)/(1-push/2);
+        return g.wheelTurn*(1-std::pow(1-u,2.5));
+    }
+
     // The stampede: everything is drawn and planned at its start.
     void stampede(Clock::time_point at) {
         using namespace slotsound;
         auto& g=*game;
-        for (auto& stops:g.free) for (auto& stop:stops) stop=random(fields);
+        for (int i=0; i<g.spins; ++i) for (auto& stop:g.free[size_t(i)]) stop=random(fields);
+        double whole=overrunSeconds(g.spins), pace=freePace(g.spins), last=freeStop[2]*pace;
         loop(Frenzy,at,.8f,Tune,.012);
         cue(Crow,at,.8f,1.2);
         // Clucks everywhere, denser and higher all the time.
         double t=.6;
         constexpr int voices[]={slotsound::Bok,BokBok,Cluck,slotsound::Bok,slotsound::Panic,Pop,Plop,slotsound::Chatter,Splat,Boing};
-        for (int i=0; t<overrunSeconds-1.5; ++i, t+=.62-.42*t/overrunSeconds)
+        for (int i=0; t<whole-1.5; ++i, t+=(.72-.42*t/whole)*std::max(1.,whole/34))
             cue(voices[(i*7+i/3)%10],after(at,t),.34f,.8+.09*((i*5)%11));
-        for (int i=0; i<freeSpins; ++i) {
-            double from=freeFrom+i*freeEvery;
+        for (int i=0; i<g.spins; ++i) {
+            double from=freeFrom+i*freeEvery(g.spins);
             loop(Whirr,after(at,from),.5f,Reels,.5);
-            for (int k=0; k<3; ++k) cue(Clack,after(at,from+freeStop[k]),.8f,1.1-.08*k);
-            hush(Reels,after(at,from+freeStop[2]));
+            for (int k=0; k<3; ++k) cue(Clack,after(at,from+freeStop[k]*pace),.8f,1.1-.08*k);
+            hush(Reels,after(at,from+last));
             int worth=freeWorth(g.free[size_t(i)]);
-            auto done=after(at,from+freeStop[2]+.05);
+            auto done=after(at,from+last+.05);
             if (worth==freeTriple) { cue(Fanfare,done,.9f,1.1); cue(Crowd,done,.8f); }
             else if (worth==freePair) cue(slotsound::Win,done,.8f,1.15);
             else cue(slotsound::Cherry,done,.6f);
         }
-        cue(Siren,after(at,overrunSeconds-4),.8f,1.2);
-        cue(slotsound::Panic,after(at,overrunSeconds-2.6),.9f,1.3);
-        cue(Foomp,after(at,overrunSeconds-1),.9f);
+        cue(Siren,after(at,whole-4),.8f,1.2);
+        cue(slotsound::Panic,after(at,whole-2.6),.9f,1.3);
+        cue(Foomp,after(at,whole-1),.9f);
     }
     static int freeWorth(const std::array<int,3>& stops) {
         int a=symbolAt(stops[0]), b=symbolAt(stops[1]), c=symbolAt(stops[2]);
@@ -559,11 +594,11 @@ struct SlotMachine::Impl {
     }
     // The counter climbs with every step of the crowd and jumps with every free spin.
     static long long points(const Game& g,double t) {
-        double part=std::clamp(t/overrunSeconds,0.,1.);
+        double part=std::clamp(t/overrunSeconds(g.spins),0.,1.), pace=freePace(g.spins);
         double sum=crowdShare*part*part;
-        for (int i=0; i<freeSpins; ++i)
-            sum+=freeWorth(g.free[size_t(i)])*std::clamp((t-freeFrom-i*freeEvery-freeStop[2])/1.4,0.,1.);
-        return (long long)(sum/1000*g.base*pointsPerRappen)+g.tapped;
+        for (int i=0; i<g.spins; ++i)
+            sum+=freeWorth(g.free[size_t(i)])*std::clamp((t-freeFrom-i*freeEvery(g.spins)-freeStop[2]*pace)/(1.4*pace),0.,1.);
+        return (long long)(sum*g.base*pointsPerRappen/1000+.001)+g.tapped;
     }
 
     static int eggTenths(int score) { return std::max(comfortTenths,(score+1)/2); }
@@ -698,7 +733,7 @@ struct SlotMachine::Impl {
 
     static Phase gameOf(Party party) {
         return party==Party::Fry ? Phase::Fry : party==Party::Throw ? Phase::Aim : party==Party::Egg ? Phase::Push :
-               party==Party::Overrun ? Phase::Overrun : Phase::Catch;
+               party==Party::Overrun ? Phase::Wheel : Phase::Catch;
     }
 
     // Work through everything that has happened by now, each at its exact time.
@@ -736,6 +771,7 @@ struct SlotMachine::Impl {
             }
             break;
         case Phase::Push: lay(end); break;
+        case Phase::Wheel: enter(Phase::Overrun,end); break;
         case Phase::Hatch: case Phase::Overrun: award(end); break;
         case Phase::Catch:
             g.tenths=eggTenths(g.score);
@@ -865,7 +901,14 @@ struct SlotMachine::Impl {
         v.smoking=phase==Phase::Fry && v.at>=g.burnAt-smokeSeconds;
         v.added=g.added;
         if (g.party==Party::Overrun) {
-            v.points=points(g,phase==Phase::Overrun ? v.at : phase==Phase::Prize || phase==Phase::Idle ? overrunSeconds : 0);
+            v.points=points(g,phase==Phase::Overrun ? v.at : phase==Phase::Prize || phase==Phase::Idle ? overrunSeconds(g.spins) : 0);
+            if (phase==Phase::Wheel) {
+                v.wheel=turned(g,v.at);
+                v.wheelSpeed=(turned(g,v.at+.01)-v.wheel)/.01;
+                // Nobody knows before it stands still.
+                if (v.at<wheelStop) v.left=(v.at<wheelFrom ? wheelFrom : wheelStop)-v.at;
+            }
+            if (phase!=Phase::Wheel || v.at>=wheelStop) v.spins=g.spins;
             if (phase==Phase::Overrun && v.at>=freeFrom) lookAtFreeSpin(v,g);
         }
         if (g.party==Party::Basket) {
@@ -924,14 +967,15 @@ struct SlotMachine::Impl {
     }
 
     static void lookAtFreeSpin(View& v,const Game& g) {
-        v.freeSpin=std::min(freeSpins-1,int((v.at-freeFrom)/freeEvery));
-        double t=v.at-freeFrom-v.freeSpin*freeEvery;
+        double every=freeEvery(g.spins), pace=freePace(g.spins);
+        v.freeSpin=std::min(g.spins-1,int((v.at-freeFrom)/every));
+        double t=v.at-freeFrom-v.freeSpin*every;
         const auto& stops=g.free[size_t(v.freeSpin)];
         for (size_t i=0; i<3; ++i) {
             auto& r=v.reels[i];
             int from=v.freeSpin ? g.free[size_t(v.freeSpin-1)][i] : 0;
-            double way=wrap(stops[i]-from)+fields*(i<2 ? 1 : 2), left=1-std::clamp(t/freeStop[i],0.,1.);
-            r={std::fmod(from+way*(1-left*left),double(fields)),left>0,false,std::max(0.,t-freeStop[i]),symbolAt(stops[i])};
+            double way=wrap(stops[i]-from)+fields*(i<2 ? 1 : 2), left=1-std::clamp(t/(freeStop[i]*pace),0.,1.);
+            r={std::fmod(from+way*(1-left*left),double(fields)),left>0,false,std::max(0.,t-freeStop[i]*pace),symbolAt(stops[i])};
         }
         if (!v.reels[2].moving) v.gain=(long long)(freeWorth(stops))*g.base*pointsPerRappen/1000;
     }
@@ -956,9 +1000,10 @@ struct SlotMachine::Impl {
         case Phase::Push: return v.at<warmupSeconds ? "Everybody ready? PUSH!" : v.popped>=0 && v.popped<1.2 ? "Not THAT hard!" :
             v.pressure>greenHigh ? "Easy, easy!" : v.pressure<greenLow ? "PUSH! PUSH!" : "Yes! Keep it there!";
         case Phase::Hatch: return "Something is coming…";
+        case Phase::Wheel: return v.spins ? std::to_string(v.spins)+" FREE SPINS!" : v.at<wheelFrom ? "How many free spins?" : "Round and round it goes…";
         case Phase::Overrun:
-            if (v.freeSpin<0) return "5 FREE SPINS! Everybody CLUCK!";
-            return v.at>overrunSeconds-3 ? "MAKE IT STOP!!" : "Free spin "+std::to_string(v.freeSpin+1)+" of "+std::to_string(freeSpins)+" · CLUCK!";
+            if (v.freeSpin<0) return std::to_string(v.spins)+" FREE SPINS! Everybody CLUCK!";
+            return v.left<3 ? "MAKE IT STOP!!" : "Free spin "+std::to_string(v.freeSpin+1)+" of "+std::to_string(v.spins)+" · CLUCK!";
         case Phase::Catch: return v.at<2.4 ? "Your 40 eggs are coming back. Catch them!" : std::to_string(v.score)+(v.score==1 ? " egg" : " eggs")+" · Dodge the rotten ones!";
         case Phase::Ready: return v.at<titleFrom ? "A quick game!" : v.mini==Mini::Whack ? "WHACK THE FOX!" : v.mini==Mini::Race ? "CHICKEN RACE!" :
             v.mini==Mini::Buckets ? "WHERE IS CARMELO?" : "CROSS THE ROAD!";
@@ -997,7 +1042,7 @@ struct SlotMachine::Impl {
             return "Try again!";
         }
         if (v.ready) return v.wild ? "Ready. Carmelo counts as anything!" : "Ready to spin";
-        return v.credit<SlotMachine::game || (v.picks && v.credit<v.cost) ? "Add money on your phone" : "Pick one or two fruits";
+        return v.credit<SlotMachine::game || (v.picks && v.credit<v.cost) ? "Add money to play" : "Pick one or two fruits";
     }
 
     // In the constructor only.
@@ -1404,12 +1449,46 @@ int SlotMachine::move(int lane) {
     });
 }
 
-void SlotMachine::digit(int index) {
+int SlotMachine::digit(int index) {
     auto v=view();
-    if (!v || index<0 || index>=fruits) return;
-    if (v->phase==Phase::Catch || (v->phase>=Phase::Whack && v->phase<=Phase::Buckets)) move(index);
-    else if (v->choosing && index<3) hold(index,!v->reels[size_t(index)].held);
-    else if (v->phase==Phase::Idle) select(v->picks^1u<<index,v->stake);
+    if (index<0 || index>=fruits) return 400;
+    if (!v) return 409;
+    if (v->phase==Phase::Catch || (v->phase>=Phase::Whack && v->phase<=Phase::Buckets)) return move(index);
+    if (v->choosing && index<3) return hold(index,!v->reels[size_t(index)].held);
+    // Without a phone: weaker, stronger, flatter and steeper
+    if (v->phase==Phase::Aim && index<4)
+        return aim(std::clamp(v->power+(index==0 ? -10 : index==1 ? 10 : 0),0,100),
+                   std::clamp(v->angle+(index==2 ? -5 : index==3 ? 5 : 0),10,80));
+    if (v->phase!=Phase::Idle) return 409;
+    // A third fruit replaces the other two, so four buttons can always choose.
+    unsigned bit=1u<<index, picks=v->picks^bit;
+    return select(count(picks)>2 ? bit : picks,v->stake);
+}
+
+int SlotMachine::main(const View& v) {
+    switch (v.phase) {
+    case Phase::Idle: return v.picks ? spin(v.picks,v.stake) : 409;
+    case Phase::Fox: return shoo();
+    case Phase::Fry: return take();
+    case Phase::Aim: return launch(v.power,v.angle);
+    case Phase::Push: case Phase::Overrun: case Phase::Race: return push(1);
+    case Phase::Road: return hop();
+    default: return 409;
+    }
+}
+
+int SlotMachine::button(int number) {
+    if (number<0 || number>4) return 400;
+    auto v=view();
+    if (!v) {
+        if (number) return 409;
+        open();
+        return 204;
+    }
+    if (number) return digit(number-1);
+    // The last hits of one game must not start something in the next one.
+    double wait=v->phase==Phase::Idle && v->played ? 1.2 : v->phase==Phase::Fry || v->phase==Phase::Aim ? .7 : 0;
+    return v->at<wait ? 409 : main(*v);
 }
 
 bool SlotMachine::press(Key key) {
@@ -1432,15 +1511,7 @@ bool SlotMachine::press(Key key) {
         select(v->picks,stakes[std::clamp(index+(key==Key::Right ? 1 : -1),0,int(std::size(stakes))-1)]);
         return true;
     }
-    switch (v->phase) {
-    case Phase::Idle: spin(v->picks,v->stake); break;
-    case Phase::Fox: shoo(); break;
-    case Phase::Fry: take(); break;
-    case Phase::Aim: launch(v->power,v->angle); break;
-    case Phase::Push: case Phase::Overrun: case Phase::Race: push(1); break;
-    case Phase::Road: hop(); break;
-    default: break;
-    }
+    main(*v);
     return true;
 }
 
@@ -1493,7 +1564,7 @@ std::string SlotMachine::status() {
     auto v=p.look();
     const auto& a=p.account;
     std::ostringstream out;
-    constexpr const char* phases[]={"idle","spin","fox","show","intro","fry","aim","flight","push","hatch","overrun","catch",
+    constexpr const char* phases[]={"idle","spin","fox","show","intro","fry","aim","flight","push","hatch","wheel","overrun","catch",
                                     "ready","whack","race","buckets","road","treat","prize"};
     constexpr const char* minis[]={"none","whack","race","buckets","road"};
     constexpr const char* parties[]={"none","fry","throw","egg","overrun","basket"};
@@ -1518,7 +1589,7 @@ std::string SlotMachine::status() {
     }
     out<<"],\"choosing\":"<<v.choosing<<",\"wild\":"<<v.wild<<",\"shooed\":"<<(v.shooed>=0)<<",\"attempt\":"<<v.attempt<<",\"power\":"<<v.power
        <<",\"angle\":"<<v.angle<<",\"wind\":"<<v.wind<<",\"pressure\":"<<int(100*v.pressure)<<",\"smoking\":"<<v.smoking
-       <<",\"points\":"<<v.points<<",\"lane\":"<<v.lane<<",\"score\":"<<v.score<<",\"party\":\""<<parties[int(v.party)]
+       <<",\"spins\":"<<v.spins<<",\"points\":"<<v.points<<",\"lane\":"<<v.lane<<",\"score\":"<<v.score<<",\"party\":\""<<parties[int(v.party)]
        <<"\",\"mini\":\""<<minis[int(v.mini)]<<"\",\"picking\":"<<v.picking<<",\"hits\":"<<v.hits<<",\"step\":"<<v.step<<",\"treat\":"<<v.treat<<",\"result\":";
     if (open && v.played && v.phase==Phase::Idle) {
         out<<"{\"field\":\""<<name(v.landing)<<"\",\"three\":";

@@ -14,7 +14,7 @@
     <svg viewBox="0 0 32 36" aria-hidden="true"><path fill="currentColor" d="M16 1c2 9-8 12-8 18-2-1-3-4-3-6C-3 28 9 35 16 35c10 0 18-10 12-22-1 4-3 5-4 5C26 11 20 5 16 1Z"/><path fill="#211712" d="M17 17c0 5-6 6-6 11a5 5 0 0 0 11 0c0-4-2-6-5-11Z"/></svg>
     Fireplace
   </div>
-  <div class="status" id="online" hidden><i></i><span>Connected</span><button id="logout">Sign out</button></div>
+  <div class="status" id="online" hidden><i></i><span>Connected</span><button id="adminButton" hidden></button><button id="logout">Sign out</button></div>
 </header>
 <main>
   <section id="pair" class="card">
@@ -96,7 +96,7 @@
           <ul id="chemList"></ul>
           <button id="cleanUp" class="outline" hidden>Clean up</button>
         </div>
-        <button id="openEndpoints" aria-haspopup="dialog" aria-controls="endpointDialog">
+        <button id="openEndpoints" hidden aria-haspopup="dialog" aria-controls="endpointDialog">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 14 4-4M8 11l-3 3a4 4 0 0 0 6 6l3-3M16 13l3-3a4 4 0 0 0-6-6l-3 3"/></svg>
           HTTP endpoints
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
@@ -445,12 +445,26 @@
       <div id="haStatus" class="muted" role="status"></div>
     </div>
   </section>
+  <section id="adminPanel" hidden>
+    <h2 id="adminHeading"></h2>
+    <div class="muted" id="adminText"></div>
+    <div class="row" id="adminTools">
+      <button id="adminSetup" class="outline" aria-expanded="false" aria-controls="adminForm"></button>
+      <button id="adminOff" class="small subtle">Turn off</button>
+    </div>
+    <form id="adminForm" hidden>
+      <label>New PIN<input id="newPin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" placeholder="0000" required></label>
+      <label>Repeat it<input id="repeatPin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" placeholder="0000" required></label>
+      <button class="primary" id="adminSave">Save PIN</button>
+    </form>
+    <div id="adminError" class="error" role="alert"></div>
+  </section>
   <div id="endpointList"></div>
   <div id="endpointDetail" hidden>
     <div class="muted" id="endpointHint"></div>
     <label class="row" id="endpointLevel" hidden>
-      Music volume
-      <span><input type="number" id="endpointPercent" min="0" max="100" step="1" inputmode="numeric" required> %</span>
+      <b id="endpointLevelName"></b>
+      <span><input type="number" id="endpointPercent" step="1" inputmode="numeric" required aria-labelledby="endpointLevelName"> <i id="endpointUnit"></i></span>
     </label>
     <textarea id="buttonUrl" rows="2" aria-label="Private URL" readonly spellcheck="false" autocomplete="off"></textarea>
     <div class="row">
@@ -507,6 +521,21 @@
         <div id="formError" class="error" role="alert"></div>
         <button class="primary" id="send">Send to fire</button>
       </form>
+</dialog>
+<dialog class="card inside" id="adminDialog" aria-labelledby="adminTitle">
+  <div class="row">
+    <h1 id="adminTitle">Log in as admin</h1>
+    <button class="iconBtn" id="closeAdmin" aria-label="Close">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+    </button>
+  </div>
+  <form id="adminLogin">
+    <label for="adminPin">Four-digit admin PIN</label>
+    <input id="adminPin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" placeholder="0000" required autofocus>
+    <button class="primary" id="adminEnter">Log in</button>
+  </form>
+  <div id="adminLoginError" class="error" role="alert"></div>
+  <div class="muted">You stay logged in on this device until you log out.</div>
 </dialog>
 <dialog class="card inside" id="confirm" aria-labelledby="confirmTitle">
   <h1 id="confirmTitle">Remove message?</h1>
