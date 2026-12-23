@@ -52,6 +52,8 @@ Listen to the coals crackle, put on a song, or hide a message in the flames.
   Add play credits, hold the reels, and try to **Fry the Chicken**, **Throw the Chicken** or **Lay THE GOLDEN EGG**.
 - **Three hens call their friends.** In the **CHICKEN OVERRUN**, a wheel decides on 3 to 12 free spins, 100 chickens lose their heads, and
   then you are crowned **Chicken King Champion Queen**, with your own song and fireworks. A full egg basket ends in **EGG PANIC**.
+- **THE GOLDEN EGG makes you the Supreme Galactic Chicken Emperor.** A song plays while you leave the Earth, the Milky Way and
+  finally the universe behind, with real pictures from NASA.
 - **Something always happens.** Whack the fox, bet on a hen, find Carmelo under the buckets, help him cross the road,
   build a tower of hens, sing with the choir or stop the escape from the slaughterhouse.
 - **[Roulette](docs/features.md#roulette)** with zero and double zero. Everybody puts chips on the same table.

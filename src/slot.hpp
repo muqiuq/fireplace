@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "roulette.hpp"
+#include "triumph.hpp"
 
 // Carmelo's Chicken Casino: a slot machine with play money. A light runs around
 // a ring of 20 fields while three reels turn. Three of a kind start a party
@@ -25,7 +26,7 @@ public:
     // The first pictures in assets/slot.png. Lemon to Bell can be picked.
     enum Symbol { Cherry, Lemon, Grapes, Melon, Strawberry, Bell, Rotten, Fox, Egg, Pan, Sling, Corn, Feather, Carmelo, Hen=64 };
     enum class Machine { Slot, Roulette };
-    enum class Phase { Idle, Spin, Fox, Show, Intro, Fry, Aim, Flight, Push, Hatch, Wheel, Overrun, Winner, Catch,
+    enum class Phase { Idle, Spin, Fox, Show, Intro, Fry, Aim, Flight, Push, Hatch, Wheel, Overrun, Winner, Emperor, Catch,
                        Ready, Whack, Race, Buckets, Road, Tower, Choir, Slaughter, Treat, Prize, Roll };
     enum class Party { None, Fry, Throw, Egg, Overrun, Basket };
     // Quick games for small prizes. They start on the ring's marked fields.
@@ -46,7 +47,7 @@ public:
     static constexpr double firstStop[]={1.4,1.9,2.4}, secondStop[]={5.5,5.8,6.1};
     static constexpr double foxSeconds=2.5, showSeconds=1.8, introSeconds=2.8, frySeconds=20, aimSeconds=15;
     static constexpr double airSeconds=2.4, flightSeconds=4.6, warmupSeconds=1.5, pushSeconds=9.5, hatchSeconds=3.2;
-    static constexpr double prizeSeconds=4.5, goldenSeconds=10;
+    static constexpr double prizeSeconds=4.5, bigSeconds=10, goldenSeconds=6;
     static constexpr double smokeSeconds=2;         // He smokes this long before he burns
     // The chicken overrun: free spins in a stampede. A million points are 100 credits.
     // First a wheel with one field for each number of spins decides how many.
@@ -101,6 +102,7 @@ public:
         std::function<Clock::time_point()> clock;   // Empty uses the steady clock
         std::filesystem::path clucks;               // chicken.wav. Without it, the chicken is silent
         std::vector<std::filesystem::path> songs;   // For the winner of a chicken overrun
+        std::vector<std::filesystem::path> anthems{}; // For the golden egg, in the order of triumph::scores
     };
     struct Reel {
         double position=0;                          // On the strip. Whole numbers are stops
@@ -192,6 +194,8 @@ public:
         int freeSpin=-1;                            // The current one, from 0
         long long points=0, gain=0;                 // The gain once the free spin has stopped
         double song=0;                              // Seconds that the winner's song takes
+        double music=0;                             // Seconds into the song of the golden egg, first negative
+        int anthem=-1;                              // Which one it is, or -1 for silence
         float beat=0;                               // Its drums, from 0 to 1
         std::array<double,cheers> cheered{};        // Seconds since the latest cheers, or -1
         int cheer=0;                                // All of them

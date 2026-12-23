@@ -1,4 +1,5 @@
 #include "renderer.hpp"
+#include "space.hpp"
 #include "hearth.hpp"
 #include "gl.hpp"
 #include "lettering.hpp"
@@ -225,6 +226,7 @@ Renderer::Renderer(const std::string& assetPath) : assets(assetPath) {
 }
 
 Renderer::~Renderer() {
+    space.reset();
     glDeleteProgram(program);
     glDeleteProgram(chemistryProgram);
     glDeleteProgram(sparkProgram);
@@ -289,6 +291,7 @@ void Renderer::resizeTarget(int w, int h) {
 }
 
 void Renderer::draw(Fire& fire, int width, int height, int limit, const DisplayState& state) {
+    space.reset();
     if (!state.burn.power) {
         glBindFramebuffer(GL_FRAMEBUFFER,0);
         glViewport(0,0,width,height);

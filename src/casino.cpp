@@ -2,6 +2,7 @@
 #include "hearth.hpp"
 #include "lettering.hpp"
 #include "renderer.hpp"
+#include "space.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -400,6 +401,12 @@ struct Renderer::SlotScene {
     void audience(float top,float joy);
     void winner();
     void worth();
+    Renderer& r() const { return p.r; }
+    template<class Draw> void paint(const Draw& draw);
+    void sovereign(float x,float y,float size,float drop,float burn,float angle);
+    void burning(const std::string& words,float y,float size,float zoom,float room);
+    void emperor();
+    void fortune();
 };
 
 void Renderer::SlotScene::board() {
@@ -909,7 +916,7 @@ void Renderer::SlotScene::toss() {
 }
 
 void Renderer::SlotScene::nest() {
-    bool pushing=v.phase==Phase::Push, hatching=v.phase==Phase::Hatch, done=v.phase==Phase::Prize;
+    bool pushing=v.phase==Phase::Push, hatching=v.phase==Phase::Hatch, done=v.phase==Phase::Prize || v.phase==Phase::Emperor;
     bool golden=done && v.laid==Laid::Golden;
     float cx=W/2, floor=H*.86f, pressure=float(v.pressure);
     p.use(pictures);
@@ -988,7 +995,7 @@ void Renderer::SlotScene::nest() {
     }
     if (done) {
         confetti(at,golden ? 260 : v.laid==Laid::Easter ? 90 : v.laid==Laid::Boiled ? 40 : 0,golden);
-        prize(H*.2f);
+        if (!golden) prize(H*.2f);
     }
     banner(H*.945f,pushing ? cream : yellow,golden ? .06f : .047f);
 }
@@ -2290,6 +2297,240 @@ void Renderer::SlotScene::worth() {
     treasure(Slot::credits(v.prize),W/2,H*.5f,H*.27f,slam(at-.1f),W*.92f);
 }
 
+// The player's new body: Carmelo in a cape, with a corn cob for a scepter. The crown falls
+// from the sky until `drop` is 1, and then it burns.
+void Renderer::SlotScene::sovereign(float x,float y,float size,float drop,float burn,float angle) {
+    const float c=std::cos(angle), s=std::sin(angle), sway=.03f*std::sin(time*2.3f);
+    auto on=[&](float dx,float dy) { return std::pair{x+(dx*c-dy*s)*size,y+(dx*s+dy*c)*size}; };
+    auto cloth=[&](float ax,float ay,float bx,float by,float dx,float dy,Paint tone) {
+        auto [x1,y1]=on(ax,ay); auto [x2,y2]=on(bx,by); auto [x3,y3]=on(dx,dy);
+        p.triangle(x1,y1,x2,y2,x3,y3,tone);
+    };
+    p.use(pictures);
+    p.glow(x,y,size*.35f,size*.4f,size*.45f,{1,.72f,.2f,.30f+.25f*v.beat});
+    // The cape, with a hem of gold
+    constexpr Paint red{.72f,.03f,.09f,1}, deep{.45f,.01f,.07f,1}, hem{1,.8f,.25f,1};
+    for (int layer=0; layer<2; ++layer) {
+        float o=layer ? 0 : .022f;
+        cloth(-.12f-o,-.12f-o,.16f+o,-.12f-o,-.47f-o+sway,.44f+o,layer ? red : hem);
+        cloth(.16f+o,-.12f-o,-.47f-o+sway,.44f+o,.50f+o+sway,.44f+o,layer ? red : hem);
+    }
+    cloth(.02f,-.05f,-.20f+sway,.44f,.02f+sway,.44f,deep);
+    cloth(.02f,-.05f,.22f+sway,.44f,.36f+sway,.44f,deep);
+    { auto [sx,sy]=on(.40f,-.27f); p.art(Slot::Corn,sx,sy,size*.30f,angle+.35f+sway*2); }
+    p.art(Proud,x,y,size,angle);
+    const float crown=size*.40f, fall=(1-drop)*H*1.1f, tip=drop<1 ? .25f*std::sin(time*5)*(1-drop) : 0;
+    const auto head=on(.03f,-.455f);
+    const float kx=head.first, ky=head.second;
+    if (burn>0) {
+        paint([&](Space& space) {
+            space.flame(2*kx/W-1,1-2*(ky-fall-crown*.62f)/H,crown*1.05f/W*2*.62f,crown*1.45f/H,time,.13f,burn*(1+.25f*v.beat),r().textures[2]);
+        });
+        p.glow(kx,ky-fall-crown*.1f,crown*.5f,crown*.3f,crown*.8f,{1,.45f,.08f,.32f*burn});
+    }
+    p.art(Crown,kx,ky-fall,crown,angle+tip);
+    if (burn>0) paint([&](Space& space) {               // Some of it burns in front.
+        space.flame(2*kx/W-1,1-2*(ky-fall+crown*.02f)/H,crown*.95f/W,crown*.62f/H,time*1.1f,.57f,burn*.62f,r().textures[2]);
+    });
+}
+
+// The sky, below everything that comes after it.
+template<class Draw> void Renderer::SlotScene::paint(const Draw& draw) {
+    p.flush();
+    draw(*r().space);
+    glUseProgram(r().slotProgram);
+    glBindVertexArray(r().slotArray);
+    glBindBuffer(GL_ARRAY_BUFFER,r().slotBuffer);
+    p.use(pictures);
+}
+
+// Letters of gold that burn
+void Renderer::SlotScene::burning(const std::string& words,float y,float size,float zoom,float room) {
+    if (zoom<=0) return;
+    float wide=std::min(p.measure(words,size),room)*zoom;
+    p.glow(W/2,y,wide*.9f,size*.5f*zoom,size*.8f,{1,.35f,.05f,.35f+.2f*v.beat});
+    paint([&](Space& space) {
+        int n=std::max(2,int(wide/(size*.95f)));
+        for (int i=0; i<n; ++i) {
+            float x=W/2+wide*((i+.5f)/n-.5f);
+            space.flame(2*x/W-1,1-2*(y-size*.52f*zoom)/H,size*1.05f*zoom/W,size*1.25f*zoom/H,time,.31f*i+.2f,.85f+.3f*v.beat,r().textures[2]);
+        }
+    });
+    treasure(words,W/2,y,size,zoom,room);
+    p.use(pictures);
+}
+
+// The Supreme Galactic Chicken Emperor: from a glacier in the Alps to the end of all universes.
+// What happens when is up to the song, see triumph.hpp.
+void Renderer::SlotScene::emperor() {
+    using triumph::Act;
+    const auto& s=triumph::score(v.anthem);
+    const float t=float(v.music), beat=v.beat, aspect=W/H;
+    const Act act=triumph::actAt(s,v.music);
+    auto mixed=[](double a,double b,double k) { return a+(b-a)*std::clamp(k,0.,1.); };
+    auto ease=[](double k) { k=std::clamp(k,0.,1.); return k*k*(3-2*k); };
+    auto flash=[&](float since,float strength=1,float length=.4f) {
+        if (since>=0 && since<length) p.box(W/2,H/2,W+4,H+4,0,{1,.97f,.86f,strength*(1-since/length)});
+    };
+    auto hymn=[&](float y) {
+        // The words of the verse, like at the end of a film
+        const auto* line=triumph::lineAt(s,v.music);
+        if (!line) return;
+        float age=t-float(line->at), size=H*.075f;
+        p.glow(W/2,y,std::min(p.measure(line->words,size)*.8f,W*.8f),H*.01f,H*.11f,{0,0,.02f,.42f*smooth(age*4)});
+        treasure(line->words,W/2,y,size,.94f+.06f*smooth(age*3)+.02f*beat,W*.92f);
+        p.use(pictures);
+    };
+    p.use(pictures);
+
+    if (act==Act::Reveal) {
+        nest();
+        // Its light swallows everything.
+        float left=-t, grow=smooth((.9f-left)/.9f);
+        p.use(pictures);
+        p.glow(W/2,H*.62f,H*.1f,H*.1f,H*(.05f+2.2f*grow),{1,.95f,.75f,grow});
+        p.box(W/2,H/2,W+4,H+4,0,{1,.98f,.9f,smooth((.35f-left)/.35f)});
+        return;
+    }
+    if (act==Act::Earth || act==Act::Space) {
+        const double q=(t-s.space)/(s.supreme-s.space), a=std::clamp(t/s.space,0.,1.);
+        // The height as a power of ten, in radii of the Earth
+        double power=mixed(-2.25,.40,.32*a+.68*ease(a));
+        if (q>0) power=q<.5 ? mixed(.40,1.15,.8*q/.5+.2*ease(q/.5)) : q<.64 ? mixed(1.15,4.42,(q-.5)/.14) : mixed(4.42,6.1,(q-.64)/.36);
+        Space::Sky sky;
+        const double height=std::pow(10.,power), away=ease((power+1.4)/1.8);
+        sky.camera={height,.36*away,-.10*away+.03*std::max(0.,q),1.10*(1-ease((power+2.25)/2.35)),.55*(1-ease((power+2.2)/2.2))};
+        sky.clouds=float(ease((power+1.35)/.9));
+        sky.stars=float(.35+.65*ease(q*3));
+        sky.time=t;
+        sky.sun={-.704f,-.371f,-.606f};
+        if (power>2) {
+            // It is behind us at first.
+            double x=-.704*23500, y=-.371*23500, z=height-.606*23500, n=std::sqrt(x*x+y*y+z*z);
+            sky.sun={float(x/n),float(y/n),float(z/n)};
+            sky.glare=float(ease((power-3.9)/.5)*(1.25-.55*ease((power-4.8)/1.2)));
+        } else if (height>3) sky.moon={-1.02f,-.55f,float(height-3.5),.44f};
+        sky.streaks=float(ease((q-.74)/.2));
+        sky.streaked=float(t*1.4);
+        paint([&](Space& space) { space.draw(sky,aspect); });
+        if (q>.18 && q<.62) {
+            // Somebody else is up here.
+            float fly=float((q-.18)/.44), size=H*.11f;
+            p.cut(Flying,W*(-.05f+1.1f*fly),H*(.30f-.10f*fly)+H*.012f*std::sin(time*5),size,size,-.12f+.1f*std::sin(time*3));
+        }
+        if (act==Act::Earth) flash(t,1,.7f);
+        hymn(H*.88f);
+    } else if (act==Act::Emperor) {
+        const float e=t-float(s.supreme), out=1-std::exp(-e*2.2f), landed=t-float(s.crowned);
+        Space::Cosmos sky;
+        sky.time=t; sky.beat=beat;
+        sky.galaxy=1;
+        sky.size=1.35f+7*std::exp(-e*3.2f);
+        sky.tilt=.25f+.72f*out;
+        sky.spin=.5f+.10f*e+.5f*std::exp(-e*2);
+        sky.fromX=float(mixed(.5,.5,out)); sky.fromY=float(mixed(.69,.5,out));
+        sky.y=.12f*out;
+        paint([&](Space& space) { space.draw(sky,aspect); });
+        rays(W/2,H*.5f,.25f,{1,.8f,.35f,(.05f+.09f*beat)*out});
+        float rise=smooth((e-.15f)/.9f), size=H*.66f*(1+.03f*beat), drop=smooth(1+landed/.55f);
+        sovereign(W/2,H*(1.45f-.90f*rise),size,drop*drop,smooth(landed*3),.03f*std::sin(time*2.6f));
+        if (landed>0 && landed<.9f) for (int i=0; i<28; ++i) {
+            float a=2*pi*i/28, far=H*(.12f+.85f*(1-std::exp(-landed*3)));
+            p.art(Star,W/2+std::cos(a)*far,H*.24f+std::sin(a)*far*.7f,H*.06f*(1-landed/.9f),landed*8+i);
+        }
+        if (landed<.35f || !s.verse[2].words[0]) {
+            treasure("SUPREME",W*.5f-std::min(W*.31f,H*.56f),H*.17f,H*.12f,slam(e),W*.4f);
+            treasure("GALACTIC",W*.5f+std::min(W*.31f,H*.56f),H*.17f,H*.12f,slam(t-float(s.galactic)),W*.4f);
+            treasure("CHICKEN EMPEROR",W/2,H*.885f,H*.15f,slam(t-float(s.emperor))*(1+.03f*beat),W*.94f);
+        } else burning("CROWNED IN FLAME",H*.87f,H*.15f,slam(landed-.35f+.1f)*(1+.03f*beat),W*.92f);
+        flash(e,1,.35f);
+        flash(landed,.7f,.3f);
+    } else if (act==Act::King || act==Act::Queen || act==Act::Champion) {
+        const int n=act==Act::King ? 0 : act==Act::Queen ? 1 : 2;
+        const float since=t-float(n==0 ? s.king : n==1 ? s.queen : s.champion);
+        constexpr std::array<float,3> tints[]={{1.15f,.95f,.7f},{1.15f,.75f,1.05f},{.7f,1,1.25f}};
+        constexpr const char* titles[][2]={{"KING","OF KINGS"},{"QUEEN","OF QUEENS"},{"CHAMPION","OF CHAMPIONS"}};
+        constexpr Paint lights[]={{1,.75f,.25f,1},{1,.4f,.75f,1},{.4f,.8f,1,1}};
+        Space::Cosmos sky;
+        sky.time=t; sky.beat=beat;
+        sky.deep=1.1f;
+        sky.flight=.35f*(t-float(s.king))+.25f*(1-std::exp(-since*4));
+        sky.tint=tints[n];
+        sky.streaks=.8f*std::exp(-since*3);
+        sky.streaked=t*1.5f;
+        paint([&](Space& space) { space.draw(sky,aspect); });
+        rays(W/2,H*.52f,n%2 ? -.35f : .35f,fade(lights[n],.10f+.14f*beat));
+        // Rulers of smaller worlds bow on both sides.
+        for (int side:{-1,1}) for (int i=3; i>=0; --i) {
+            float size=H*(.25f-.028f*i), x=W/2+side*(H*(.43f+.17f*i)), ground=H*(.80f-.035f*i);
+            float bow=smooth((since-.10f-.06f*i)/.25f)*(.75f+.25f*std::cos(time*6+i));
+            if (x<-size || x>W+size) continue;
+            float a=-side*.6f*bow;
+            int who=n==1 ? int(Slot::Hen) : n==2 ? int(Crazy) : int(Normal);
+            p.cut(who,x,ground-size*(.42f-.1f*bow),size*float(-side),size,a,skins[size_t(i+n)%4]);
+            p.art(n==2 ? int(Star) : int(Crown),x-side*size*(.05f+.30f*bow),ground-size*(.90f-.22f*bow),size*.36f,a);
+        }
+        sovereign(W/2,H*.545f,H*(.62f+.05f*n)*(.75f+.25f*slam(since+.1f))*(1+.04f*beat),1,1,(n%2 ? -.06f : .06f)*std::cos(time*3));
+        treasure(titles[n][0],W/2-std::min(W*.32f,H*.60f),H*.17f,H*.15f,slam(since)*(1+.03f*beat),W*.36f);
+        treasure(titles[n][1],W/2+std::min(W*.32f,H*.60f),H*.17f,H*.15f,slam(since-.18f)*(1+.03f*beat),W*.36f);
+        flash(since,.8f,.25f);
+    } else {
+        // Everything there is lies in the golden egg, and it isn't the only one.
+        const float e=t-float(s.eternal), last=t-float(s.finale), up=smooth(last/.9f);
+        Space::Cosmos sky;
+        sky.time=t; sky.beat=beat;
+        sky.flight=.25f*t;
+        sky.egg=.60f+4.2f*std::exp(-e*3.0f)+.16f*up;
+        sky.eggY=.10f*(1-up)-.62f*up;
+        sky.others=smooth((e-.35f)/.9f);
+        sky.orbit=.16f*t;
+        paint([&](Space& space) { space.draw(sky,aspect); });
+        // First he is inside, then he sits on top of it.
+        const float inside=H*.5f*sky.egg*.95f, leave=smooth((last+.05f)/.7f);
+        const float big=H*.52f*(1+.035f*beat), size=inside+(big-inside)*leave;
+        const float y=H*(.5f-.5f*sky.eggY)+(leave>0 ? (H*.475f-H*(.5f-.5f*sky.eggY))*leave : 0);
+        sovereign(W/2,y-H*.16f*std::sin(pi*leave)*(leave<1),size,1,1,.04f*std::sin(time*2.6f));
+        for (int i=0; i<26; ++i) {                          // Stars rise from the egg.
+            float speed=.22f+.2f*scatter(i,101), a=e*speed+scatter(i,102), part=a-std::floor(a);
+            p.art(i%4 ? int(Star) : int(GoldenEgg),W/2+(scatter(i,103)-.5f)*W*(.3f+.8f*part),H*(1.08f-1.2f*part),H*(.02f+.03f*scatter(i,104)),a*6,{1,1,1,smooth(e)*std::sin(pi*part)});
+        }
+        if (act==Act::Eternal) {
+            burning("ETERNAL",H*.80f,H*.23f,slam(e)*(1+.03f*beat),W*.94f);
+            treasure(s.eternally,W/2,H*.945f,H*.075f,slam(e-.7f),W*.92f);
+            flash(e,.9f,.4f);
+        } else {
+            bool second=last>1.5f;
+            treasure(second ? "LONG LIVE THE EMPEROR!" : "YOU ARE THE",W/2,H*.075f,H*(second ? .10f : .085f),slam(second ? last-1.5f : last),W*.92f);
+            burning("SUPREME GALACTIC",H*.76f,H*.125f,slam(last-.15f)*(1+.03f*beat),W*.92f);
+            treasure("CHICKEN EMPEROR",W/2,H*.90f,H*.15f,slam(last-.35f)*(1+.03f*beat),W*.94f);
+            flash(last,.7f,.3f);
+            p.use(pictures);
+            for (int k=std::max(0,int((last-2.1f)/.3f)); k<=int(last/.3f); ++k)
+                rocket(W*(k%2 ? .04f+.26f*scatter(k,91) : .96f-.26f*scatter(k,91)),H*(.12f+.38f*scatter(k,92)),last-k*.3f,k);
+        }
+    }
+    // Every cheer from a phone is a rocket.
+    p.use(pictures);
+    for (int i=0; i<Slot::cheers; ++i) if (float age=float(v.cheered[size_t(i)]); age>=0)
+        rocket(W*(.08f+.84f*scatter(i*13+int((at-age)*20),93)),H*(.1f+.35f*scatter(i+int((at-age)*20),94)),age,i*7+int((at-age)*20));
+    if (float left=float(v.song)+.4f-t; left<.8f) p.box(W/2,H/2,W+4,H+4,0,{.02f,.01f,.04f,smooth(1-left/.8f)});
+}
+
+// What the golden egg is worth, among all the universes
+void Renderer::SlotScene::fortune() {
+    Space::Cosmos sky;
+    sky.time=time;
+    sky.flight=at*.05f;
+    sky.egg=.78f+.02f*std::sin(at*2);
+    sky.others=1;
+    sky.orbit=3+.12f*at;
+    paint([&](Space& space) { space.draw(sky,W/H); });
+    p.box(W/2,H/2,W+4,H+4,0,{.03f,.01f,.05f,.35f+.65f*smooth(1-at*2)});
+    confetti(at,120,true);
+    if (v.potWon) p.bold("WITH THE WHOLE POT!",W/2,H*.74f,H*.07f,0,cream,W*.9f,slam(at-.7f));
+    treasure(Slot::credits(v.prize),W/2,H*.5f,H*.27f,slam(at-.1f),W*.92f);
+}
+
 void Renderer::drawSlot(const SlotMachine::View& v,int width,int height,int limit,const std::string& label,bool overFire) {
     constexpr int unit=SlotPainter::unit;
     if (!slotProgram) {
@@ -2315,9 +2556,22 @@ void Renderer::drawSlot(const SlotMachine::View& v,int width,int height,int limi
         glGenerateMipmap(GL_TEXTURE_2D);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
     }
+    // The egg might be golden. Get the sky ready while everybody pushes.
+    bool sky=v.party==Party::Egg && v.phase!=Phase::Idle;
+    if (!sky) space.reset();
+    else if (v.phase!=Phase::Spin && v.phase!=Phase::Show) {
+        if (!space) space=std::make_unique<Space>(assets+"space/",limit>0);
+        space->prepare();
+        // Count only pictures of the sky, once everything is there.
+        auto now=std::chrono::steady_clock::now();
+        if (v.phase==Phase::Emperor && v.music>.3) space->pace(std::chrono::duration<double>(now-skyDrawn).count());
+        skyDrawn=now;
+    }
     // This is much cheaper than the fire, so allow full HD for crisp text. Over
     // the fire, which already fills the window, draw at the window's own size.
-    int w=limit>0 && !overFire ? std::min(std::max(limit,1920),width) : width;
+    // The sky is not cheap.
+    bool heavy=v.phase==Phase::Emperor || (v.phase==Phase::Prize && v.party==Party::Egg && v.laid==Laid::Golden);
+    int w=limit>0 && !overFire ? std::min(heavy ? limit : std::max(limit,1920),width) : width;
     int h=std::max(1,int(std::lround(double(w)*height/width)));
     if (w<width) {
         glActiveTexture(GL_TEXTURE0+unit);
@@ -2355,6 +2609,7 @@ void Renderer::drawSlot(const SlotMachine::View& v,int width,int height,int limi
     case Phase::Wheel: scene.wheel(); break;
     case Phase::Overrun: scene.overrun(); break;
     case Phase::Winner: scene.winner(); break;
+    case Phase::Emperor: scene.emperor(); break;
     case Phase::Catch: scene.rain(); break;
     case Phase::Ready: case Phase::Whack: case Phase::Race: case Phase::Buckets: case Phase::Road:
     case Phase::Tower: case Phase::Choir: case Phase::Slaughter: case Phase::Treat: scene.quick(); break;
@@ -2364,6 +2619,7 @@ void Renderer::drawSlot(const SlotMachine::View& v,int width,int height,int limi
         else if (v.party==Party::Throw) scene.toss();
         else if (v.party==Party::Overrun) scene.worth();
         else if (v.party==Party::Basket) scene.rain();
+        else if (v.laid==Laid::Golden) scene.fortune();
         else scene.nest();
     }
     p.flush();

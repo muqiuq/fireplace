@@ -2264,7 +2264,7 @@ const slotActions = {
   fox:['shoo','SHOO!','Chase the fox away'], fry:['take','TAKE HIM OUT!','Before he burns'], push:['push','PUSH!','Everybody! Stay in the green'],
   overrun:['push','CLUCK!','Everybody! Clucking makes points'], aim:['throw','THROW!','Pull the sling back first'],
   road:['hop','HOP!','One hop, one lane'], tower:['hop','DROP!','When she is above the others'], slaughter:['hop','CHOP!','When one runs over the block'],
-  winner:['push','CHEER!','Every tap is a rocket'], race:['push','CHEER!','She can hear you']
+  winner:['push','CHEER!','Every tap is a rocket'], emperor:['push','HAIL!','Every tap is a rocket'], race:['push','CHEER!','She can hear you']
 };
 const slotPictures = {fry:'pan',throw:'slingshot',egg:'egg',overrun:'hen',basket:'basket'};
 const quickPictures = {whack:'fox',race:'hen',buckets:'basket',road:'carmelo',tower:'hen',choir:'note',slaughter:'fox'};
@@ -2273,7 +2273,7 @@ const laneTexts = {catch:['Run to the falling eggs!','Tap a number to run there'
   race:['Which hen wins?','Tap a number to bet'],buckets:['Where is Carmelo?','Tap a number to look'],choir:['Sing it back!','Tap a number to sing']};
 // With personal accounts, one browser plays and the others watch. Everybody may cheer.
 const seated = s => !s.personal || !!s.me?.seated;
-const cheering = s => ['overrun','winner'].includes(s.phase) || (s.phase==='race' && !s.picking);
+const cheering = s => ['overrun','winner','emperor'].includes(s.phase) || (s.phase==='race' && !s.picking);
 const seatFree = s => s.phase==='idle' && (!s.player || !s.seat);
 const choosesLane = s => !!s && seated(s) && (s.phase==='catch' || !!s.picking);
 // The last taps of one phase must not start something in the next one.
@@ -2308,7 +2308,7 @@ function drawShow() {
   const s = slot, show = $('slotShow');
   if (!s) return;
   let big = '', small = '', quick = ['ready','whack','race','buckets','road','tower','choir','slaughter','treat'].includes(s.phase);
-  let picture = s.phase==='wheel' ? 'hen' : s.phase==='fox' ? 'fox' : quick ? quickPictures[s.mini] : s.party==='overrun' && ['winner','prize'].includes(s.phase) ? 'crown' : slotPictures[s.party] || 'carmelo';
+  let picture = s.phase==='wheel' ? 'hen' : s.phase==='fox' ? 'fox' : quick ? quickPictures[s.mini] : (s.party==='overrun' && ['winner','prize'].includes(s.phase)) || s.phase==='emperor' ? 'crown' : slotPictures[s.party] || 'carmelo';
   if (s.phase==='fry') {
     // The win climbs smoothly between two answers from the fireplace.
     const tenths = Math.floor(10*Math.min(20,Math.exp(.15*(s.at+performance.now()-slotAt)/1000)));
@@ -2325,6 +2325,9 @@ function drawShow() {
   } else if (s.phase==='winner') {
     big = 'YOU';
     small = 'Chicken King Champion Queen';
+  } else if (s.phase==='emperor') {
+    big = 'YOU';
+    small = 'Supreme Galactic Chicken Emperor';
   } else if (s.phase==='prize' && s.party==='overrun') big = credits(s.prize);
   else if (s.phase==='overrun') {
     shownPoints = shownPoints>s.points ? s.points : Math.ceil(shownPoints+(s.points-shownPoints)*.3);
@@ -2394,7 +2397,7 @@ function updateSlot(s) {
   $('slotClose').disabled = !!s.open && !may && !admin.me;
   $('slotPanel').hidden = !s.open;
   if ($('slotSay').textContent!==s.message) $('slotSay').textContent = s.message;
-  $('slotSay').classList.toggle('won',['prize','treat','winner'].includes(s.phase) || !!s.result?.payout);
+  $('slotSay').classList.toggle('won',['prize','treat','winner','emperor'].includes(s.phase) || !!s.result?.payout);
   const pane = ['spin','show'].includes(s.phase) ? 'slotReels' : !seated(s) ? 'slotShow' : idle ? roulette ? 'tableBet' : 'slotBet' :
     aiming ? 'slotAim' : choosesLane(s) ? 'slotLanes' : 'slotShow';
   for (const e of $('slotStage').children) e.classList.toggle('on',e.id===pane);

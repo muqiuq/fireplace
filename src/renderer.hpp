@@ -4,8 +4,12 @@
 #include "slot.hpp"
 #include "video.hpp"
 
+#include <chrono>
 #include <map>
+#include <memory>
 #include <string>
+
+class Space;
 
 class Renderer {
 public:
@@ -58,6 +62,8 @@ private:
     struct SlotScene;
     std::map<std::string,Text> texts;       // Keyed by size and content
     unsigned slotProgram = 0, slotArray = 0, slotBuffer = 0, slotTexture = 0;
+    std::unique_ptr<Space> space;           // Only while an egg is being laid
+    std::chrono::steady_clock::time_point skyDrawn;
     unsigned target = 0, framebuffer = 0;
     int targetWidth = 0, targetHeight = 0;
 };

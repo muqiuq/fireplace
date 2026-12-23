@@ -850,6 +850,65 @@ void champion(const fs::path& dir) {
     check(all.size()==4,"all four songs");
 }
 
+// The golden egg has songs of its own, and every title appears when it is sung.
+void emperor(const fs::path& dir) {
+    using triumph::Act;
+    for (const auto& s:triumph::scores) {
+        check(0<s.space && s.space<s.supreme && s.supreme<s.galactic && s.galactic<s.emperor && s.emperor<s.crowned && s.crowned<s.king &&
+              s.king<s.queen && (s.champion<0 || (s.queen<s.champion && s.champion<s.eternal)) && s.queen<s.eternal && s.eternal<s.finale,"a timetable in order");
+        check(triumph::actAt(s,-1)==Act::Reveal && triumph::actAt(s,0)==Act::Earth && triumph::actAt(s,s.space)==Act::Space &&
+              triumph::actAt(s,s.queen)==Act::Queen && triumph::actAt(s,s.eternal-.01)==(s.champion<0 ? Act::Queen : Act::Champion) && triumph::actAt(s,99)==Act::Finale,"acts");
+        for (int i=0; i<3; ++i) check(s.verse[i].at<s.verse[i+1].at || s.verse[i+1].at==99,"verses in order");
+    }
+    std::vector<fs::path> songs;
+    for (int i=1; i<=4; ++i) songs.push_back("assets/eternal-"+std::to_string(i)+".mp3");
+    songs[1]="assets/slot.png";                             // Can't be played. The others keep their timetables
+    Bench b;
+    std::mt19937 rng(4);
+    auto options=b.options();
+    options.random=[&](int n) { return int(rng()%unsigned(n)); };
+    options.anthems=songs;
+    auto file=dir/"emperor.tsv";
+    std::vector<float> buffer(2*480);
+    int before=-1;
+    std::set<int> all;
+    constexpr double lengths[]={19.6,0,18.7,19.6};
+    for (int visit=0; visit<3; ++visit) {
+        Slot m(file,options);
+        m.credit(1000);
+        m.volume(100);
+        for (int k=0; k<4; ++k) {
+            check(m.trigger("golden")==204,"golden egg");
+            b.wait(Slot::hatchSeconds+.01);
+            auto v=*m.view();
+            check(v.phase==Phase::Emperor && v.anthem>=0 && v.anthem!=1 && v.anthem<4 && v.anthem!=before && std::abs(v.song-lengths[v.anthem])<1.2,"another anthem");
+            check(triumph::score(v.anthem).finale<v.song-1.5,"time for the finale");
+            all.insert(before=v.anthem);
+            if (visit || k) { m.trigger("stop"); continue; }
+            int blocks=int((triumph::revealSeconds+v.song)*100), credit=v.credit;
+            double music=0;
+            float most=0;
+            for (int i=0; i<blocks; ++i) {
+                std::fill(buffer.begin(),buffer.end(),.25f);
+                m.mix(buffer.data(),480);
+                float peak=0;
+                for (float s:buffer) peak=std::max(peak,std::abs(s));
+                b.wait(.01);
+                v=*m.view();
+                check(v.phase==Phase::Emperor && v.credit==credit && !v.prize && v.solo,"it plays to its end");
+                if (v.music>0) { music+=peak; most=std::max(most,v.beat); }
+                if (v.music>-.1 && v.music<0) check(m.alone(),"the other music is gone before the song starts");
+                if (i%7==0) m.push(20);
+            }
+            check(music/(v.song*100)>.12 && most>.8f,"a loud song with a beat");
+            b.wait(.5);
+            v=*m.view();
+            check(v.phase==Phase::Prize && v.prize==1000 && v.credit==credit+1000,"then the credits");
+        }
+    }
+    check(all.size()==3,"all songs that can be played");
+}
+
 void debugging() {
     Bench b;
     std::mt19937 rng(5);
@@ -877,6 +936,8 @@ void debugging() {
     int pot=running().pot;
     check(m.trigger("golden")==204 && running().phase==Phase::Hatch,"golden egg");
     b.wait(4);
+    check(running().phase==Phase::Emperor && !running().prize,"the triumph");
+    b.wait(23);
     check(running().laid==Laid::Golden && running().prize==1000 && running().pot==pot,"the pot stays");
     for (int i=0; i<8; ++i) {
         check(m.trigger(odd[i])==204 && running().phase==Phase::Spin && int(running().surprise)==i+1,"surprise");
@@ -1066,10 +1127,22 @@ void golden() {
           has(m,"\"pot\":"+std::to_string(pot)),"the egg stays hidden");
     t.b.wait(3.3);
     v=t.now();
-    check(v.phase==Phase::Prize && v.laid==Laid::Golden && v.prize==1000+pot && v.pot==0 && v.credit==before+1000+pot,"the golden egg and the pot");
+    // The triumph comes first, and nobody can tell from it what the egg is worth.
+    auto secret=[&] { v=t.now(); return v.phase==Phase::Emperor && v.laid==Laid::Golden && !v.prize && !v.payout && !v.potWon && v.pot==pot && v.credit==before && has(m,"\"phase\":\"emperor\""); };
+    check(secret() && v.anthem==-1 && v.song==triumph::silentSeconds && v.music<0 && v.solo && v.message=="THE GOLDEN EGG!!!","the golden egg");
+    check(m.push(3)==204 && t.now().cheer==3,"cheers for the emperor");
+    std::vector<std::string> said;
+    for (; t.now().phase==Phase::Emperor; t.b.wait(.1)) {
+        check(secret(),"a secret until the end");
+        if (said.empty() || said.back()!=v.message) said.push_back(v.message);
+    }
+    check(said.size()==13 && said[1]=="One small egg for a hen…" && said[2]=="CLAIM THE GOLDEN EGG" && said[6]=="THE SUPREME GALACTIC CHICKEN EMPEROR!" &&
+          said[7]=="CROWNED IN FLAME!" && said[8]=="KING OF KINGS!" && said[11]=="ETERNAL IS YOUR NAME!","all his titles");
+    v=t.now();
+    check(v.phase==Phase::Prize && v.prize==1000+pot && v.pot==0 && v.credit==before+1000+pot && v.solo,"the golden egg and the pot");
     check(!m.celebrate(),"the fire waits");
-    t.b.wait(9);
-    check(t.now().phase==Phase::Prize,"a long celebration");
+    t.b.wait(5);
+    check(t.now().phase==Phase::Prize,"time to read it");
     m.close();
     check(m.celebrate() && !m.celebrate(),"golden flames once");
     m.open();
@@ -1532,7 +1605,7 @@ void storage(const fs::path& dir) {
         Slot m(file,b.options());
         m.open();
         check(m.credit(2000)==204 && start(m,1,feather)==204 && m.view()->credit==1600,"spin");
-        check(row()=="fireplace-slot\t2\n1600\t500\t8\t0\t17\t2\t1\t400\t0\t0\t0\t-1","saved before the light starts");
+        check(row()=="fireplace-slot\t2\n1600\t500\t8\t0\t17\t2\t1\t400\t0\t0\t0\t-1\t-1","saved before the light starts");
     }
     {
         // As after a power cut while the light runs.
@@ -1805,6 +1878,7 @@ int main(int argc,char**) {
         golden();
         overrun();
         champion(dir);
+        emperor(dir);
         debugging();
         basket();
         light();

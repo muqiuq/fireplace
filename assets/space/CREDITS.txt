@@ -1,0 +1,24 @@
+Pictures of the triumph after the golden egg. All of them were cropped, projected again,
+combined or recolored for Fireplace.
+
+alps.jpg, alps-wide.jpg
+    Harmonized Landsat and Sentinel-2 surface reflectance, summer 2025: NASA, USGS and ESA.
+    Contains modified Copernicus Sentinel data 2025.
+europe.jpg, earth.jpg
+    Blue Marble Next Generation: NASA Earth Observatory, Reto Stöckli.
+earth-maps.jpg
+    Clouds of September 23, 2023: NASA, NOAA-20 VIIRS. Lights: Black Marble 2016, NASA Earth
+    Observatory. The sea comes from the Blue Marble.
+moon.jpg
+    CGI Moon Kit: NASA's Scientific Visualization Studio, Lunar Reconnaissance Orbiter.
+milkyway.jpg
+    Deep Star Maps 2020: NASA/Goddard Space Flight Center Scientific Visualization Studio.
+    Gaia DR2: ESA/Gaia/DPAC.
+galaxy.jpg
+    An artist's concept of our galaxy, PIA10748: NASA/JPL-Caltech.
+galaxies.jpg
+    Hubble Ultra Deep Field 2014: NASA, ESA and the Hubble teams.
+
+The satellite pictures came through NASA's Global Imagery Browse Services (GIBS), part of the
+Earth Science Data and Information System (ESDIS). NASA does not endorse Fireplace, and it
+would probably have questions about the chicken.

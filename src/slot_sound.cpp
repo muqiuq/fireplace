@@ -116,7 +116,8 @@ struct Synth {
 };
 } // namespace
 
-Library::Library(const std::filesystem::path& clucks,const std::vector<std::filesystem::path>& songs) {
+Library::Library(const std::filesystem::path& clucks,const std::vector<std::filesystem::path>& kings,
+                 const std::vector<std::filesystem::path>& emperors) {
     using F=Synth::Filter;
     auto make=[&](Id id,auto fill) {
         Synth s;
@@ -450,21 +451,25 @@ Library::Library(const std::filesystem::path& clucks,const std::vector<std::file
         float scale=std::min(.9f/peak,float((behind ? .06 : .1)/std::sqrt(energy/double(data.size()))));
         for (auto& v:data) v*=scale;
     }
-    // Four songs take a moment on a small computer, so every one gets its own core.
-    size_t count=std::min(songs.size(),size_t(Count-Songs));
-    std::vector<std::pair<Clip,std::vector<float>>> loaded(count);
+    // The songs take a moment on a small computer, so they are read at the same time.
+    struct Job { std::filesystem::path file; Set set; int number; Clip clip; std::vector<float> beat; };
+    std::vector<Job> jobs;
+    for (auto set:{Set::King,Set::Emperor}) {
+        int number=0;
+        for (const auto& file:set==Set::King ? kings : emperors) if (jobs.size()<size_t(Count-Songs)) jobs.push_back({file,set,number++,{},{}});
+    }
     std::vector<std::future<bool>> work;
-    for (size_t i=0; i<count; ++i)
-        work.push_back(std::async(std::launch::async,[&,i] { return decode(songs[i],loaded[i].first,loaded[i].second); }));
-    for (size_t i=0; i<count; ++i) if (work[i].get()) {
-        clips[Songs+beats.size()]=std::move(loaded[i].first);
-        beats.push_back(std::move(loaded[i].second));
+    for (auto& job:jobs) work.push_back(std::async(std::launch::async,[&job] { return decode(job.file,job.clip,job.beat); }));
+    int next=Songs;
+    for (size_t i=0; i<jobs.size(); ++i) if (work[i].get()) {
+        clips[size_t(next)]=std::move(jobs[i].clip);
+        music[size_t(jobs[i].set)].push_back({next++,jobs[i].number,std::move(jobs[i].beat)});
     }
 }
 
-float Library::beat(int song,double seconds) const {
-    if (song<0 || song>=songs() || seconds<0) return 0;
-    const auto& all=beats[size_t(song)];
+float Library::beat(int song,double seconds,Set set) const {
+    if (song<0 || song>=songs(set) || seconds<0) return 0;
+    const auto& all=of(set)[size_t(song)].beat;
     double at=seconds*50;
     size_t i=size_t(at);
     return i+1<all.size() ? all[i]+(all[i+1]-all[i])*float(at-double(i)) : 0;

@@ -3,7 +3,7 @@ VERSION := $(shell cat VERSION)
 CONFIG ?= release
 OUT := build/$(CONFIG)
 PROGRAM := $(OUT)/fireplace
-SOURCES := src/main.cpp src/screen.cpp src/autostart.cpp src/audio.cpp src/music.cpp src/fire.cpp src/hearth.cpp src/renderer.cpp src/casino.cpp src/remote.cpp src/pairings.cpp src/messages.cpp src/lettering.cpp \
+SOURCES := src/main.cpp src/screen.cpp src/autostart.cpp src/audio.cpp src/music.cpp src/fire.cpp src/hearth.cpp src/renderer.cpp src/casino.cpp src/space.cpp src/remote.cpp src/pairings.cpp src/messages.cpp src/lettering.cpp \
            src/library.cpp src/id3.cpp src/digest.cpp src/process.cpp src/ytdlp.cpp src/video_library.cpp src/video.cpp src/slot.cpp src/purses.cpp src/cashier.cpp src/slot_sound.cpp src/mp3.cpp
 OBJECTS := $(SOURCES:src/%.cpp=$(OUT)/%.o)
 CPPFLAGS += $(shell sdl2-config --cflags) $(shell libpng-config --cflags)
@@ -109,7 +109,8 @@ smoke: $(PROGRAM)
 	$(TEST_ENV) $(PROGRAM) --snapshot $(OUT)/scaled.png --size 1280x720 --max-width 960 --frames 30
 	$(TEST_ENV) $(PROGRAM) --snapshot $(OUT)/colors.png --size 1434x600 --frames 240 \
 	    --chemical copper:2 --chemical strontium:2 --chemical boron
-	for scene in hold win crisp land golden basket wheel stampede champion crown finale points rain whack finish buckets crossed tower choir disco chop chopped table roll lucky; do \
+	for scene in hold win crisp land golden basket wheel stampede champion crown finale points rain whack finish buckets crossed tower choir disco chop chopped table roll lucky \
+	    triumph:1:0.7 triumph:2:6.3 triumph:3:10 triumph:1:10.6 triumph:4:17 triumph:2:18.5 triumph:3:19.5; do \
 	    $(TEST_ENV) $(PROGRAM) --snapshot $(OUT)/slot-$$scene.png --size 1280x720 --fps 10 --frames 12 --slot $$scene || exit 1; done
 sanitize:
 	$(MAKE) CONFIG=sanitize test smoke
@@ -120,16 +121,19 @@ clean:
 
 ASSETS := assets/fire.frag assets/lettering.frag assets/embers.png assets/wood.png assets/slot.png assets/chicken.wav \
           assets/king-1.mp3 assets/king-2.mp3 assets/king-3.mp3 assets/king-4.mp3 \
+          assets/eternal-1.mp3 assets/eternal-2.mp3 assets/eternal-3.mp3 assets/eternal-4.mp3 \
           assets/index.html assets/remote.css assets/remote.js docs/preview.png
+SPACE := $(addprefix assets/space/,alps.jpg alps-wide.jpg europe.jpg earth.jpg earth-maps.jpg moon.jpg milkyway.jpg galaxy.jpg galaxies.jpg CREDITS.txt)
 ifeq ($(shell uname -s),Darwin)
 APP := build/Fireplace.app/Contents
 # The last 1.1 build had CFBundleVersion 2.
 MAC_BUILD := $(shell awk -F. '{print $$3 + 2}' VERSION)
 .PHONY: app
 app: $(PROGRAM) build/Fireplace.icns
-	mkdir -p $(APP)/MacOS $(APP)/Resources/assets
+	mkdir -p $(APP)/MacOS $(APP)/Resources/assets/space
 	cp $(PROGRAM) $(APP)/MacOS/fireplace
 	cp $(ASSETS) $(APP)/Resources/assets
+	cp $(SPACE) $(APP)/Resources/assets/space
 	cp build/Fireplace.icns $(APP)/Resources/
 	sed 's/@VERSION@/$(VERSION)/g; s/@BUILD@/$(MAC_BUILD)/g' macos/Info.plist > $(APP)/Info.plist
 	install -m644 LICENSE $(APP)/Resources/LICENSE
@@ -149,9 +153,10 @@ build/Fireplace.icns: macos/icon.png
 else
 .PHONY: package deb
 package: $(PROGRAM)
-	mkdir -p build/fireplace/assets build/fireplace/docs build/fireplace/macos
+	mkdir -p build/fireplace/assets/space build/fireplace/docs build/fireplace/macos
 	cp $(PROGRAM) build/fireplace/
 	cp $(ASSETS) build/fireplace/assets/
+	cp $(SPACE) build/fireplace/assets/space/
 	cp macos/icon.png build/fireplace/macos/
 	cp docs/artwork.md docs/features.md docs/development.md docs/preview.png \
 	   docs/remote.png docs/remote-mobile.png docs/screen.png docs/messages.png docs/crackle.m4a build/fireplace/docs/
@@ -161,10 +166,11 @@ package: $(PROGRAM)
 DEBROOT := build/deb
 ARCH := $(shell dpkg --print-architecture)
 deb: $(PROGRAM)
-	install -d $(DEBROOT)/DEBIAN $(DEBROOT)/usr/lib/fireplace/assets
+	install -d $(DEBROOT)/DEBIAN $(DEBROOT)/usr/lib/fireplace/assets/space
 	sed 's/@ARCH@/$(ARCH)/; s/@VERSION@/$(VERSION)/' linux/control > $(DEBROOT)/DEBIAN/control
 	install -m755 $(PROGRAM) $(DEBROOT)/usr/lib/fireplace/fireplace
 	install -m644 $(ASSETS) $(DEBROOT)/usr/lib/fireplace/assets/
+	install -m644 $(SPACE) $(DEBROOT)/usr/lib/fireplace/assets/space/
 	install -Dm644 $(POWER_XML) $(DEBROOT)/usr/share/doc/fireplace/$(notdir $(POWER_XML))
 	install -Dm644 $(POINTER_XML) $(DEBROOT)/usr/share/doc/fireplace/$(notdir $(POINTER_XML))
 	install -Dm644 LICENSE $(DEBROOT)/usr/share/doc/fireplace/copyright

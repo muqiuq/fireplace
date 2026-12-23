@@ -909,7 +909,9 @@ int main(int argc, char**) {
     check(game(R"("phase":"show")") && game(R"("credit":1100,)") && post("slot","action=reset")->status==409,"win and a party game");
     slotSeconds+=5;
     check(game(R"("phase":"push")") && post("slot","action=push&taps=7")->status==204 && game(R"("pressure":70,)"),"push");
-    slotSeconds+=40;
+    slotSeconds+=14;
+    check(game(R"("phase":"emperor")") && game(R"("credit":1100,)") && game(R"("prize":0,)"),"the triumph hides the prize");
+    slotSeconds+=30;
     // Everything lands on the smallest number, so it is the golden egg: 10 times 400 C and the pot.
     check(game(R"("credit":5108,)") && game(R"("pot":0,)") && game(R"("egg":"golden","payout":4508})"),"the golden egg");
     slotRandom=3;

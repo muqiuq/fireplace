@@ -25,7 +25,29 @@ Nine short clips, 24 kHz mono, cut from four recordings by “alys” from May 6
 Four songs of about 20 seconds for the winner of a chicken overrun: two versions each of “Long Live the King” and “The Chicken
 King”. The author provided them. They were made with the AI Music Generator of aimusic.so. The files are unchanged.
 
+## `assets/eternal-1.mp3` to `eternal-4.mp3`
+
+Four versions of “Supreme Galactic Chicken”, 19 to 21 seconds long, for the golden egg. The author provided them, made with the
+AI Music Generator of aimusic.so. The files are unchanged. The times in `src/triumph.hpp` come from a transcription with
+word timestamps by the speech recognition model Whisper.
+
 All other sounds and tunes are calculated by the app.
+
+## `assets/space/`
+
+Photographs and maps from NASA, for the triumph after the golden egg. `assets/space/CREDITS.txt` names every source and ships with the
+app.
+
+| File | Content |
+| --- | --- |
+| `alps.jpg` | The Aletsch glacier and 80 km around it on September 7, 2025, seen by Sentinel-2. 2048 pixels, straight from above |
+| `alps-wide.jpg` | 350 km around it, combined from 168 pictures of July to September 2025. Each pixel is one of its darker ones, so the clouds are gone |
+| `europe.jpg` | 2100 km around it, from the Blue Marble, in the colors of the pictures above |
+| `earth.jpg` | The Blue Marble, 4096×2048 |
+| `earth-maps.jpg` | Red: clouds of one day. Green: lights at night. Blue: the sea |
+| `moon.jpg`, `milkyway.jpg` | The Moon, and the glow of the Milky Way around us without its bright stars |
+| `galaxy.jpg` | The Milky Way from outside. Nobody has been there, so it is an artist's concept |
+| `galaxies.jpg` | The Hubble Ultra Deep Field. Almost every dot is a galaxy |
 
 ## `assets/embers.png`
 

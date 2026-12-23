@@ -59,7 +59,7 @@ struct Options {
 };
 
 constexpr const char* scenes[]={"idle","spin","hold","win","lose","feathers","wild","fox","shoo","show","intro","fry","crisp",
-    "taken","burnt","aim","flight","land","push","pop","hatch","fried","boiled","easter","golden",
+    "taken","burnt","aim","flight","land","push","pop","hatch","fried","boiled","easter","golden","triumph",
     "smoke","basket","full","hens","wheel","spins","overrun","stampede","finale","points","rain","eggs",
     "pair","mark","ready","whack","race","finish","buckets","found","road","crossed","honk","tower","timber","choir","sing",
     "chop","chopped","table","roll","lucky","champion","crown","world","papers","blackout","ufo","giant","parade","parachute","disco","splats","quake"};
@@ -86,7 +86,8 @@ void help() {
                         pair, mark, ready, whack, race, finish, buckets, found, road,
                         crossed, honk, tower, timber, choir, sing, chop, chopped, blackout,
                         ufo, giant, parade, parachute, disco, splats or quake, or of the
-                        roulette table: table, roll, lucky
+                        roulette table: table, roll, lucky. The triumph of the golden
+                        egg can start anywhere: triumph:SONG:SECONDS, such as triumph:3:12.5
   --frames N            Exit after N frames and print performance
   --snapshot FILE.png   Render offscreen at window size and save the last frame
   --version             Print the app version and exit
@@ -152,7 +153,7 @@ Options parse(int argc, char** argv) {
             o.chemicals.emplace_back(kind,scoops);
         } else if (key=="--slot") {
             o.slot = argument();
-            if (std::find(std::begin(scenes),std::end(scenes),o.slot)==std::end(scenes))
+            if (o.slot.rfind("triumph:",0)!=0 && std::find(std::begin(scenes),std::end(scenes),o.slot)==std::end(scenes))
                 throw std::runtime_error("Unknown --slot scene. See --help");
         } else if (key=="--version") {
             std::cout << "Fireplace " << FIREPLACE_VERSION << '\n';
@@ -229,6 +230,11 @@ std::vector<std::filesystem::path> winnerSongs(const std::string& assets) {
     for (int i=1; i<=4; ++i) songs.push_back(assets+"king-"+std::to_string(i)+".mp3");
     return songs;
 }
+std::vector<std::filesystem::path> emperorSongs(const std::string& assets) {
+    std::vector<std::filesystem::path> songs;
+    for (int i=1; i<=4; ++i) songs.push_back(assets+"eternal-"+std::to_string(i)+".mp3");
+    return songs;
+}
 
 // A repeatable machine for snapshots. It plays up to a scene, and from there its
 // clock follows the frame number.
@@ -253,6 +259,7 @@ void prepareSlot(std::optional<SlotMachine>& slot,const Options& options,const s
     constexpr const char* acts[]={"champion","crown","world","papers","finale","points"};
     auto act=std::find(std::begin(acts),std::end(acts),options.slot);
     if (act!=std::end(acts)) demo.songs=winnerSongs(assets);
+    if (options.slot.rfind("triumph",0)==0) demo.anthems=emperorSongs(assets);
     slot.emplace(std::filesystem::path{},demo);
     auto wait=[&](double seconds) { script->skipped+=seconds+.001; slot->view(); }; // Safely past the change
     auto spin=[&](int field,int first,int second,int third) {
@@ -416,6 +423,17 @@ void prepareSlot(std::optional<SlotMachine>& slot,const Options& options,const s
         if (scene!="overrun") wait(17);
         return;
     }
+    if (scene.rfind("triumph",0)==0) {
+        // triumph:SONG:SECONDS
+        int song=1;
+        double seconds=0;
+        std::sscanf(scene.c_str(),"triumph:%d:%lf",&song,&seconds);
+        script->numbers={std::clamp(song,1,4)-1};
+        slot->trigger("golden");
+        wait(SlotMachine::hatchSeconds);
+        wait(std::max(0.,triumph::revealSeconds+seconds));
+        return;
+    }
     bool fry=scene=="show" || scene=="intro" || scene=="fry" || scene=="crisp" || scene=="taken" || scene=="burnt" || scene=="smoke";
     bool toss=scene=="aim" || scene=="flight" || scene=="land";
     int symbol=fry ? pan : toss ? sling : egg;
@@ -546,6 +564,7 @@ bool run(Options& options,const std::filesystem::path& program) {
             SlotMachine::Options casino;
             casino.clucks=assets+"chicken.wav";
             casino.songs=winnerSongs(assets);
+            casino.anthems=emperorSongs(assets);
             slot.emplace(home/"slot.tsv",casino);
         }
     }

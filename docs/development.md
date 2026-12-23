@@ -170,7 +170,9 @@ The tests use the installed curl and a server of their own.
 
 `src/slot_sound.cpp` calculates the sounds and tunes, reads the chickens from `assets/chicken.wav` and mixes timed cues.
 It also decodes the winner's songs `assets/king-1.mp3` to `king-4.mp3` when the machine opens for the first time, and measures their drums,
-so that the show follows the music. The show lasts as long as the song. The decoder itself is compiled once, in `src/mp3.cpp`.
+so that the show follows the music. The show lasts as long as the song. The songs for the golden egg, `assets/eternal-1.mp3` to
+`eternal-4.mp3`, work the same way. `src/triumph.hpp` has a timetable for each of them, because their words come at different
+moments. If you replace a song, change its times there too. The decoder itself is compiled once, in `src/mp3.cpp`.
 
 `SlotMachine::trigger()` starts an event for the debug mode. `POST /api/slot` accepts it only from an admin, and never without
 a PIN.
@@ -181,7 +183,18 @@ a PIN.
 build/release/fireplace --snapshot throw.png --size 1280x720 --fps 10 --frames 12 --slot flight
 ```
 
-`--help` lists the scenes. `tests/test_slot.cpp` plays whole evenings through the machine with four kinds of players and
+`--help` lists the scenes. `--slot triumph:3:12.5` shows the triumph of the golden egg at any moment, here 12.5 seconds into the
+third song.
+
+`src/space.cpp` draws the sky of the triumph in one pass per picture: a sphere with photographs of the Alps, Europe and
+the world, from fine to coarse, then clouds, air, city lights, Moon and stars, and in a second shader the galaxies
+and universes. The camera zooms out over eight powers of ten, so the shader gets its position relative to a glacier in the
+Alps, and doubles prepare everything that needs more precision. A thread reads the pictures from `assets/space` while the player
+still pushes, and `Renderer` forgets them after the game. On a computer with a limited render width, half of them are
+smaller, and the sky gets coarser in two steps if a picture takes longer than 42 ms. JPEG files are read by Sean
+Barrett's stb_image 2.34, included with its license in `src/vendor/stb_image.h`.
+
+`tests/test_slot.cpp` plays whole evenings through the machine with four kinds of players and
 checks the payback. Run it after changing any prize or probability. `build/release/test_slot payback` runs only this part and
 prints what each kind of game pays back.
 
