@@ -9,6 +9,7 @@ let pending = 0, version = 0;
 let library = {revision:-1,tracks:[],playlists:[]}, tracksById = new Map();
 let music = null, musicAt = 0, audioAvailable = false;
 let videos = {revision:-1,videos:[]}, video = null, videoAt = 0;
+let slot = null, slotTimer = 0;
 let yt = {revision:-1}, editingSource = false, codeDeadline = 0;
 // The library dialog shows a tab or one artist, album or playlist inside it.
 let view = {tab:'tracks',detail:null}, selecting = false, selection = new Set(), addingTo = null;
@@ -18,7 +19,8 @@ const ranges = [
   ['heat', 'Intensity', 50, 140], ['brightness', 'Brightness', 30, 125],
   ['speed', 'Speed', 50, 150], ['sparks', 'Sparks', 0, 200],
   ['crackle', 'Crackle intensity', 0, 100], ['volume', 'Volume', 0, 100],
-  ['musicVolume', 'Music volume', 0, 100], ['videoVolume', 'Video volume', 0, 100]
+  ['musicVolume', 'Music volume', 0, 100], ['videoVolume', 'Video volume', 0, 100],
+  ['slotVolume', 'Slot machine volume', 0, 100]
 ];
 
 function paired(ready) {
@@ -37,10 +39,10 @@ function paired(ready) {
     screenState = null;
     $('screenPanel').hidden = true;
     $('startupPanel').hidden = true;
-    for (const id of ['libraryDialog','videoDialog','trackMenu','trackEditor','playlistPicker','outputDialog']) $(id).close();
+    for (const id of ['libraryDialog','videoDialog','trackMenu','trackEditor','playlistPicker','outputDialog','moneyDialog']) $(id).close();
     library = {revision:-1,tracks:[],playlists:[]};
     tracksById = new Map();
-    music = video = null;
+    music = video = slot = null;
     videos = {revision:-1,videos:[]};
     yt = {revision:-1};
     editingSource = false;
@@ -52,6 +54,7 @@ function paired(ready) {
     for (const id of ['nextList','jobs','items','tools','videoList','videoJobs']) $(id).replaceChildren();
     $('uploadStatus').textContent = $('ytdlpMessage').textContent = $('videoUrl').value = '';
     $('videoMessage').textContent = $('videoLibraryError').textContent = $('videoSource').value = $('videoSearch').value = '';
+    $('slotMessage').textContent = $('moneyError').textContent = $('moneyValue').value = '';
     $('endpointDialog').close();
     collapseEndpoint();
     updates.clear();
@@ -84,7 +87,7 @@ async function request(path, data, errors={}) {
   try { response = await fetch('/api/'+path,options); }
   catch { throw Error('Can’t reach the fire. Check your connection and try again.'); }
   if (errors[response.status] && response.status!==401) throw Error(errors[response.status]);
-  const media = /^(library|playlist|ytdlp|music|video)/.test(path);
+  const media = /^(library|playlist|ytdlp|music|video|slot)/.test(path);
   if (path==='upload') {
     if (response.status===409) throw Error('Already in your library.');
     if (response.status===415) throw Error('Can’t decode this MP3.');
@@ -243,6 +246,8 @@ async function refresh() {
     updateVideo(state.video);
     state.videoVolume = state.video?.volume ?? 0;
     if (state.video && state.video.libraryRevision!==videos.revision) loadVideos();
+    updateSlot(state.slot);
+    state.slotVolume = state.slot?.volume ?? 0;
     updateMusic(state.music,state.audioAvailable);
     state.musicVolume = state.music?.volume ?? 0;
     if (state.music && state.music.libraryRevision!==library.revision) loadLibrary();
@@ -320,7 +325,7 @@ function soundStatus(state) {
   const muted = !$('volume').valueAsNumber || !$('crackle').valueAsNumber;
   const seconds = Math.floor(state?.crackleQuietMs/1000);
   $('soundStatus').textContent = $('volume').disabled ? 'Audio unavailable' :
-    video?.active ? 'Waiting for the video' : !fireOn ? 'Fire off' : muted ? 'Muted' : $('pause').classList.contains('paused') ? 'Paused' :
+    video?.active ? 'Waiting for the video' : slot?.open ? 'Waiting for the slot machine' : !fireOn ? 'Fire off' : muted ? 'Muted' : $('pause').classList.contains('paused') ? 'Paused' :
     !state ? '' : seconds>=2 ? 'Quiet for '+seconds+'s' : 'Active';
 }
 for (const [key,title,min,max] of ranges) {
@@ -331,7 +336,7 @@ for (const [key,title,min,max] of ranges) {
     '<input type="range" id="'+key+'" min="'+min+'" max="'+max+'" step="1">';
   div.querySelector('label').insertAdjacentHTML('afterbegin',icon(key.endsWith('Volume')?'volume':key));
   const sound = key==='crackle' || key==='volume';
-  $(key==='musicVolume'?'player':key==='videoVolume'?'videoNow':sound?'sound':'picture').append(div);
+  $(key==='musicVolume'?'player':key==='videoVolume'?'videoNow':key==='slotVolume'?'slotPanel':sound?'sound':'picture').append(div);
   $(key).oninput = e => {
     paint(e.target);
     $(key+'Value').value = e.target.value + '%';
@@ -2107,6 +2112,296 @@ videoSeek = seekBar($('videoPosition'),$('videoElapsed'),async position => {
     videoAt = performance.now();
   }
 },updateVideoElapsed);
+
+// Slot machine: this page is the control panel. The game runs on the fireplace.
+function francs(rappen) {
+  return 'CHF '+Math.floor(rappen/100).toString().replace(/\B(?=(\d{3})+$)/g,'’')+'.'+String(rappen%100).padStart(2,'0');
+}
+// What the big button does in each phase. It never moves, only its words change.
+const slotActions = {
+  fox:['shoo','SHOO!','Chase the fox away'], fry:['take','TAKE HIM OUT!','Before he burns'], push:['push','PUSH!','Everybody! Stay in the green'],
+  overrun:['push','CLUCK!','Everybody! Clucking makes points'], aim:['throw','THROW!','Pull the sling back first']
+};
+const slotPictures = {fry:'pan',throw:'slingshot',egg:'egg',overrun:'hen',basket:'basket'};
+// The last taps of one phase must not start something in the next one.
+const slotGuard = {idle:1200,fry:700,aim:700};
+let slotPhase = 'idle', slotReady = 0, slotReadyTimer = 0, shownPoints = 0;
+function drawMain() {
+  const s = slot, main = $('slotMain');
+  if (!s) return;
+  const count = s.fruits.length, cost = s.game*s.stake*count, wait = slotReady-performance.now();
+  let action = slotActions[s.phase], label = 'Watch the fireplace!', hint = '';
+  if (s.phase==='fox' && s.shooed) action = null;
+  if (action) [,label,hint] = action;
+  else if (s.phase==='idle') label = !count ? 'Pick a fruit' : s.credit>=cost ? 'SPIN' : 'Add money to play';
+  else if (s.phase==='catch') label = 'Tap a number to run there';
+  else if (s.choosing) label = 'Tap a wheel to keep it';
+  if (label==='SPIN') { action = ['spin']; hint = francs(cost); }
+  clearTimeout(slotReadyTimer);
+  if (action && wait>0) slotReadyTimer = setTimeout(drawMain,wait+5);
+  main.disabled = !action || wait>0;
+  if (main.firstElementChild.textContent!==label) main.firstElementChild.textContent = label;
+  if (main.lastElementChild.textContent!==hint) main.lastElementChild.textContent = hint;
+}
+function drawShow() {
+  const s = slot, show = $('slotShow');
+  if (!s) return;
+  let big = '', small = '', picture = s.phase==='fox' ? 'fox' : slotPictures[s.party] || 'carmelo';
+  if (s.phase==='fry') {
+    // Both numbers climb smoothly between two answers from the fireplace.
+    const tenths = Math.floor(10*Math.min(20,Math.exp(.15*(s.at+performance.now()-slotAt)/1000)));
+    big = (tenths/10).toFixed(1)+'×';
+    small = s.smoking ? 'HE’S SMOKING!' : francs(Math.floor(tenths*s.game*s.stake*s.fruits.length/10));
+  } else if (s.phase==='overrun' || (s.phase==='prize' && s.party==='overrun')) {
+    shownPoints = shownPoints>s.points || s.phase==='prize' ? s.points : Math.ceil(shownPoints+(s.points-shownPoints)*.3);
+    big = String(shownPoints).replace(/\B(?=(\d{3})+$)/g,'’');
+    small = 'points · 1 million = CHF 1.00';
+  } else if (s.phase==='push') picture = '';
+  show.classList.toggle('danger',s.phase==='fry' && s.smoking);
+  show.children[0].className = 'picture '+picture;
+  show.children[0].hidden = !picture;
+  if (show.children[1].textContent!==big) show.children[1].textContent = big;
+  if (show.children[2].textContent!==small) show.children[2].textContent = small;
+  $('slotGauge').hidden = s.phase!=='push';
+  $('slotGauge').firstElementChild.style.width = Math.min(100,s.pressure/1.1)+'%';
+}
+let slotAt = 0, slotPolling = false, pushes = 0, pushing = false;
+function updateSlot(s) {
+  $('slot').hidden = !s;
+  slot = s;
+  clearTimeout(slotTimer);
+  if (!s) return;
+  slotAt = performance.now();
+  const count = s.fruits.length, busy = s.phase!=='idle', aiming = s.phase==='aim';
+  if (s.phase!==slotPhase) {
+    slotReady = performance.now()+(slotGuard[s.phase] || 0);
+    if (s.phase==='overrun') shownPoints = 0;
+    slotPhase = s.phase;
+  }
+  $('slotCredit').textContent = francs(s.credit);
+  $('slotPot').textContent = 'Pot '+francs(s.pot);
+  $('slotEggs').textContent = s.eggs+' / '+s.basket+' eggs';
+  $('slotOpen').hidden = !!s.open;
+  $('slotOpen').disabled = !!video?.active;
+  $('slotOpen').textContent = video?.active ? 'Close the video to play' : 'Play on the fireplace';
+  $('slotPanel').hidden = !s.open;
+  if ($('slotSay').textContent!==s.message) $('slotSay').textContent = s.message;
+  $('slotSay').classList.toggle('won',s.phase==='prize' || !!s.result?.payout);
+  const pane = {idle:'slotBet',spin:'slotReels',show:'slotReels',aim:'slotAim',catch:'slotLanes'}[s.phase] || 'slotShow';
+  for (const e of $('slotStage').children) e.classList.toggle('on',e.id===pane);
+  for (const b of $('slotFruits').children) {
+    const on = s.fruits.includes(b.dataset.fruit);
+    b.setAttribute('aria-pressed',on);
+    b.disabled = !on && count>1;
+  }
+  for (const b of $('slotStakes').children) b.setAttribute('aria-pressed',Number(b.dataset.stake)===s.stake);
+  s.reels.forEach((r,i) => {
+    const b = $('slotReels').children[i], locked = s.wild && i===1;
+    b.className = r.symbol ? '' : 'turning';
+    b.firstElementChild.className = 'picture '+(r.symbol || '');
+    b.lastElementChild.textContent = locked ? 'Wild' : r.held ? 'Held' : 'Hold';
+    b.setAttribute('aria-pressed',!!r.held);
+    b.setAttribute('aria-label',(r.symbol || 'turning')+(r.held ? ', held' : ''));
+    b.disabled = !s.choosing || locked;
+  });
+  [...$('slotLanes').querySelectorAll('button')].forEach((b,i) => b.setAttribute('aria-pressed',i===s.lane));
+  drawMain();
+  drawShow();
+  if (aiming) {
+    // Another phone may be aiming. Follow it unless this one is pulling.
+    if (!sling.pulling) Object.assign(sling,{power:s.power,angle:s.angle});
+    $('slingWind').textContent = s.wind ? 'Wind '+(s.wind>0 ? '+' : '−')+Math.abs(s.wind)+' m '+(s.wind>0 ? '→' : '←') : 'No wind';
+    drawSling();
+  } else sling.pulling = false;
+  // Every step has a fixed time. Ask again right after it, and often enough to see the others play.
+  if (s.open) slotTimer = setTimeout(pollSlot,Math.min(busy ? 400 : 1000,(s.left || 1000)+40));
+  $('moneyCredit').textContent = 'Credit: '+francs(s.credit);
+  $('moneyStats').textContent = s.games ? s.games+(s.games===1 ? ' game · ' : ' games · ')+francs(s.played)+' played · '+francs(s.won)+' won' : '';
+}
+async function pollSlot() {
+  if (slotPolling || pending || document.hidden || !connection) {
+    slotTimer = setTimeout(pollSlot,300);
+    return;
+  }
+  slotPolling = true;
+  const before = version;
+  try {
+    const state = await request('slot');
+    if (before===version && connection && slot) updateSlot(state);
+  } catch { slotTimer = setTimeout(pollSlot,1500); }
+  finally {
+    slotPolling = false;
+    if (before!==version && slot?.open) { clearTimeout(slotTimer); slotTimer = setTimeout(pollSlot,100); }
+  }
+}
+async function slotCommand(data,errors={},target='slotMessage') {
+  ++pending;
+  ++version;
+  $(target).textContent = '';
+  try {
+    await request('slot',data,{402:'Not enough money. Add some to play.',409:'The machine is busy or closed. Try again.',
+      500:'Fireplace can’t save the credit. Check the disk and permissions.',503:'The slot machine isn’t available on this fireplace.',...errors});
+    return true;
+  } catch (e) { $(target).textContent = e.message; return false; }
+  finally {
+    --pending;
+    if (slot?.open && !['open','close'].includes(data.action)) { clearTimeout(slotTimer); pollSlot(); }
+    else refresh();
+  }
+}
+// Every paired device shows the same selection. Send only the newest one.
+let choiceBusy = false, choiceChanged = false;
+async function chooseSlot(fruits,stake) {
+  updateSlot({...slot,fruits,stake});
+  choiceChanged = true;
+  if (choiceBusy) return;
+  choiceBusy = true;
+  while (choiceChanged && slot) {
+    choiceChanged = false;
+    await slotCommand({action:'select',fruits:slot.fruits.join(),stake:slot.stake});
+  }
+  choiceBusy = false;
+}
+for (const b of $('slotFruits').children) b.onclick = () => {
+  const name = b.dataset.fruit;
+  chooseSlot(slot.fruits.includes(name) ? slot.fruits.filter(f=>f!==name) : [...slot.fruits,name],slot.stake);
+};
+for (const b of $('slotStakes').children) b.onclick = () => chooseSlot(slot.fruits,Number(b.dataset.stake));
+$('slotOpen').onclick = () => slotCommand({action:'open'},{409:'Close the video first.'});
+$('slotClose').onclick = () => slotCommand({action:'close'});
+// A late tap is part of the game, not an error.
+const late = {409:'Too late!'};
+[...$('slotReels').children].forEach((b,i) => b.onclick = () => {
+  const on = !slot.reels[i].held;
+  updateSlot({...slot,reels:slot.reels.map((r,k)=>k===i ? {...r,held:on} : r)});
+  slotCommand({action:'hold',reel:i,on:Number(on)},late);
+});
+async function sendPushes() {
+  // Collect fast taps, so that a whole room of phones stays light work for the fireplace.
+  if (pushing) return;
+  pushing = true;
+  while (pushes && slotActions[slot?.phase]?.[0]==='push') {
+    const taps = Math.min(20,pushes);
+    pushes -= taps;
+    try { await request('slot',{action:'push',taps},late); } catch { pushes = 0; }
+    await new Promise(done=>setTimeout(done,60));
+  }
+  pushes = 0;
+  pushing = false;
+}
+// React when the finger touches the button, not when it leaves.
+function slotTouch(button,act) {
+  button.onpointerdown = event => { if (event.button===0 && !button.disabled) act(); };
+  button.onclick = event => { if (!event.detail && !button.disabled) act(); }; // Keyboard
+}
+function slotAct() {
+  const action = slotActions[slot?.phase]?.[0];
+  if (action==='push') {
+    ++pushes;
+    navigator.vibrate?.(15);
+    sendPushes();
+  } else if (action==='throw') throwChicken();
+  else if (action) {
+    $('slotMain').disabled = true;
+    slotCommand({action},late);
+  }
+}
+slotTouch($('slotMain'),slotAct);
+// Spinning costs money, so it takes a complete tap.
+const touchMain = $('slotMain').onclick;
+$('slotMain').onclick = event => {
+  if (slot?.phase!=='idle') return touchMain(event);
+  $('slotMain').disabled = true;
+  slotCommand({action:'spin',fruits:slot.fruits.join(),stake:slot.stake});
+};
+let runTo = -1, running = false;
+async function runLane(lane) {
+  updateSlot({...slot,lane});
+  runTo = lane;
+  if (running) return;
+  running = true;
+  while (runTo>=0 && slot?.phase==='catch') {
+    const next = runTo;
+    runTo = -1;
+    try { await request('slot',{action:'move',lane:next},late); } catch {}
+  }
+  running = false;
+}
+[...$('slotLanes').querySelectorAll('button')].forEach((b,i) => slotTouch(b,() => { if (slot?.phase==='catch') runLane(i); }));
+
+// The slingshot. Pull anywhere on the picture: the way back is the way he flies.
+const sling = {power:60,angle:45,pulling:false,sent:0};
+function drawSling() {
+  const a = sling.angle*Math.PI/180, pull = 26+sling.power*1.05, x = 204-Math.cos(a)*pull, y = 108+Math.sin(a)*pull;
+  $('slingBack').setAttribute('d','M218 106L'+x+' '+y);
+  $('slingFront').setAttribute('d','M190 106L'+x+' '+y);
+  $('slingHen').setAttribute('transform','translate('+x+' '+y+') rotate('+-sling.angle+')');
+  const far = 1.1*sling.power;
+  $('slingPath').setAttribute('d','M'+(204+Math.cos(a)*24)+' '+(108-Math.sin(a)*24)+'l'+Math.cos(a)*far+' '+-Math.sin(a)*far);
+  $('slingForce').textContent = sling.power+'% · '+sling.angle+'°';
+}
+let aimBusy = false, aimChanged = false;
+async function sendAim() {
+  aimChanged = true;
+  if (aimBusy) return;
+  aimBusy = true;
+  while (aimChanged && sling.pulling && slot?.phase==='aim') {
+    aimChanged = false;
+    try { await request('slot',{action:'aim',power:sling.power,angle:sling.angle},late); } catch {}
+    await new Promise(done=>setTimeout(done,70));
+  }
+  aimBusy = false;
+}
+function throwChicken() {
+  sling.pulling = false;
+  if (slot?.phase==='aim') slotCommand({action:'throw',power:sling.power,angle:sling.angle},late);
+}
+function pullSling(event) {
+  if (!sling.pulling) return;
+  const dx = sling.x-event.clientX, dy = event.clientY-sling.y, reach = Math.min(150,$('slotSling').clientWidth*.42);
+  sling.power = Math.round(Math.min(1,Math.hypot(dx,dy)/reach)*100);
+  if (sling.power>3) sling.angle = Math.round(Math.min(80,Math.max(10,Math.atan2(dy,dx)*180/Math.PI)));
+  drawSling();
+  sendAim();
+}
+$('slotSling').onpointerdown = event => {
+  if (event.button || slot?.phase!=='aim') return;
+  $('slotSling').setPointerCapture(event.pointerId);
+  Object.assign(sling,{pulling:true,x:event.clientX,y:event.clientY});
+};
+$('slotSling').onpointermove = pullSling;
+$('slotSling').onpointerup = event => {
+  if (!sling.pulling) return;
+  pullSling(event);
+  // A tap without pulling is not a throw.
+  if (sling.power>8) throwChicken();
+  else sling.pulling = false;
+};
+$('slotSling').onpointercancel = () => { sling.pulling = false; };
+$('slotSling').onkeydown = event => {
+  const change = {ArrowUp:['power',2],ArrowDown:['power',-2],ArrowLeft:['angle',1],ArrowRight:['angle',-1]}[event.key];
+  if (event.key==='Enter' || event.key===' ') { event.preventDefault(); if (!event.repeat) throwChicken(); return; }
+  if (!change) return;
+  event.preventDefault();
+  sling.pulling = true;
+  sling[change[0]] = change[0]==='power' ? Math.min(100,Math.max(0,sling.power+change[1])) : Math.min(80,Math.max(10,sling.angle+change[1]));
+  drawSling();
+  sendAim();
+};
+setInterval(() => { if (slot?.open && (slot.phase==='fry' || slot.phase==='overrun')) drawShow(); },100);
+$('openMoney').onclick = () => {
+  $('moneyError').textContent = $('moneyValue').value = '';
+  $('moneyDialog').showModal();
+};
+$('closeMoney').onclick = () => $('moneyDialog').close();
+const addMoney = amount => slotCommand({action:'credit',amount:amount*100},{409:'The machine holds at most CHF 10’000.'},'moneyError');
+for (const b of $('moneyAmounts').children) b.onclick = () => addMoney(Number(b.dataset.money));
+$('moneyForm').onsubmit = async event => {
+  event.preventDefault();
+  if (await addMoney($('moneyValue').valueAsNumber)) $('moneyValue').value = '';
+};
+$('moneyReset').onclick = () => confirmAction('Set the credit to zero?','The credit is removed from the slot machine. The pot stays.','Set to zero',
+  () => slotCommand({action:'reset'},{409:'Wait until the game is over.'},'moneyError'));
 
 async function loadOutput() {
   const id = outputJob;

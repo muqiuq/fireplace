@@ -3,6 +3,7 @@
 #include "library.hpp"
 #include "music.hpp"
 #include "screen.hpp"
+#include "slot.hpp"
 #include "video.hpp"
 #include "video_library.hpp"
 #include "ytdlp.hpp"
@@ -344,10 +345,16 @@ int main(int argc, char**) {
     VideoPlayer::Options decoder;
     decoder.search={dir+"/tools"};
     VideoPlayer video(videos,decoder);
+    std::atomic<int> slotSeconds{1000};
+    SlotMachine::Options gambling;
+    std::atomic<int> slotRandom{1};                 // The light moves to the lemon and the reels show three eggs
+    gambling.random=[&](int n){ return std::min<int>(slotRandom,n-1); };
+    gambling.clock=[&]{ return SlotMachine::Clock::time_point{}+std::chrono::seconds(slotSeconds); };
+    SlotMachine slot(dir+"/media/slot.tsv",gambling);
     auto config=std::filesystem::path(dir)/"config";
     auto launcher=config/"autostart/local.fireplace.app.desktop";
     Autostart startup(config,"/home/pi/My Fireplace/fireplace",18080,true);
-    Remote remote("assets/",18080,1.0f,true,&music,&screen,dir+"/controls",&startup,&library,&ytdlp,&videos,&video);
+    Remote remote("assets/",18080,1.0f,true,&music,&screen,dir+"/controls",&startup,&library,&ytdlp,&videos,&video,&slot);
     httplib::Client client(remote.address());
     httplib::Headers headers={{"X-Fireplace","1"}};
     auto post=[&](std::string path,std::string form="") {
@@ -365,6 +372,7 @@ int main(int argc, char**) {
           get("ytdlp/log?id=0")->status==401 && post("library","action=rescan")->status==401 &&
           post("playlist","action=create&name=x")->status==401 && post("ytdlp","action=code")->status==401 &&
           get("videos")->status==401 && post("video","action=play&id=1")->status==401 && !video.active() &&
+          post("slot","action=open")->status==401 && post("slot","action=credit&amount=1000")->status==401 && !slot.active() &&
           remote.state().pin.empty(),"media authorization");
     auto state=[&] {return client.Get("/api/state",headers);};
     check(client.Get("/")->status==200,"remote page");
@@ -613,6 +621,65 @@ int main(int argc, char**) {
     std::this_thread::sleep_for(50ms);
     check(remote.state().burn.fuel<after.burn.fuel && setting("manual",0)==204 && post("clear")->status==204,
           "the fire continues after the video");
+    auto shows=[&](const char* text){ return list()->body.find(text)!=std::string::npos; };
+    check(client.Get("/slot.png")->status==200 && shows(R"("slot":{"open":0,"phase":"idle","at":0,"left":0,"credit":0)"),"slot machine");
+    check(post("slot","action=spin&fruits=lemon&stake=1")->status==409 && post("slot","action=dance")->status==400 &&
+          post("slot","action=credit&amount=50")->status==400 && post("slot","action=credit&amount=-100")->status==400 &&
+          post("slot","action=credit&amount=100100")->status==400 && post("slot","action=credit")->status==400 &&
+          post("slot","action=credit&amount=1000")->status==204 && shows(R"("credit":1000,)"),"add money");
+    check(post("video","action=play&id="+movieId)->status==204 && post("slot","action=open")->status==409,
+          "no slot machine during a video");
+    check(post("video","action=stop")->status==204 && post("message","text=Hold&effect=smoke&seconds=60")->status==204 &&
+          setting("manual",1)==204,"burning wood");
+    screen.power(false);
+    waitFor([&]{return screen.asleep();},"sleep before the slot machine");
+    check(post("slot","action=open")->status==204 && slot.active(),"open the slot machine");
+    waitFor([&]{return !screen.asleep();},"the slot machine wakes the display");
+    before=remote.state();
+    std::this_thread::sleep_for(50ms);
+    after=remote.state();
+    check(before.burn.fuel==after.burn.fuel && before.smoke.remaining==after.smoke.remaining,"the slot machine holds the fire");
+    check(post("slot","action=select&fruits=cherry&stake=1")->status==400 && post("slot","action=select&fruits=lemon&stake=3")->status==400 &&
+          post("slot","action=select&fruits=lemon,grapes,bell&stake=1")->status==400 &&
+          post("slot","action=spin&fruits=&stake=1")->status==400 && post("slot","action=select&fruits=lemon,bell&stake=2")->status==204 &&
+          shows(R"("stake":2,"volume":60,"fruits":["lemon","bell"])"),"select fruits");
+    auto game=[&](const char* text){ return client.Get("/api/slot",headers)->body.find(text)!=std::string::npos; };
+    check(client.Get("/api/slot")->status==401 && game(R"("phase":"idle")"),"slot status");
+    check(post("slot","action=spin&fruits=lemon,bell&stake=2")->status==204 && game(R"("phase":"spin","at":0,"left":2400,"credit":600,)") &&
+          game(R"("result":null)") && post("slot","action=spin&fruits=lemon&stake=1")->status==409 &&
+          post("slot","action=hold&reel=0&on=1")->status==409,"spin without revealing the result");
+    check(post("slot","action=hold&reel=3&on=1")->status==400 && post("slot","action=hold&reel=1")->status==400 &&
+          post("slot","action=push")->status==400 && post("slot","action=push&taps=21")->status==400 &&
+          post("slot","action=aim&power=101&angle=45")->status==400 && post("slot","action=throw&power=50&angle=5")->status==400 &&
+          post("slot","action=move")->status==400 && post("slot","action=move&lane=4")->status==400 &&
+          post("slot","action=move&lane=3")->status==409 && post("slot","action=push&taps=2")->status==409 && post("slot","action=shoo")->status==409 &&
+          post("slot","action=take")->status==409 && post("slot","action=throw&power=50&angle=45")->status==409,"actions need their game");
+    slotSeconds+=7;
+    check(game(R"("phase":"show")") && game(R"("credit":1200,)") && post("slot","action=reset")->status==409,"win and a party game");
+    slotSeconds+=5;
+    check(game(R"("phase":"push")") && post("slot","action=push&taps=7")->status==204 && game(R"("pressure":70,)"),"push");
+    slotSeconds+=40;
+    // Everything lands on the smallest number, so it is the golden egg: 10 times CHF 4 and the pot.
+    check(game(R"("credit":5208,)") && game(R"("pot":0,)") && game(R"("egg":"golden","payout":4608})"),"the golden egg");
+    slotRandom=3;
+    check(post("slot","action=spin&fruits=lemon&stake=1")->status==204,"spin");
+    slotSeconds+=14;
+    check(game(R"("phase":"fry")") && post("slot","action=take")->status==204 && game(R"("phase":"prize")"),"fry");
+    slotSeconds+=20;
+    slotRandom=2;
+    check(post("slot","action=credit&amount=1000")->status==204 && post("slot","action=spin&fruits=lemon&stake=1")->status==204,"spin for hens");
+    slotSeconds+=16;
+    check(game(R"("phase":"overrun")") && game(R"("eggs":3,"basket":40,)") && game(R"("party":"overrun")") &&
+          post("slot","action=push&taps=3")->status==204 && !game(R"("points":0,)"),"chicken overrun");
+    slotSeconds+=60;
+    check(post("slot","action=reset")->status==204 && post("slot","action=spin&fruits=lemon&stake=1")->status==402,"no money");
+    check(setting("slotVolume",101)==400 && setting("slotVolume",33)==204 && shows(R"("stake":1,"volume":33,)"),"slot volume");
+    check(post("video","action=play&id="+movieId)->status==204 && !slot.active() && post("video","action=stop")->status==204,
+          "a video closes the slot machine");
+    check(post("slot","action=open")->status==204 && post("slot","action=close")->status==204 && !slot.active(),"close");
+    std::this_thread::sleep_for(50ms);
+    check(remote.state().burn.fuel<after.burn.fuel && setting("manual",0)==204 && post("clear")->status==204,
+          "the fire continues after the slot machine");
     check(post("video","action=play&id="+movieId)->status==204 && post("video","action=delete&id="+movieId)->status==204 &&
           !video.active() && post("video","action=delete&id="+movieId)->status==404,"delete the open video");
     check(remote.state().crackle==16 && remote.state().volume==22,"quiet startup");

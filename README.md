@@ -46,6 +46,14 @@ Listen to the coals crackle, put on a song, or hide a message in the flames.
 - **[Watch videos on the fireplace](docs/features.md#videos)** with sound. Download them from a URL with yt-dlp, search
   your library and control playback from your phone. The fire waits and returns when the video ends.
 
+### 🎰 Slot machine
+
+- **[Carmelo’s Chicken Casino](docs/features.md#slot-machine)** plays on the fireplace, with every phone as a control panel.
+  Add play money, hold the reels, and try to **Fry the Chicken**, **Throw the Chicken** or **Lay THE GOLDEN EGG**.
+- **Three hens call their friends.** In the **CHICKEN OVERRUN**, 200 chickens lose their heads during five free spins, and
+  millions of points turn into a few francs. A full egg basket ends in **EGG PANIC**.
+- **Your timing, aim and thumbs count.** Pushing works best when the whole room helps.
+
 ### 💌 Secret messages
 
 - **[Hide a note](docs/features.md#message-effects)** one letter at a time in a flame, spell it out in the embers

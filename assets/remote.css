@@ -358,7 +358,7 @@ select { font:inherit; font-size:14px; color:#ffebd6; background:#191411; border
 .modes { gap:8px }
 #shuffle { border-radius:10px }
 #shuffle[aria-pressed=true] { color:#ffc18a; border-color:#bf875a; background:#3a2518 }
-#openLibrary,#openVideos { color:var(--gold); border-color:#916039; background:#362518 }
+#openLibrary,#openVideos,#openMoney { color:var(--gold); border-color:#916039; background:#362518 }
 #ytdlp { padding:22px 26px }
 #ytdlpVersion { font-variant-numeric:tabular-nums }
 #ytdlp form,#ytdlpInstalled,#ytdlpTask:not(:empty),#tools:not(:empty),#jobs:not(:empty) { margin-top:14px }
@@ -531,3 +531,96 @@ dialog.wide { width:min(760px,96vw) }
   #videos { padding:16px }
   #videosTitle { font-size:25px }
 }
+
+/* Slot machine: the control panel for the game on the fireplace */
+#slot { padding:22px 26px }
+#slotAccount { margin:12px 0 10px; min-height:62px }
+#slotCredit,#moneyCredit { color:var(--gold); font-variant-numeric:tabular-nums }
+#slotCredit { font-size:24px; font-weight:600; margin-left:6px }
+#slotChips { display:flex; flex-direction:column; align-items:flex-end; gap:5px; font-variant-numeric:tabular-nums }
+#slotPot,#slotEggs { white-space:nowrap; padding:3px 11px; border-radius:20px; background:#3a2518; color:#ffd3ad; font-size:14px }
+#slotPanel fieldset { margin-top:16px }
+#slotFruits { display:grid; grid-template-columns:repeat(5,1fr); gap:9px }
+#slotFruits button { height:68px; border:1px solid #473830; border-radius:14px; background:linear-gradient(#110e0b,#291e18) }
+#slotPanel .picture { width:46px; height:46px; pointer-events:none; background:url(/slot.png) 0 0/800% 1200% }
+#slotPanel .lemon { background-position:14.286% 0 }
+#slotPanel .grapes { background-position:28.571% 0 }
+#slotPanel .melon { background-position:42.857% 0 }
+#slotPanel .strawberry { background-position:57.143% 0 }
+#slotPanel .bell { background-position:71.429% 0 }
+#slotPanel .egg { background-position:0 9.091% }
+#slotPanel .pan { background-position:14.286% 9.091% }
+#slotPanel .slingshot { background-position:28.571% 9.091% }
+#slotPanel .corn { background-position:42.857% 9.091% }
+#slotPanel .feather { background-position:57.143% 9.091% }
+#slotPanel .carmelo { background-position:71.429% 9.091% }
+#slotPanel .hen { background-position:0 90.909% }
+#slotPanel .basket { background-position:28.571% 90.909% }
+#slotPanel .fox { background-position:100% 0 }
+#slotStakes { display:grid; grid-template-columns:repeat(3,1fr); gap:9px }
+#slotStakes button { height:46px; border:1px solid #473830; border-radius:12px; background:linear-gradient(#110e0b,#291e18); color:#e3d6cf; font-size:17px }
+#slotFruits [aria-pressed=true],#slotStakes [aria-pressed=true] { border-color:var(--gold); color:var(--gold); box-shadow:inset 0 0 0 1px var(--gold); background:linear-gradient(#1e140d,#4a2d1a) }
+#slot button:disabled { cursor:default }
+#slotSay { display:grid; place-content:center; height:52px; margin-bottom:10px; overflow:hidden; text-align:center; font-size:18px; line-height:1.3; font-weight:600; text-wrap:balance; color:#f3e2d4 }
+#slotSay.won { color:var(--gold) }
+#slotBet fieldset:first-child { margin-top:0 }
+/* Everything that changes shares one cell as high as its tallest part. The big button below never moves. */
+#slotStage { display:grid; align-items:center; height:272px }
+#slotStage>* { grid-area:1/1; min-width:0; visibility:hidden }
+#slotStage>.on { visibility:visible }
+#slotMain { flex-direction:column; gap:0; height:104px; margin-top:16px; border-radius:24px; font-size:25px; touch-action:manipulation; user-select:none; -webkit-user-select:none }
+#slotMain b { font-weight:700 }
+#slotMain small { font-size:15px; font-weight:500 }
+#slotMain small:empty { display:none }
+#slotMain:active:enabled { transform:scale(.97) }
+#slotMain:disabled { opacity:1; background:#2a1e18; color:#cbb7a9; border-color:#473830; font-size:19px }
+#slotLanes { display:grid; grid-template-columns:repeat(4,1fr); gap:9px }
+#slotLanes span { grid-column:1/-1; text-align:center }
+#slotLanes button { height:210px; border:1px solid #473830; border-radius:16px; background:linear-gradient(#110e0b,#291e18); color:#e3d6cf; font-size:40px; font-weight:700; touch-action:manipulation; user-select:none; -webkit-user-select:none }
+#slotLanes [aria-pressed=true] { border-color:var(--gold); color:var(--gold); box-shadow:inset 0 0 0 2px var(--gold); background:linear-gradient(#1e140d,#4a2d1a) }
+#slotShow { display:grid; justify-items:center; gap:10px; text-align:center; font-variant-numeric:tabular-nums }
+#slotShow .picture { width:104px; height:104px }
+#slotShow strong { font-size:46px; line-height:1.1; color:var(--gold) }
+#slotShow :empty:not(i) { display:none }
+#slotShow.danger strong { color:#ff6a45 }
+#slotGauge { position:relative; width:100%; height:46px; overflow:hidden; border:2px solid #d8b27a; border-radius:14px; background:linear-gradient(90deg,#2a1e18 45.4%,#2f8f45 45.4% 81.8%,#a32d22 81.8%) }
+#slotGauge i { position:absolute; inset:0 auto 0 0; border-right:5px solid #fff; background:#fff5; transition:width .15s linear }
+#slotReels { display:grid; grid-template-columns:repeat(3,1fr); gap:10px }
+#slotReels button { display:grid; justify-items:center; align-content:center; gap:10px; height:158px; border:1px solid #473830; border-radius:16px; background:linear-gradient(#110e0b,#291e18); color:#e3d6cf; touch-action:manipulation }
+#slotReels .picture { width:84px; height:84px }
+#slotReels b { font-size:16px; text-transform:uppercase; letter-spacing:.06em }
+#slotReels [aria-pressed=true] { border-color:var(--gold); color:var(--gold); box-shadow:inset 0 0 0 2px var(--gold); background:linear-gradient(#1e140d,#4a2d1a) }
+#slotReels .turning .picture { background-image:linear-gradient(transparent,#cbb7a955 30% 38%,transparent 50%,#cbb7a955 64% 72%,transparent); background-position:0 0; background-size:100% 50%; animation:reel .16s linear infinite }
+#slotReels button:disabled b { visibility:hidden }
+@keyframes reel { to { background-position:0 42px } }
+#slotSling { display:block; width:100%; height:238px; border-radius:18px; background:linear-gradient(#2c335f,#d98a80); touch-action:none; cursor:grab }
+#slotSling .hill { fill:#4f7a35 }
+#slotSling .wood { fill:none; stroke:#8a4f25; stroke-width:11; stroke-linecap:round }
+#slotSling .band { fill:none; stroke:#e04a3a; stroke-width:6; stroke-linecap:round }
+#slotSling .path { fill:none; stroke:#fff; stroke-width:4; stroke-linecap:round; stroke-dasharray:1 11 }
+#slingHen { fill:#ffd21f }
+#slingHen .comb { fill:#df2b2b }
+#slingHen .beak { fill:#f08a1c }
+#slingHen .eye { fill:#fff }
+#slingHen .pupil { fill:#2a2020 }
+#slotAim .row { margin-top:8px; font-size:17px }
+#slingForce { color:var(--gold); font-variant-numeric:tabular-nums }
+#slotClose { width:100%; height:48px; margin-top:16px; font-size:16px }
+#slotPanel .slider label { display:flex; gap:10px; align-items:center }
+#slotPanel .slider .icon { color:var(--gold); width:18px }
+#moneyDialog { width:min(430px,94vw) }
+#moneyCredit { margin:10px 0 18px; font-size:19px }
+#moneyAmounts { display:grid; grid-template-columns:repeat(3,1fr); gap:9px }
+#moneyAmounts button { height:48px; font-size:16px; padding:0 }
+#moneyForm { margin:18px 0 0 }
+#moneyForm .row { gap:9px; margin-top:7px }
+#moneyValue { flex:1; min-width:0; min-height:46px; padding:10px 12px }
+#moneyAdd { width:auto; height:46px; padding:0 24px }
+#moneyStats:not(:empty) { margin-top:18px }
+#moneyStats + .row { margin-top:14px }
+@media(max-width:930px) { #slot { padding-inline:18px } }
+@media(max-width:790px) {
+  #slot { padding:16px }
+  #slotTitle { font-size:25px }
+}
+@media(prefers-reduced-motion:reduce) { #slotReels .turning .picture { animation:none } }

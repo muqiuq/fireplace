@@ -17,6 +17,7 @@ class Library;
 class Ytdlp;
 class VideoLibrary;
 class VideoPlayer;
+class SlotMachine;
 
 struct DisplayState {
     Burn burn;
@@ -43,7 +44,8 @@ public:
            Music* music = nullptr, ScreenPower* screen = nullptr,
            const std::filesystem::path& home = {},const Autostart* autostart = nullptr,
            Library* library = nullptr,Ytdlp* ytdlp = nullptr,
-           VideoLibrary* videos = nullptr,VideoPlayer* video = nullptr);
+           VideoLibrary* videos = nullptr,VideoPlayer* video = nullptr,
+           SlotMachine* slot = nullptr);
     ~Remote();
     DisplayState state();
     void changeHeat(int delta);

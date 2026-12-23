@@ -32,11 +32,12 @@ private:
 
 class Music;
 class VideoPlayer;
+class SlotMachine;
 
 class FireAudio {
 public:
-    // Music waits at its position while a video is open.
-    explicit FireAudio(Music* music=nullptr,VideoPlayer* video=nullptr);
+    // Music waits at its position while a video is open. The slot machine plays over it.
+    explicit FireAudio(Music* music=nullptr,VideoPlayer* video=nullptr,SlotMachine* slot=nullptr);
     ~FireAudio();
     FireAudio(const FireAudio&)=delete;
     FireAudio& operator=(const FireAudio&)=delete;
@@ -50,6 +51,7 @@ private:
     SDL_AudioDeviceID device=0;
     Music* music;
     VideoPlayer* video;
+    SlotMachine* slot;
     Crackle crackle;
     std::atomic<int> activity{0}, volume{0};
     std::atomic<int> quiet{0};

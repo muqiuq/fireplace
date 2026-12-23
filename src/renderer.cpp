@@ -1,13 +1,8 @@
 #include "renderer.hpp"
 #include "hearth.hpp"
+#include "gl.hpp"
 #include "lettering.hpp"
 
-#ifdef __APPLE__
-#define GL_SILENCE_DEPRECATION
-#include <OpenGL/gl3.h>
-#else
-#include <GLES3/gl3.h>
-#endif
 #include <png.h>
 
 #include <cmath>
@@ -139,7 +134,7 @@ void allocate(GLuint handle, int w, int h, const void* pixels, GLint wrap=GL_CLA
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,wrap);
 }
 
-void loadImage(GLuint handle, const std::string& path, int width, int height) {
+void loadImage(GLuint handle, const std::string& path, int width, int height, bool premultiply=false) {
     png_image image{};
     image.version = PNG_IMAGE_VERSION;
     if (!png_image_begin_read_from_file(&image, path.c_str()))
@@ -152,6 +147,9 @@ void loadImage(GLuint handle, const std::string& path, int width, int height) {
     std::vector<unsigned char> pixels(PNG_IMAGE_SIZE(image));
     if (!png_image_finish_read(&image,nullptr,pixels.data(),-width*4,nullptr))
         throw std::runtime_error(path + " - " + image.message);
+    // Transparent edges must not blend with the color behind them.
+    if (premultiply) for (size_t i=0; i<pixels.size(); i+=4)
+        for (int c=0; c<3; ++c) pixels[i+c]=static_cast<unsigned char>(pixels[i+c]*pixels[i+3]/255);
     allocate(handle,width,height,pixels.data());
 }
 
@@ -189,6 +187,11 @@ void makeNoise(GLuint handle) {
     allocate(handle,size,size,pixels.data(),GL_REPEAT);
 }
 } // namespace
+
+unsigned gl::program(const char* vertex,const char* fragment) { return linkProgram(vertex,fragment); }
+void gl::picture(unsigned texture,const std::string& path,int width,int height) {
+    loadImage(texture,path,width,height,true);
+}
 
 Renderer::Renderer(const std::string& assetPath) : assets(assetPath) {
     std::cout << "GPU " << glGetString(GL_RENDERER) << " / " << glGetString(GL_VERSION) << '\n';
@@ -229,6 +232,11 @@ Renderer::~Renderer() {
     glDeleteProgram(labelProgram);
     glDeleteProgram(videoProgram);
     glDeleteTextures(3,planes);
+    glDeleteProgram(slotProgram);
+    glDeleteTextures(1,&slotTexture);
+    glDeleteBuffers(1,&slotBuffer);
+    glDeleteVertexArrays(1,&slotArray);
+    for (auto& [key,text]:texts) glDeleteTextures(1,&text.texture);
     glDeleteTextures(1,&note.texture);
     glDeleteTextures(1,&embers.texture);
     glDeleteTextures(1,&smoke.texture);

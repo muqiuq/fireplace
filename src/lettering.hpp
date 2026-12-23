@@ -16,4 +16,12 @@ struct Beat {
 Beat beat(int count,float elapsed,float remaining);
 std::vector<std::string> splitLetters(const std::string& text);
 std::vector<unsigned char> rasterize(const std::string& text, Effect effect);
+
+// A single line at a fixed font size in pixels, for labels that must line up.
+// The baseline sits at 72% of the height, counted from the top.
+struct Line {
+    int width=0, height=0;
+    std::vector<unsigned char> mask;
+};
+Line line(const std::string& text,int size);
 }

@@ -27,5 +27,7 @@ int main() {
           *std::max_element(mask.begin(),mask.end())>200,"single letter raster");
     auto space=rasterize(" ",Effect::Flames);
     check(*std::max_element(space.begin(),space.end())==0,"word gap");
+    check(line("1’000",40).width>line("1000",40).width,"line of text");
+    check(line("\xe2",40).height==56,"broken text doesn’t crash");
     std::cout<<"Lettering tests passed\n";
 }

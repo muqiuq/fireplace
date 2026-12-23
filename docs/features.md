@@ -4,7 +4,7 @@
 
 - **Fire** · [Controls](#fire-controls) · [Wood and burn time](#wood-and-burn-time) · [Flame colors](#flame-colors) · [HTTP endpoints](#http-endpoints) · [Home Assistant](#home-assistant) · [Keyboard shortcuts](#keyboard-controls)
 - **Audio** · [Fire sounds](#fire-sounds) · [Music](#music) · [Playlists](#playlists) · [yt-dlp downloads](#yt-dlp-downloads)
-- **Video** · [Videos](#videos)
+- **Video and games** · [Videos](#videos) · [Slot machine](#slot-machine)
 - **Messages** · [Effects](#message-effects) · [Timing](#message-timing) · [Queue and privacy](#message-queue)
 - **Remote and display** · [Pairing](#pairing) · [Raspberry Pi startup](#raspberry-pi-startup) · [Raspberry Pi screen](#raspberry-pi-screen) · [Network and privacy](#network-and-privacy)
 
@@ -24,6 +24,7 @@ embers rise from the wood. Changes sync across paired devices. The fire controls
 | Switch the fire off | Black | Held | Held | Held | Silent | Continues |
 | Switch the Pi screen off | Display in standby | Continues burning | Continue burning | Continue | Continues | Continues |
 | Open a [video](#videos) | The video | Held | Held | Held | Silent | Waits, then continues |
+| Open the [slot machine](#slot-machine) | The machine | Held | Held | Held | Silent | Continues |
 
 Screen standby leaves the fire in its current state. To save the remaining wood overnight, switch off the fire too.
 **Show PIN** and **W** still work with the fire off.
@@ -118,7 +119,7 @@ curl "$MESSAGE_URL" --data-urlencode 'text=Welcome home!' \
 
 Status returns HTTP 200 and JSON. Read `power`, `paused` and `manual` as 0 or 1. Check `logs`, `fuel`
 (percent), `woodRemaining` (seconds), `heat`, `chemicals`, `messageCount` and sound settings.
-When available, `music` and `video` include playback state and the current title, and `screen` includes power and
+When available, `music` and `video` include playback state and the current title, `slot` the slot machine's credit and pot in Rappen, its phase and the last result, and `screen` includes power and
 schedule settings. Status omits message text, PINs and access tokens.
 
 Send messages as `application/x-www-form-urlencoded`. The only required field is `text` (1–40 characters).
@@ -202,6 +203,7 @@ sensitive greetings out of shared configurations.
 | **↑** or **↓** | Raise or lower the heat |
 | **Space** | Pause or resume the fire, or the open video |
 | **V** | Close the video and return to the fire |
+| **S** | Open or close the [slot machine](#slot-machine). It has its own keys |
 | **1**–**5** | Throw one scoop of strontium, table salt, boric acid, copper or potassium into the fire |
 | **C** | Clean up the flame colors |
 | **R** | Reload the fragment shader and keep the last working shader if compilation fails |
@@ -351,6 +353,72 @@ hours or when less than 512 MB is left.
 
 The trash button deletes a video from the fireplace computer. Files stay in `~/.fireplace/videos`, and the index is
 `~/.fireplace/videos.tsv`. Fireplace lists only the videos it downloaded itself.
+
+### Slot machine
+
+**Carmelo’s Chicken Casino** is a slot machine with play money, made for a party. It runs on the fireplace screen, and
+every paired phone is a control panel. Carmelo is a chicken. He has opinions, and he always survives.
+
+1. In **Slot machine**, tap **Add money** and choose an amount.
+2. Tap **Play on the fireplace**.
+3. Pick one or two fruits and a stake, then tap **SPIN**. This big button never moves. In the party games it becomes
+   the one to tap, and everything else changes above it.
+4. After about two seconds the reels stop. Tap the ones to **hold** before the others turn once more. A pair is already
+   held for you, and you can change that.
+
+Each fruit costs CHF 1.00 times the stake of 1×, 2× or 5×. A light runs around 20 fields, and each one is equally likely:
+
+| The light stops on | Fields | You get |
+| --- | --- | --- |
+| A fruit you picked | 3 for each fruit | CHF 3.00 times the stake |
+| The cherry | 1 | Your money back |
+| The fox | 1 | Half your money back if you tap **SHOO!** within 2.5 seconds |
+| Carmelo | 2 | He sits on the middle reel in the next game and counts as anything |
+| The rotten egg, or another fruit | The rest | Nothing |
+
+Three equal reels start something bigger. The prizes are multiples of the price you paid for the spin.
+
+| Three | What happens | What you do |
+| --- | --- | --- |
+| Pans | **Fry the Chicken**, over the real fire | The prize grows from 1× to 20×. He never burns below 1.8×, and he smokes for two seconds first: take him out! If he burns, 0.5× is left |
+| Slingshots | **Throw the Chicken** | Pull back on the phone and let go, twice. Mind the wind. The church tower pays 2.6×, the window before it nothing |
+| Eggs | **Lay THE GOLDEN EGG** | Tap **PUSH!** and keep the pressure in the green zone. All phones can help |
+| Hens | **CHICKEN OVERRUN** | Five free spins while 200 chickens lose their heads and lay eggs everywhere. Tap **CLUCK!** for more points. A million points are CHF 1.00 |
+| Corn cobs | Carmelo eats them | You get 1.5× |
+| Feathers | Carmelo has none left | Look away |
+
+**The golden egg** pays 10× and the whole pot. The pot is always visible and grows by 2% of every price. Back at the
+fire, the flames then burn golden for a while if there is wood.
+
+**The egg basket** at the bottom right fills up while you play. Every game adds an egg, and the rotten egg adds three.
+With 40 eggs, after a little under 40 games, **EGG PANIC** starts: your own eggs rain down again, and Carmelo has to
+catch them. Tap **1** to **4** to send him to a lane. Every egg is worth a tenth of the average price you paid while
+collecting. Golden eggs count five times, and a rotten one costs three. The basket survives a restart.
+
+On average the machine pays back about 84% of the money played. Good holding, aiming, pushing and catching raise that to
+about 91%, and careless play lowers it to about 68%. Three equal reels start a party game about every 14 games.
+
+The credit is shared by everyone who is paired, and it survives a restart. If a game is interrupted, its prize or the
+average prize of the party game is added. The machine can hold up to CHF 10’000. The money isn't real: it can't be paid in
+or out. **Add money** also shows the totals and can set the credit to zero.
+
+While the machine is open, the fire waits as it does for a video. Music continues, and gets quieter during a party game.
+**Back to the fire** closes the machine, and so do five minutes without input. Starting a video closes it too. During a
+video, close the video first.
+
+With a keyboard on the fireplace computer:
+
+| Key | In the slot machine |
+| --- | --- |
+| **1**–**5** | Pick or remove lemon, grapes, melon, strawberry or bell |
+| **1**–**3** | While the reels wait: hold or release a reel |
+| **1**–**4** | In the egg panic: run to a lane. **←** and **→** work too |
+| **←** or **→** | Lower or raise the stake, or change the angle of the slingshot |
+| **↑** or **↓** | Change the force of the slingshot |
+| **Space** | Spin, shoo, take him out, throw, push or cluck |
+| **S** | Return to the fire |
+
+The credit, the pot and the egg basket are saved in `~/.fireplace/slot.tsv`.
 
 ## Messages
 

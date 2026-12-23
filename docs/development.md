@@ -147,6 +147,22 @@ pictures as YUV4MPEG, the other sound as 48 kHz samples. The samples taken by th
 without a sound device a steady clock takes over. `Renderer::drawVideo` converts the pictures to RGB in a shader.
 Fireplace links no video decoder. `src/video_library.cpp` keeps the index.
 
+`src/slot.cpp` holds the slot machine's rules, credit and timing. Amounts are in Rappen. A game is a chain of phases with
+fixed lengths, and whoever looks at the machine first works through everything that has happened since. Light and reels are
+drawn when a game starts, and every field and position is equally likely. The price is saved before the light starts.
+Prizes wait in a pending amount until they are shown, and a background thread saves them, so drawing never waits for the
+disk. Phones ask `GET /api/slot` for a short status, which never contains results that aren't on the display yet.
+
+`src/slot_sound.cpp` calculates the sounds and tunes, reads the chickens from `assets/chicken.wav` and mixes timed cues.
+`src/casino.cpp` draws the scenes from `SlotMachine::View` alone. Look at any of them without playing:
+
+```sh
+build/release/fireplace --snapshot throw.png --size 1280x720 --fps 10 --frames 12 --slot flight
+```
+
+`--help` lists the scenes. `tests/test_slot.cpp` plays whole evenings through the machine with four kinds of players and
+checks the payback. Run it after changing any prize or probability.
+
 ## Versioning
 
 `VERSION` supplies the version for the executable, Mac bundle and Linux packages. Increase only its last number once

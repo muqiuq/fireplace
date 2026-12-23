@@ -1,6 +1,26 @@
 # Artwork
 
-The source PNGs were created with the built-in image generation tool. The prompts below are recorded verbatim. The app renders the flames and moving wood at runtime.
+The photographic PNGs and the app icon were created with the built-in image generation tool. The prompts below are recorded verbatim. The app renders the flames and moving wood at runtime.
+
+## `assets/slot.png`
+
+A 2048×3072 sheet for the slot machine, in the order of the enums in `src/slot.hpp` and `src/casino.cpp`: three rows of eight 256-pixel pictures, eight 512-pixel poses of Carmelo, one row of 256-pixel landscape pictures, four more poses for the chicken overrun, and two rows of small pictures for the overrun and the egg basket.
+
+- These small pictures come from [Noto Emoji](https://github.com/googlefonts/noto-emoji) release `v2.042`, resized to 232 pixels, under the Apache License 2.0 in `src/vendor/noto-emoji.LICENSE`: `1f352 1f34b 1f347 1f349 1f353 1f514 1f98a 1f373 1f33d 1fab6 2b50 2728 1f31f 1f4ab 1f389 1f38a`.
+- Carmelo comes from the author's `mi-carmelo` project. His poses, the eggs, the slingshot, the landscape and everything in the last four rows were drawn as SVG for Fireplace in the same style.
+
+## `assets/chicken.wav`
+
+Nine short clips, 24 kHz mono, cut from four recordings by “alys” from May 6, 2008. PDSounds.org published them as public domain, and Wikimedia Commons hosts them with the templates `PD-author` and `PD-pdsounds.org`. The clips were high-pass filtered, faded and brought to the same level. Their positions are in `src/slot_sound.cpp`.
+
+| Clips | Recording on Wikimedia Commons |
+| --- | --- |
+| Three clucks and the long cackle | `Hen announcing shes lain an egg.ogg` |
+| One cluck and the chatter | `Chickens demanding food.ogg` |
+| The panic and the applause | `Hens leaving coop.ogg` |
+| The crow | `Medium rooster crowing.ogg` |
+
+All other sounds and tunes are calculated by the app.
 
 ## `assets/embers.png`
 

@@ -144,4 +144,66 @@ std::vector<unsigned char> rasterize(const std::string& text,Effect effect) {
     }
     return bytes;
 }
+
+Line line(const std::string& text,int size) {
+    Line result;
+    int pad=std::max(1,size/8);
+    result.height=size*7/5;
+    float baseline=result.height*0.72f;
+#ifdef __APPLE__
+    auto font=CTFontCreateWithName(CFSTR("AvenirNext-DemiBold"),size,nullptr);
+    auto string=CFStringCreateWithCString(nullptr,text.c_str(),kCFStringEncodingUTF8);
+    if (!string) string=CFSTR(""); // Not valid UTF-8
+    const void* keys[]={kCTFontAttributeName,kCTForegroundColorFromContextAttributeName};
+    const void* values[]={font,kCFBooleanTrue};
+    auto attrs=CFDictionaryCreate(nullptr,keys,values,2,&kCFTypeDictionaryKeyCallBacks,
+                                  &kCFTypeDictionaryValueCallBacks);
+    auto attributed=CFAttributedStringCreate(nullptr,string,attrs);
+    auto typeset=CTLineCreateWithAttributedString(attributed);
+    result.width=int(std::ceil(CTLineGetTypographicBounds(typeset,nullptr,nullptr,nullptr)))+2*pad;
+    result.mask.resize(size_t(result.width)*result.height);
+    auto space=CGColorSpaceCreateDeviceGray();
+    auto ctx=CGBitmapContextCreate(result.mask.data(),result.width,result.height,8,result.width,space,kCGImageAlphaNone);
+    CGContextSetTextPosition(ctx,pad,result.height-baseline);
+    CGContextSetGrayFillColor(ctx,1,1);
+    CTLineDraw(typeset,ctx);
+    CGContextRelease(ctx);
+    CGColorSpaceRelease(space);
+    CFRelease(typeset);
+    CFRelease(attributed);
+    CFRelease(attrs);
+    CFRelease(string);
+    CFRelease(font);
+#else
+    // Measure with a scratch surface, then draw at the final width.
+    for (int pass=0; pass<2; ++pass) {
+        int w=pass ? result.width : 1, stride=cairo_format_stride_for_width(CAIRO_FORMAT_A8,w);
+        auto surface=cairo_image_surface_create(CAIRO_FORMAT_A8,w,result.height);
+        auto ctx=cairo_create(surface);
+        auto layout=pango_cairo_create_layout(ctx);
+        auto desc=pango_font_description_from_string("DejaVu Sans Bold");
+        pango_font_description_set_absolute_size(desc,size*PANGO_SCALE);
+        pango_layout_set_font_description(layout,desc);
+        pango_layout_set_text(layout,text.c_str(),-1);
+        if (!pass) {
+            PangoRectangle box{};
+            pango_layout_get_pixel_extents(layout,nullptr,&box);
+            result.width=box.width+2*pad;
+        } else {
+            cairo_move_to(ctx,pad,baseline-double(pango_layout_get_baseline(layout))/PANGO_SCALE);
+            cairo_set_source_rgba(ctx,1,1,1,1);
+            pango_cairo_show_layout(ctx,layout);
+            cairo_surface_flush(surface);
+            result.mask.resize(size_t(w)*result.height);
+            auto* pixels=cairo_image_surface_get_data(surface);
+            for (int y=0; y<result.height; ++y) std::copy_n(pixels+y*stride,w,result.mask.data()+y*w);
+        }
+        pango_font_description_free(desc);
+        g_object_unref(layout);
+        cairo_destroy(ctx);
+        cairo_surface_destroy(surface);
+    }
+#endif
+    return result;
+}
 } // namespace lettering

@@ -4,6 +4,7 @@
 #include "music.hpp"
 #include "pairings.hpp"
 #include "screen.hpp"
+#include "slot.hpp"
 #include "text.hpp"
 #include "video.hpp"
 #include "video_library.hpp"
@@ -208,6 +209,7 @@ struct Remote::Impl {
     Ytdlp* ytdlp=nullptr;
     VideoLibrary* videos=nullptr;
     VideoPlayer* video=nullptr;
+    SlotMachine* slot=nullptr;
     Clock::time_point pinUntil{}, blockedUntil{}, last=Clock::now();
     // A separate on-screen code confirms a new yt-dlp source. It never pairs a browser.
     std::string code;
@@ -240,8 +242,8 @@ struct Remote::Impl {
         if (now>=codeUntil) code.clear();
         double dt=std::chrono::duration<double>(now-last).count();
         last=now;
-        // An open video hides the fire. Hold the wood, colors and message timers.
-        if (video && video->active()) return;
+        // A video or the slot machine hides the fire. Hold the wood, colors and message timers.
+        if ((video && video->active()) || (slot && slot->active())) return;
         // Chemicals burn only while the fire does. Message timers continue during a pause.
         bool burning=display.burn.power && !display.paused;
         double active=display.burn.advance(dt,display.heat,display.speed,display.paused);
@@ -390,6 +392,7 @@ struct Remote::Impl {
         }
         if (music) out<<",\"music\":"<<music->status();
         if (video) out<<",\"video\":"<<video->status();
+        if (slot) out<<",\"slot\":"<<slot->status();
         if (ytdlp) out<<",\"ytdlp\":{\"revision\":"<<ytdlp->revision()<<'}';
         if (!viewer) {
             // Keep the original status response free of message text.
@@ -603,6 +606,7 @@ struct Remote::Impl {
             else if (name=="crackle" && v>=0 && v<=100) display.crackle=v;
             else if (name=="musicVolume" && v>=0 && v<=100 && music) music->volume(v);
             else if (name=="videoVolume" && v>=0 && v<=100 && video) video->volume(v);
+            else if (name=="slotVolume" && v>=0 && v<=100 && slot) slot->volume(v);
             else if (name=="volume" && v>=0 && v<=100) display.volume=v;
             else if (name=="power" && v>=0 && v<=1) {
                 firePower(v==1,res);
@@ -680,6 +684,10 @@ struct Remote::Impl {
             movies(req,res,action);
             return;
         }
+        if (req.path=="/api/slot") {
+            gamble(req,res,action);
+            return;
+        }
         if (!library) { res.status=503; return; }
         int id=number(req,"id",1,std::numeric_limits<int>::max());
         if (req.path=="/api/download") {
@@ -729,12 +737,52 @@ struct Remote::Impl {
         int id=number(req,"id",1,std::numeric_limits<int>::max());
         if (action=="play") {
             res.status=video->play(id);
+            if (res.status==204 && slot) slot->close();
             if (res.status==204 && screen && screen->asleep()) screen->power(true);
         } else if (action=="delete") {
             if (id>0 && video->current()==id) video->control("stop");
             res.status=videos->remove(id);
         } else if (action=="pause" || action=="resume" || action=="stop" || action=="seek") {
             res.status=video->control(action,req.get_param_value("value")) ? 204 : video->active() ? 400 : 409;
+        } else res.status=400;
+    }
+
+    void gamble(const Request& req,Response& res,const std::string& action) {
+        if (!slot) { res.status=503; return; }
+        // Phones ask often while a game runs, so this is much smaller than the whole state.
+        if (req.method=="GET") { json(res,slot->status()); return; }
+        if (action=="open") {
+            // A video keeps its place. Close it first.
+            if (video && video->active()) { res.status=409; return; }
+            slot->open();
+            if (screen && screen->asleep()) screen->power(true);
+            res.status=204;
+        } else if (action=="close") {
+            slot->close();
+            res.status=204;
+        } else if (action=="select" || action=="spin") {
+            int picks=SlotMachine::parse(req.get_param_value("fruits"));
+            int stake=number(req,"stake",1,5);
+            if (picks<0 || stake<0) { res.status=400; return; }
+            res.status=action=="spin" ? slot->spin(unsigned(picks),stake) : slot->select(unsigned(picks),stake);
+        } else if (action=="credit") {
+            res.status=slot->credit(number(req,"amount",1,SlotMachine::limit));
+        } else if (action=="reset") {
+            res.status=slot->reset();
+        } else if (action=="hold") {
+            int on=number(req,"on",0,1);
+            res.status=on<0 ? 400 : slot->hold(number(req,"reel",0,2),on==1);
+        } else if (action=="shoo") {
+            res.status=slot->shoo();
+        } else if (action=="take") {
+            res.status=slot->take();
+        } else if (action=="aim" || action=="throw") {
+            int power=number(req,"power",0,100), angle=number(req,"angle",10,80);
+            res.status=action=="aim" ? slot->aim(power,angle) : slot->launch(power,angle);
+        } else if (action=="push") {
+            res.status=slot->push(number(req,"taps",1,20));
+        } else if (action=="move") {
+            res.status=slot->move(number(req,"lane",0,SlotMachine::lanes-1));
         } else res.status=400;
     }
 
@@ -892,14 +940,15 @@ struct Remote::Impl {
         file("/",assets+"index.html","text/html; charset=utf-8");
         file("/remote.css",assets+"remote.css","text/css");
         file("/remote.js",assets+"remote.js","text/javascript");
+        file("/slot.png",assets+"slot.png","image/png");
         file("/preview.png",assets+(std::ifstream(assets+"preview.png")?"":"../docs/")+"preview.png","image/png");
         auto handle=[this](const Request& req,Response& res){api(req,res);};
         server.Get("/api/state",handle);
         server.Get("/api/messages",handle);
         server.Post("/api/(pin|login|logout|settings|message|manage|clear|screen|button|add-log|chemicals)",handle);
         auto media=[this](const Request& req,Response& res){this->media(req,res);};
-        server.Get("/api/(library|download|videos|ytdlp|ytdlp/log)",media);
-        server.Post("/api/(library|playlist|music|video|ytdlp)",media);
+        server.Get("/api/(library|download|videos|slot|ytdlp|ytdlp/log)",media);
+        server.Post("/api/(library|playlist|music|video|slot|ytdlp)",media);
         auto button=[this](const Request& req,Response& res){press(req,res);};
         const char* route="/button/([a-z-]{1,24})/([a-f0-9]{64})(/[^/]{0,12})?";
         server.Get(route,button);
@@ -934,12 +983,14 @@ struct Remote::Impl {
 
 Remote::Remote(const std::string& assets,int port,float heat,bool loopback,Music* music,
                ScreenPower* screen,const std::filesystem::path& home,const Autostart* autostart,
-               Library* library,Ytdlp* ytdlp,VideoLibrary* videos,VideoPlayer* video)
+               Library* library,Ytdlp* ytdlp,VideoLibrary* videos,VideoPlayer* video,
+               SlotMachine* slot)
                : impl(new Impl(home)) {
     impl->library=library;
     impl->ytdlp=ytdlp;
     impl->videos=videos;
     impl->video=video;
+    impl->slot=slot;
     impl->screen=screen;
     impl->autostart=autostart;
     impl->music=music;

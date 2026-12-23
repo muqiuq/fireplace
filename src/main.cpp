@@ -4,6 +4,7 @@
 #include "autostart.hpp"
 #include "music.hpp"
 #include "renderer.hpp"
+#include "slot.hpp"
 #include "screen.hpp"
 #include "video.hpp"
 #include "video_library.hpp"
@@ -16,11 +17,13 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <pwd.h>
 #include <unistd.h>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -44,9 +47,13 @@ struct Options {
     bool loopback = false;
     int frames = 0;
     float heat = 1.0f;
-    std::string output;
+    std::string output, slot;
     std::vector<std::pair<int,int>> chemicals;
 };
+
+constexpr const char* scenes[]={"idle","spin","hold","win","lose","feathers","wild","fox","shoo","show","intro","fry","crisp",
+    "taken","burnt","aim","flight","land","push","pop","hatch","fried","boiled","easter","golden",
+    "smoke","basket","full","hens","overrun","stampede","finale","points","rain","eggs"};
 
 void help() {
     std::cout << R"(Usage: fireplace [options]
@@ -61,12 +68,19 @@ void help() {
   --heat X              Initial fire intensity (0.5-1.4)
   --chemical NAME[:N]   Start with N scoops (1-5) of strontium, sodium, boron,
                         copper or potassium in the fire. Repeat for more
+  --slot SCENE          With --snapshot, start at a scene of the slot machine: idle,
+                        spin, hold, win, lose, feathers, wild, fox, shoo, show, intro,
+                        fry, crisp, taken, burnt, aim, flight, land, push, pop, hatch,
+                        fried, boiled, easter, golden, smoke, basket, full, hens,
+                        overrun, stampede, finale, points, rain or eggs
   --frames N            Exit after N frames and print performance
   --snapshot FILE.png   Render offscreen at window size and save the last frame
   --version             Print the app version and exit
   --help                Show this text
 Keys: W show remote URL, F fullscreen, Space pause, Up/Down heat, 1-5 flame colors,
-      C clean up colors, V close video, R reload shader, Q/Esc quit
+      C clean up colors, V close video, S slot machine, R reload shader, Q/Esc quit
+Slot machine: 1-5 fruits, Left/Right stake, Space spin, 1-3 hold, S close.
+      In its party games, Space acts and the arrows aim
 )";
 }
 
@@ -120,6 +134,10 @@ Options parse(int argc, char** argv) {
             if (kind<0 || !scoops)
                 throw std::runtime_error("Expected --chemical strontium|sodium|boron|copper|potassium[:1-5]");
             o.chemicals.emplace_back(kind,scoops);
+        } else if (key=="--slot") {
+            o.slot = argument();
+            if (std::find(std::begin(scenes),std::end(scenes),o.slot)==std::end(scenes))
+                throw std::runtime_error("Unknown --slot scene. See --help");
         } else if (key=="--version") {
             std::cout << "Fireplace " << FIREPLACE_VERSION << '\n';
             std::exit(0);
@@ -128,6 +146,7 @@ Options parse(int argc, char** argv) {
             std::exit(0);
         } else throw std::runtime_error("Unknown option "+key);
     }
+    if (!o.slot.empty() && o.output.empty()) throw std::runtime_error("--slot needs --snapshot");
     if (!o.output.empty()) {
         o.fullscreen = false;
         if (!o.frames) o.frames = 1;
@@ -179,6 +198,128 @@ std::string assetPath() {
     return path + "../../assets/"; // Running directly from build/debug or build/release.
 }
 
+// A repeatable machine for snapshots. It plays up to a scene, and from there its
+// clock follows the frame number.
+void prepareSlot(std::optional<SlotMachine>& slot,const Options& options,const int& frames) {
+    struct Script {
+        std::deque<int> numbers;
+        double skipped=1000;
+    };
+    auto script=std::make_shared<Script>();
+    SlotMachine::Options demo;
+    demo.random=[script](int n) {
+        if (script->numbers.empty()) return 0;
+        int value=script->numbers.front();
+        script->numbers.pop_front();
+        return value%n;
+    };
+    demo.clock=[script,&frames,fps=options.fps] {
+        return SlotMachine::Clock::time_point{}+std::chrono::duration_cast<SlotMachine::Clock::duration>(
+            std::chrono::duration<double>(script->skipped+double(frames)/fps));
+    };
+    slot.emplace(std::filesystem::path{},demo);
+    auto wait=[&](double seconds) { script->skipped+=seconds+.001; slot->view(); }; // Safely past the change
+    auto spin=[&](int field,int first,int second,int third) {
+        int light=slot->view()->light;
+        script->numbers={(field-light+20)%20,first,second,third,0,6,4};
+        slot->spin(1|16,2);
+    };
+    const auto& scene=options.slot;
+    constexpr int feather=0, egg=1, pan=3, sling=4;
+    slot->credit(100000);
+    slot->credit(23400);
+    slot->open();
+    slot->select(1|16,2);
+    if (scene=="idle") return;
+    if (scene=="spin" || scene=="hold") {
+        spin(1,egg,pan,egg);
+        if (scene=="hold") wait(2.5);
+        return;
+    }
+    if (scene=="win" || scene=="lose" || scene=="feathers" || scene=="wild" || scene=="fox" || scene=="shoo") {
+        bool bare=scene=="feathers";
+        spin(scene=="win" ? 12 : scene=="wild" ? 10 : scene[0]=='f' && !bare ? 15 : scene=="shoo" ? 15 : 13,
+             bare ? feather : egg,bare ? feather : pan,bare ? feather : sling);
+        wait(6.5);
+        if (scene=="shoo") {
+            wait(1.2);
+            slot->shoo();
+        }
+        return;
+    }
+    if (scene=="basket" || scene=="full" || scene=="rain" || scene=="eggs") {
+        // 27 games for a look at the basket, or enough to fill it
+        for (int i=0; i<(scene=="basket" ? 26 : 39); ++i) {
+            spin(13,feather,egg,pan);
+            wait(6.6);
+        }
+        spin(scene=="basket" ? 12 : 13,feather,egg,pan);
+        wait(6.5);
+        if (scene=="basket" || scene=="full") return;
+        wait(1.8);
+        script->numbers.clear();
+        for (int i=0; i<40; ++i) for (int n:{(i*7+i/3)%4,(i*11)%20}) script->numbers.push_back(n);
+        wait(2.8);
+        for (int i=0; i<(scene=="rain" ? 18 : 40); ++i) {
+            auto v=*slot->view();
+            slot->move(v.rain[size_t(i)].kind==SlotMachine::Rain::Rotten && i%4 ? (v.rain[size_t(i)].lane+1)%4 : i%7==5 ? 0 : v.rain[size_t(i)].lane);
+            wait(v.rain[size_t(i)].at-v.at+.02);
+        }
+        if (scene=="eggs") wait(3);
+        return;
+    }
+    if (scene=="hens" || scene=="overrun" || scene=="stampede" || scene=="finale" || scene=="points") {
+        spin(13,2,2,2);
+        wait(6.5);
+        if (scene=="hens") return;
+        script->numbers={0,1,3, 1,1,3, 2,2,2, 0,1,3, 4,4,3};
+        wait(1.8);
+        wait(2.8);
+        if (scene!="overrun") wait(scene=="stampede" ? 17 : scene=="finale" ? 28 : 34);
+        return;
+    }
+    bool fry=scene=="show" || scene=="intro" || scene=="fry" || scene=="crisp" || scene=="taken" || scene=="burnt" || scene=="smoke";
+    bool toss=scene=="aim" || scene=="flight" || scene=="land";
+    int symbol=fry ? pan : toss ? sling : egg;
+    spin(13,symbol,symbol,symbol);
+    wait(6.5);
+    if (scene=="show") return;
+    wait(1.8);
+    if (scene=="intro") return;
+    if (fry) script->numbers={scene=="burnt" || scene=="smoke" ? 300000 : 0};
+    if (toss) script->numbers={22};
+    wait(2.8);
+    if (scene=="crisp") wait(11);
+    if (scene=="burnt" || scene=="smoke") wait(std::log(1.8*std::pow(.300001,-1/2.6))/.15-(scene=="smoke" ? 1.8 : 0));
+    if (scene=="taken") {
+        wait(8.3);
+        slot->take();
+    }
+    if (toss) slot->aim(80,48);
+    if (scene=="flight" || scene=="land") {
+        script->numbers={999999,0};
+        slot->launch(80,48);
+        if (scene=="land") wait(2.4);
+    }
+    if (fry || toss) return;
+    slot->push(8);
+    if (scene=="push") {
+        for (int i=0; i<40; ++i) {
+            wait(.1);
+            while (slot->view()->pressure<.7) slot->push(1);
+        }
+        return;
+    }
+    if (scene=="pop") {
+        wait(3);
+        slot->push(14);
+        return;
+    }
+    script->numbers={scene=="golden" ? 0 : scene=="easter" ? 1000 : scene=="boiled" ? 3000 : 9999};
+    wait(9.5);
+    if (scene!="hatch") wait(3.2);
+}
+
 std::filesystem::path dataDirectory() {
     auto home=std::getenv("HOME");
     if (!home || !*home) {
@@ -212,6 +353,9 @@ void run(Options options) {
     std::optional<VideoLibrary> videos;
     std::optional<VideoPlayer> video;
     std::optional<Ytdlp> ytdlp;
+    std::optional<SlotMachine> slot;
+    int frames = 0;
+    if (!options.slot.empty()) prepareSlot(slot,options,frames);
     if (online) {
         library.emplace(home.empty() ? home : home/"music",home);
         player.emplace(*library);
@@ -226,11 +370,14 @@ void run(Options options) {
             downloads.videoHeight=picture.height;
             downloads.videoFps=picture.fps;
             ytdlp.emplace(home/"yt-dlp",*library,downloads);
+            SlotMachine::Options casino;
+            casino.clucks=assets+"chicken.wav";
+            slot.emplace(home/"slot.tsv",casino);
         }
     }
     Music* music=player ? &*player : nullptr;
     std::optional<FireAudio> audio;
-    if (!snapshot) audio.emplace(music,video ? &*video : nullptr);
+    if (!snapshot) audio.emplace(music,video ? &*video : nullptr,slot ? &*slot : nullptr);
     if (video) video->output(audio && audio->available());
     std::unique_ptr<ScreenPower> screen;
     std::optional<Autostart> autostart;
@@ -247,7 +394,7 @@ void run(Options options) {
 #endif
     Remote remote(assets,snapshot ? 0 : options.port,fire.heat(),options.loopback,music,screen.get(),home,
                   autostart ? &*autostart : nullptr,library ? &*library : nullptr,ytdlp ? &*ytdlp : nullptr,
-                  videos ? &*videos : nullptr,video ? &*video : nullptr);
+                  videos ? &*videos : nullptr,video ? &*video : nullptr,slot ? &*slot : nullptr);
     SDL_Rect windowed{SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,options.width,options.height};
     // A Pi may start fullscreen on a panel smaller than the default window.
     SDL_Rect bounds{};
@@ -292,15 +439,17 @@ void run(Options options) {
     // Half a step of tolerance prevents small presentation jitter from
     // alternating between a stationary frame and a double step at 60 Hz.
     double accumulator = snapshot ? 0.0 : Fire::step * 0.5;
-    int frames = 0;
     for (;;) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             if (event.type==SDL_QUIT) return;
             if (event.type!=SDL_KEYDOWN) continue;
-            if (event.key.repeat && event.key.keysym.sym!=SDLK_UP && event.key.keysym.sym!=SDLK_DOWN)
+            auto key=event.key.keysym.sym;
+            if (event.key.repeat && key!=SDLK_UP && key!=SDLK_DOWN && key!=SDLK_LEFT && key!=SDLK_RIGHT)
                 continue;
-            switch (event.key.keysym.sym) {
+            using Press=SlotMachine::Key;
+            bool playing=slot && slot->active();
+            switch (key) {
             case SDLK_ESCAPE: case SDLK_q: return;
             case SDLK_f: case SDLK_F11: remote.toggleFullscreen(); break;
             case SDLK_w:
@@ -308,13 +457,24 @@ void run(Options options) {
                 addressUntil = Clock::now()+std::chrono::seconds(10);
                 break;
             case SDLK_SPACE:
-                if (!video || !video->control("toggle")) remote.togglePause();
+                if (playing) slot->press(Press::Main);
+                else if (!video || !video->control("toggle")) remote.togglePause();
                 break;
+            case SDLK_s:
+                if (playing) slot->close();
+                else if (slot && !(video && video->active())) {
+                    if (screen && screen->asleep()) screen->power(true);
+                    slot->open();
+                }
+                break;
+            case SDLK_LEFT: if (playing) slot->press(Press::Left); break;
+            case SDLK_RIGHT: if (playing) slot->press(Press::Right); break;
             case SDLK_v: if (video) video->control("stop"); break;
-            case SDLK_UP: remote.changeHeat(10); break;
-            case SDLK_DOWN: remote.changeHeat(-10); break;
+            case SDLK_UP: if (!playing || !slot->press(Press::Up)) remote.changeHeat(10); break;
+            case SDLK_DOWN: if (!playing || !slot->press(Press::Down)) remote.changeHeat(-10); break;
             case SDLK_1: case SDLK_2: case SDLK_3: case SDLK_4: case SDLK_5:
-                remote.addChemical(int(event.key.keysym.sym-SDLK_1));
+                if (playing) slot->digit(int(key-SDLK_1));
+                else remote.addChemical(int(key-SDLK_1));
                 break;
             case SDLK_c: remote.clearChemicals(); break;
             case SDLK_r:
@@ -327,7 +487,8 @@ void run(Options options) {
         syncWindow();
         auto state=remote.state();
         bool watching=video && video->active();
-        if (audio) audio->set(watching ? 0 : state.crackleActivity(),state.volume);
+        auto game=slot && !watching ? slot->view() : std::nullopt;
+        if (audio) audio->set(watching || game ? 0 : state.crackleActivity(),state.volume);
         int width, height;
         SDL_GL_GetDrawableSize(window,&width,&height);
         if ((screen && screen->asleep()) || width<=0 || height<=0 || (SDL_GetWindowFlags(window)&SDL_WINDOW_MINIMIZED)) {
@@ -343,11 +504,21 @@ void run(Options options) {
         if (!state.pin.empty() && state.pin.size()==6) state.pin.insert(3," ");
         // The fire stays on screen until the first picture is ready.
         auto picture=watching ? video->frame() : nullptr;
+        // The chicken fries over the real fire, if there is one.
+        bool frying=game && game->party==SlotMachine::Party::Fry &&
+            (game->phase==SlotMachine::Phase::Fry || game->phase==SlotMachine::Phase::Prize) &&
+            state.burn.power && !state.paused && state.burn.level()>0.05f;
+        if (frying) {
+            state.heat=game->phase==SlotMachine::Phase::Fry ? std::min(140,75+int(game->multiplier*9)) : 70;
+            state.brightness=100;
+            state.flames=state.embers=state.smoke={};
+        }
+        if (!game && slot && slot->celebrate()) remote.addChemical(Chemistry::find("sodium"),5);
         fire.setHeat(state.heat*0.01f);
         fire.setBurn(state.burn);
         fire.setChemistry(state.chemistry);
         fire.setSparks(state.sparks*0.01f*state.burn.level());
-        if (state.burn.power && !state.paused && !picture) {
+        if (state.burn.power && !state.paused && !picture && (!game || frying)) {
             if (snapshot) accumulator += frames ? 1.0/options.fps : 0.0;
             // Avoid catching up an entire debugger stop after continuing.
             else accumulator += std::min(dt,std::max(0.1,1.5/options.fps))*state.speed*0.01;
@@ -357,6 +528,14 @@ void run(Options options) {
             }
         }
         if (picture) renderer.drawVideo(*picture,width,height,state.pin);
+        else if (game) {
+            if (frying) {
+                auto behind=state;
+                behind.pin.clear();
+                renderer.draw(fire,width,height,options.maxWidth,behind);
+            }
+            renderer.drawSlot(*game,width,height,options.maxWidth,state.pin,frying);
+        }
         else renderer.draw(fire,width,height,options.maxWidth,state);
         if (!snapshot) SDL_GL_SwapWindow(window);
         if (++frames == options.frames) {

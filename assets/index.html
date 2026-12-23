@@ -232,6 +232,72 @@
       <button id="clearVideoJobs" class="small" hidden>Clear finished</button>
       <div id="videoMessage" class="error" role="alert"></div>
     </section>
+    <section class="card" id="slot" aria-labelledby="slotTitle" hidden>
+      <div class="row">
+        <h1 id="slotTitle">Slot machine</h1>
+        <button id="openMoney" class="outline">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          Add money
+        </button>
+      </div>
+      <div class="row" id="slotAccount">
+        <div><span class="muted">Credit</span> <strong id="slotCredit"></strong></div>
+        <div id="slotChips"><span id="slotEggs" title="Every game adds an egg. A full basket starts the egg panic."></span><span id="slotPot" title="Lay the golden egg to win the pot"></span></div>
+      </div>
+      <button id="slotOpen" class="primary">Play on the fireplace</button>
+      <div id="slotPanel" hidden>
+        <div id="slotSay" role="status"></div>
+        <div id="slotStage">
+          <div id="slotBet">
+            <fieldset>
+              <legend>Pick one or two fruits</legend>
+              <div id="slotFruits">
+                <button type="button" data-fruit="lemon" aria-pressed="false" aria-label="Lemon" title="Lemon"><i class="picture lemon"></i></button>
+                <button type="button" data-fruit="grapes" aria-pressed="false" aria-label="Grapes" title="Grapes"><i class="picture grapes"></i></button>
+                <button type="button" data-fruit="melon" aria-pressed="false" aria-label="Melon" title="Melon"><i class="picture melon"></i></button>
+                <button type="button" data-fruit="strawberry" aria-pressed="false" aria-label="Strawberry" title="Strawberry"><i class="picture strawberry"></i></button>
+                <button type="button" data-fruit="bell" aria-pressed="false" aria-label="Bell" title="Bell"><i class="picture bell"></i></button>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>Stake</legend>
+              <div id="slotStakes">
+                <button type="button" data-stake="1" aria-pressed="false">1×</button>
+                <button type="button" data-stake="2" aria-pressed="false">2×</button>
+                <button type="button" data-stake="5" aria-pressed="false">5×</button>
+              </div>
+            </fieldset>
+          </div>
+          <div id="slotReels">
+            <button type="button" aria-pressed="false"><i class="picture"></i><b>Hold</b></button>
+            <button type="button" aria-pressed="false"><i class="picture"></i><b>Hold</b></button>
+            <button type="button" aria-pressed="false"><i class="picture"></i><b>Hold</b></button>
+          </div>
+          <div id="slotAim">
+            <svg id="slotSling" viewBox="0 0 320 240" role="application" tabindex="0" aria-label="Slingshot. Drag back and let go, or use the arrow keys and Enter.">
+              <path class="hill" d="M0 214H320V240H0Z"/>
+              <path class="path" id="slingPath"/>
+              <path class="band" id="slingBack"/>
+              <path class="wood" d="M190 104c0 30 14 34 14 52v58M218 104c0 30-14 34-14 52"/>
+              <g id="slingHen"><circle r="21"/><path class="comb" d="M-9-18c-3-12 5-14 8-6 1-11 11-11 10 0 6-4 9 3 3 9Z"/><circle class="eye" cx="8" cy="-5" r="6"/><circle class="pupil" cx="10" cy="-5" r="3"/><path class="beak" d="M18 0l17 5-17 6Z"/></g>
+              <path class="band" id="slingFront"/>
+            </svg>
+            <div class="row"><strong id="slingForce"></strong><span id="slingWind"></span></div>
+          </div>
+          <div id="slotLanes">
+            <span>Run to the falling eggs!</span>
+            <button type="button" aria-label="Lane 1">1</button>
+            <button type="button" aria-label="Lane 2">2</button>
+            <button type="button" aria-label="Lane 3">3</button>
+            <button type="button" aria-label="Lane 4">4</button>
+          </div>
+          <div id="slotShow"><i class="picture"></i><strong></strong><span></span><div id="slotGauge"><i></i></div></div>
+        </div>
+        <button id="slotMain" class="primary"><b></b><small></small></button>
+        <button id="slotClose" class="outline"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12v12H6Z"/></svg>Back to the fire</button>
+      </div>
+      <div id="slotMessage" class="error" role="alert"></div>
+    </section>
     <section class="card" id="ytdlp" aria-labelledby="ytdlpTitle">
       <div class="row">
         <h1 id="ytdlpTitle">yt-dlp downloads</h1>
@@ -551,6 +617,33 @@
     <div id="pickerError" class="error" role="alert"></div>
     <div class="row actionsRow"><button type="button" id="cancelPicker">Cancel</button><button class="primary" id="addToPlaylist">Add</button></div>
   </form>
+</dialog>
+<dialog id="moneyDialog" class="card inside" aria-labelledby="moneyTitle">
+  <div class="row">
+    <h1 id="moneyTitle">Add money</h1>
+    <button class="iconBtn" id="closeMoney" aria-label="Close">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+    </button>
+  </div>
+  <div id="moneyCredit"></div>
+  <div id="moneyAmounts">
+    <button type="button" class="outline" data-money="5">+ CHF 5</button>
+    <button type="button" class="outline" data-money="10">+ CHF 10</button>
+    <button type="button" class="outline" data-money="50">+ CHF 50</button>
+  </div>
+  <form id="moneyForm">
+    <label for="moneyValue">Another amount in francs</label>
+    <div class="row">
+      <input id="moneyValue" type="number" inputmode="numeric" min="1" max="1000" step="1" placeholder="20" required>
+      <button class="primary" id="moneyAdd">Add</button>
+    </div>
+  </form>
+  <div id="moneyError" class="error" role="alert"></div>
+  <div class="muted" id="moneyStats"></div>
+  <div class="row">
+    <span class="muted">Play money only</span>
+    <button id="moneyReset" class="small subtle">Set to zero</button>
+  </div>
 </dialog>
 <dialog id="outputDialog" class="card inside wide" aria-labelledby="outputTitle">
   <div class="row">
