@@ -61,8 +61,8 @@ struct Options {
 constexpr const char* scenes[]={"idle","spin","hold","win","lose","feathers","wild","fox","shoo","show","intro","fry","crisp",
     "taken","burnt","aim","flight","land","push","pop","hatch","fried","boiled","easter","golden",
     "smoke","basket","full","hens","wheel","spins","overrun","stampede","finale","points","rain","eggs",
-    "pair","mark","ready","whack","race","finish","buckets","found","road","crossed","honk",
-    "blackout","ufo","giant","parade","parachute","disco","splats","quake"};
+    "pair","mark","ready","whack","race","finish","buckets","found","road","crossed","honk","tower","timber","choir","sing",
+    "champion","crown","world","papers","blackout","ufo","giant","parade","parachute","disco","splats","quake"};
 
 void help() {
     std::cout << R"(Usage: fireplace [options]
@@ -81,9 +81,10 @@ void help() {
                         spin, hold, win, lose, feathers, wild, fox, shoo, show, intro,
                         fry, crisp, taken, burnt, aim, flight, land, push, pop, hatch,
                         fried, boiled, easter, golden, smoke, basket, full, hens,
-                        overrun, stampede, finale, points, rain, eggs, wheel, spins,
+                        overrun, stampede, champion, crown, world, papers,
+                        finale, points, rain, eggs, wheel, spins,
                         pair, mark, ready, whack, race, finish, buckets, found, road,
-                        crossed, honk, blackout, ufo, giant, parade, parachute,
+                        crossed, honk, tower, timber, choir, sing, blackout, ufo, giant, parade, parachute,
                         disco, splats or quake
   --frames N            Exit after N frames and print performance
   --snapshot FILE.png   Render offscreen at window size and save the last frame
@@ -220,9 +221,15 @@ std::string assetPath() {
     return path + "../../assets/"; // Running directly from build/debug or build/release.
 }
 
+std::vector<std::filesystem::path> winnerSongs(const std::string& assets) {
+    std::vector<std::filesystem::path> songs;
+    for (int i=1; i<=4; ++i) songs.push_back(assets+"king-"+std::to_string(i)+".mp3");
+    return songs;
+}
+
 // A repeatable machine for snapshots. It plays up to a scene, and from there its
 // clock follows the frame number.
-void prepareSlot(std::optional<SlotMachine>& slot,const Options& options,const int& frames) {
+void prepareSlot(std::optional<SlotMachine>& slot,const Options& options,const std::string& assets,const int& frames) {
     struct Script {
         std::deque<int> numbers;
         double skipped=1000;
@@ -239,6 +246,10 @@ void prepareSlot(std::optional<SlotMachine>& slot,const Options& options,const i
         return SlotMachine::Clock::time_point{}+std::chrono::duration_cast<SlotMachine::Clock::duration>(
             std::chrono::duration<double>(script->skipped+double(frames)/fps));
     };
+    // The five acts of the winner's show, and what comes after it
+    constexpr const char* acts[]={"champion","crown","world","papers","finale","points"};
+    auto act=std::find(std::begin(acts),std::end(acts),options.slot);
+    if (act!=std::end(acts)) demo.songs=winnerSongs(assets);
     slot.emplace(std::filesystem::path{},demo);
     auto wait=[&](double seconds) { script->skipped+=seconds+.001; slot->view(); }; // Safely past the change
     auto spin=[&](int field,int first,int second,int third) {
@@ -281,7 +292,17 @@ void prepareSlot(std::optional<SlotMachine>& slot,const Options& options,const i
         wait(6.5);
         return;
     }
-    constexpr const char* quick[]={"mark","ready","whack","race","finish","buckets","found","road","crossed","honk"};
+    if (act!=std::end(acts)) {
+        for (int i=0; i<36; ++i) script->numbers.push_back((i*7+i/3)%20);
+        slot->trigger("winner");
+        double song=slot->view()->song;
+        constexpr double when[]={.05,.2,.43,.62,.82,1};
+        wait(song*when[act-std::begin(acts)]+(scene=="points" ? .8 : 0));
+        if (scene=="finale") slot->push(3);
+        return;
+    }
+    constexpr const char* quick[]={"mark","ready","whack","race","finish","buckets","found","road","crossed","honk",
+                                   "tower","timber","choir","sing"};
     if (std::find(std::begin(quick),std::end(quick),scene)!=std::end(quick)) {
         auto start=[&](int kind) {
             int light=slot->view()->light;
@@ -290,8 +311,8 @@ void prepareSlot(std::optional<SlotMachine>& slot,const Options& options,const i
             wait(6.5);
         };
         bool road=scene=="road" || scene=="crossed" || scene=="honk";
-        start(scene=="race" || scene=="finish" || road ? 1 : scene=="buckets" || scene=="found" ? 2 : 0);
-        if (road) { wait(20); wait(20); start(1); }         // Never the first game
+        bool tower=scene=="tower" || scene=="timber", choir=scene=="choir" || scene=="sing";
+        start(scene=="race" || scene=="finish" ? 1 : scene=="buckets" || scene=="found" ? 2 : road ? 3 : tower ? 4 : choir ? 5 : 0);
         if (scene=="mark") return;
         if (scene=="ready") { wait(1); return; }
         if (scene=="whack") script->numbers={1,1, 0,0, 0,1, 1,1, 2,1, 0,1, 1,0, 1,1, 0,1};
@@ -309,6 +330,22 @@ void prepareSlot(std::optional<SlotMachine>& slot,const Options& options,const i
             wait(5.4);
             auto v=*slot->view();
             for (int i=0; i<4; ++i) if (i==2) slot->move(int(std::lround(v.bucket[size_t(i)])));
+        } else if (tower) {
+            for (int i=0; i<(scene=="tower" ? 4 : 3); ++i) for (int k=0; k<900; ++k) {
+                auto v=*slot->view();
+                double below=v.dropped ? v.tower[size_t(v.dropped-1)].x : 0;
+                if (v.hanging && std::abs(v.swinging-below-(i==2 && scene=="timber" ? .8 : i%2 ? .25 : -.15))<.06) { slot->hop(); break; }
+                wait(.01);
+            }
+            wait(scene=="tower" ? .9 : .55);
+        } else if (choir) {
+            wait(.85);
+            if (scene=="sing") {
+                wait(1.7);
+                for (int lane:{2,0,1}) { slot->move(lane); wait(.3); }
+                wait(3.2);
+                slot->move(2);
+            }
         } else {
             wait(1);
             for (int i=0; i<(scene=="crossed" ? 6 : 3); ++i) { slot->hop(); wait(.3); }
@@ -338,7 +375,7 @@ void prepareSlot(std::optional<SlotMachine>& slot,const Options& options,const i
         if (scene=="eggs") wait(3);
         return;
     }
-    if (scene=="hens" || scene=="wheel" || scene=="spins" || scene=="overrun" || scene=="stampede" || scene=="finale" || scene=="points") {
+    if (scene=="hens" || scene=="wheel" || scene=="spins" || scene=="overrun" || scene=="stampede") {
         spin(13,2,2,2);
         wait(6.5);
         if (scene=="hens") return;
@@ -348,8 +385,7 @@ void prepareSlot(std::optional<SlotMachine>& slot,const Options& options,const i
         wait(2.8);
         if (scene=="wheel" || scene=="spins") { wait(scene=="wheel" ? 6 : 13.9); return; }
         wait(SlotMachine::wheelSeconds);
-        double whole=SlotMachine::overrunSeconds(8);
-        if (scene!="overrun") wait(scene=="stampede" ? 17 : scene=="finale" ? whole-6 : whole);
+        if (scene!="overrun") wait(17);
         return;
     }
     bool fry=scene=="show" || scene=="intro" || scene=="fry" || scene=="crisp" || scene=="taken" || scene=="burnt" || scene=="smoke";
@@ -464,7 +500,7 @@ bool run(Options& options,const std::filesystem::path& program) {
     std::optional<Ytdlp> ytdlp;
     std::optional<SlotMachine> slot;
     int frames = 0;
-    if (!options.slot.empty()) prepareSlot(slot,options,frames);
+    if (!options.slot.empty()) prepareSlot(slot,options,assets,frames);
     if (online) {
         library.emplace(home.empty() ? home : home/"music",home);
         player.emplace(*library);
@@ -481,6 +517,7 @@ bool run(Options& options,const std::filesystem::path& program) {
             ytdlp.emplace(home/"yt-dlp",*library,downloads);
             SlotMachine::Options casino;
             casino.clucks=assets+"chicken.wav";
+            casino.songs=winnerSongs(assets);
             slot.emplace(home/"slot.tsv",casino);
         }
     }

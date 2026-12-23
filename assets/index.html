@@ -247,11 +247,11 @@
         <h1 id="slotTitle">Slot machine</h1>
         <button id="openMoney" class="outline">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-          Add money
+          Add credits
         </button>
       </div>
       <div class="row" id="slotAccount">
-        <div><span class="muted">Credit</span> <strong id="slotCredit"></strong></div>
+        <div><span class="muted">Credits</span> <strong id="slotCredit"></strong></div>
         <div id="slotChips"><span id="slotEggs" title="Every game adds an egg. A full basket starts the egg panic."></span><span id="slotPot" title="Lay the golden egg to win the pot"></span></div>
       </div>
       <button id="slotOpen" class="primary">Play on the fireplace</button>
@@ -306,6 +306,7 @@
         <button id="slotMain" class="primary"><b></b><small></small></button>
         <button id="slotClose" class="outline"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12v12H6Z"/></svg>Back to the fire</button>
       </div>
+      <button id="openDebug" class="small subtle" hidden>Debug: start an event</button>
       <div id="slotMessage" class="error" role="alert"></div>
     </section>
     <section class="card" id="ytdlp" aria-labelledby="ytdlpTitle">
@@ -659,21 +660,21 @@
 </dialog>
 <dialog id="moneyDialog" class="card inside" aria-labelledby="moneyTitle">
   <div class="row">
-    <h1 id="moneyTitle">Add money</h1>
+    <h1 id="moneyTitle">Add credits</h1>
     <button class="iconBtn" id="closeMoney" aria-label="Close">
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
     </button>
   </div>
   <div id="moneyCredit"></div>
   <div id="moneyAmounts">
-    <button type="button" class="outline" data-money="5">+ CHF 5</button>
-    <button type="button" class="outline" data-money="10">+ CHF 10</button>
-    <button type="button" class="outline" data-money="50">+ CHF 50</button>
+    <button type="button" class="outline" data-money="500">+ 500 C</button>
+    <button type="button" class="outline" data-money="1000">+ 1’000 C</button>
+    <button type="button" class="outline" data-money="5000">+ 5’000 C</button>
   </div>
   <form id="moneyForm">
-    <label for="moneyValue">Another amount in francs</label>
+    <label for="moneyValue">Another amount in credits</label>
     <div class="row">
-      <input id="moneyValue" type="number" inputmode="numeric" min="1" max="1000" step="1" placeholder="20" required>
+      <input id="moneyValue" type="number" inputmode="numeric" min="100" max="100000" step="100" placeholder="2000" required>
       <button class="primary" id="moneyAdd">Add</button>
     </div>
   </form>
@@ -683,6 +684,18 @@
     <span class="muted">Play money only</span>
     <button id="moneyReset" class="small subtle">Set to zero</button>
   </div>
+</dialog>
+<dialog id="debugDialog" class="card inside" aria-labelledby="debugTitle">
+  <div class="row">
+    <h1 id="debugTitle">Debug mode</h1>
+    <button class="iconBtn" id="closeDebug" aria-label="Close">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+    </button>
+  </div>
+  <div class="muted">Starts an event right now and ends the game that is running. It costs nothing, pays as usual and stays out of the statistics.</div>
+  <div id="debugError" class="error" role="alert"></div>
+  <div id="debugEvents"></div>
+  <button id="debugStop" class="subtle">Stop what is running</button>
 </dialog>
 <dialog id="outputDialog" class="card inside wide" aria-labelledby="outputTitle">
   <div class="row">

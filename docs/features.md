@@ -75,8 +75,8 @@ Fireplace only simulates these colors. Don’t throw chemicals into a real fire.
 
 1. Pair with Fireplace, then select **HTTP endpoints** below the log count. With an [admin PIN](#admins), only admins
    see this button. The window groups actions by automation, fire, music, screen and slot machine. Each action has its own private token. Existing add-log URLs still work.
-2. Select **Create URL** or **Show URL** for an action. For music volume, choose a whole percentage. For money,
-   choose an amount in francs.
+2. Select **Create URL** or **Show URL** for an action. For music volume, choose a whole percentage. For the slot
+   machine, choose an amount of credits.
 3. Select **Copy URL**. Use **GET** for status and **POST** with form data for messages.
    Other actions accept either **GET** or an empty **POST**. The URL itself grants access to that action.
 
@@ -94,9 +94,9 @@ Fireplace only simulates these colors. Don’t throw chemicals into a real fire.
 | Screen on | `/button/screen-on/<token>` | Wakes all Raspberry Pi displays. |
 | Screen off | `/button/screen-off/<token>` | Puts Raspberry Pi displays in standby. Fire and music continue. |
 | Clean up colors | `/button/chemicals-clear/<token>` | Removes all chemicals. The flames return to their natural color within seconds. |
-| Slot machine, main button | `/button/slot-main/<token>` | Opens the slot machine, then does what the big button on the phone does: spin, shoo, take him out, throw, push, cluck, cheer or hop. |
-| Slot machine, buttons 1 to 4 | `/button/slot-1/<token>` to `/button/slot-4/<token>` | Pick lemon, grapes, melon or strawberry. A third fruit replaces the other two. During a spin, 1 to 3 hold or release a reel. In the games they choose a lane, hole, hen or bucket. At the slingshot, 1 and 2 pull less or more, 3 and 4 aim lower or higher. |
-| Slot machine, add money | `/button/slot-credit/<token>/10` | Adds CHF 10. Replace the last number with 1 to 1000. **This URL needs no admin PIN.** |
+| Slot machine, main button | `/button/slot-main/<token>` | Opens the slot machine, then does what the big button on the phone does: spin, shoo, take him out, throw, push, cluck, cheer, hop or drop. |
+| Slot machine, buttons 1 to 4 | `/button/slot-1/<token>` to `/button/slot-4/<token>` | Pick lemon, grapes, melon or strawberry. A third fruit replaces the other two. During a spin, 1 to 3 hold or release a reel. In the games they choose a lane, hole, hen, bucket or note. At the slingshot, 1 and 2 pull less or more, 3 and 4 aim lower or higher. |
+| Slot machine, add credits | `/button/slot-credit/<token>/1000` | Adds 1’000 C. Replace the last number with 100 to 100000, in steps of 100. **This URL needs no admin PIN.** |
 
 Screen requests return HTTP 202 while the Pi applies the change. The next scheduled switch still takes effect.
 Add log returns HTTP 200 with the effect and log count, such as `{"effect":"log","logs":5}`. Fire, color and
@@ -126,7 +126,7 @@ curl "$MESSAGE_URL" --data-urlencode 'text=Welcome home!' \
 
 Status returns HTTP 200 and JSON. Read `power`, `paused` and `manual` as 0 or 1. Check `logs`, `fuel`
 (percent), `woodRemaining` (seconds), `heat`, `chemicals`, `messageCount` and sound settings.
-When available, `music` and `video` include playback state and the current title, `slot` the slot machine's credit and pot in Rappen, its phase and the last result, and `screen` includes power and
+When available, `music` and `video` include playback state and the current title, `slot` the slot machine's credit and pot in credits, its phase and the last result, and `screen` includes power and
 schedule settings. Status omits message text, PINs and access tokens.
 
 Send messages as `application/x-www-form-urlencoded`. The only required field is `text` (1–40 characters).
@@ -169,7 +169,7 @@ its on and off URLs. Screen controls appear only on Raspberry Pi.
 | `button.fireplace_slot_1` to `button.fireplace_slot_4` | The slot machine's buttons 1 to 4 |
 | `number.fireplace_music_volume` | Music volume from 0 to 100% |
 
-The action `rest_command.fireplace_slot_credit` adds money to the slot machine. Set its `amount` in francs.
+The action `rest_command.fireplace_slot_credit` adds credits to the slot machine. Set its `amount` to 100 to 100000. It is rounded down to a multiple of 100.
 
 The switches and volume control are optimistic. They show the last setting sent by Home Assistant.
 Changes made in Fireplace or by a schedule won’t sync back. Keep the file private because its URLs
@@ -368,30 +368,30 @@ The trash button deletes a video from the fireplace computer. Files stay in `~/.
 
 ### Slot machine
 
-**Carmelo’s Chicken Casino** is a slot machine with play money, made for a party. It runs on the fireplace screen, and
+**Carmelo’s Chicken Casino** is a slot machine with play credits, made for a party. It runs on the fireplace screen, and
 every paired phone is a control panel. Carmelo is a chicken. He has opinions, and he always survives.
 
-1. In **Slot machine**, tap **Add money** and choose an amount. With an [admin PIN](#admins), only admins can do this.
+1. In **Slot machine**, tap **Add credits** and choose an amount. With an [admin PIN](#admins), only admins can do this.
 2. Tap **Play on the fireplace**.
 3. Pick one or two fruits and a stake, then tap **SPIN**. This big button never moves. In the games it becomes
    the one to tap, and everything else changes above it.
 4. After about two seconds the reels stop. Tap the ones to **hold** before the others turn once more. A pair is already
    held for you, and you can change that.
 
-Each fruit costs CHF 1.00 times the stake of 1×, 2× or 5×. A light runs around 20 fields, and each one is equally likely:
+Each fruit costs 100 C (credits) times the stake of 1×, 2× or 5×. A light runs around 20 fields, and each one is equally likely:
 
 | The light stops on | Fields | You get |
 | --- | --- | --- |
-| A fruit you picked | 3 for each fruit | CHF 2.50 times the stake |
-| The cherry | 1 | Your money back |
-| The fox | 1 | Half your money back if you tap **SHOO!** within 2.5 seconds |
+| A fruit you picked | 3 for each fruit | 250 C times the stake |
+| The cherry | 1 | Your credits back |
+| The fox | 1 | Half your credits back if you tap **SHOO!** within 2.5 seconds |
 | Carmelo | 2 | He sits on the middle reel in the next game and counts as anything |
 | The rotten egg, or another fruit | The rest | Nothing |
 
 **Two equal reels** pay a tenth of the price, except for feathers.
 
-**Quick games** wait on the six fields marked with **?**. The marks change with every spin, and about every third game
-stops on one. The games take about ten seconds and pay a little every time:
+**Quick games** wait on the five fields marked with **?**. The marks change with every spin, and about every fourth game
+stops on one. The games take about ten seconds and pay a little every time. The same one comes at most twice in a row:
 
 | Quick game | What you do | You get |
 | --- | --- | --- |
@@ -399,6 +399,8 @@ stops on one. The games take about ten seconds and pay a little every time:
 | **Chicken race** | Bet on one of four hens within four seconds, then **CHEER!** Cheering is loud and changes nothing | 0.8×, 0.3× or 0.1× |
 | **Where is Carmelo?** | Follow his bucket while six pairs change places, then tap its number | 0.5×, or 0.1× for a wrong one |
 | **Cross the road** | Tap **HOP!** for each of five lanes. A car ends the walk, but not Carmelo | 0.1× to 0.8× |
+| **Chicken tower** | Six hens swing on a rope. Tap **DROP!** when one is above the others. If one misses, the tower falls | 0.1× to 0.8× |
+| **Chicken choir** | Four hens sing 3, 4 and then 5 notes. Tap **1** to **4** to sing them back. A wrong note ends the concert | 0.1×, 0.2×, 0.3× or 0.6× |
 
 **Surprises** interrupt every other spin: a power cut, a UFO, a disco, flying eggs or Carmelo’s mother. They never change
 a result, and the reels stay readable while you choose what to hold.
@@ -410,12 +412,16 @@ Three equal reels start something bigger. The prizes are multiples of the price 
 | Pans | **Fry the Chicken**, over the real fire | The prize grows from 1× to 20×. He never burns below 1.8×, and he smokes for two seconds first: take him out! If he burns, 0.5× is left |
 | Slingshots | **Throw the Chicken** | Pull back on the phone and let go, twice. Mind the wind. The church tower pays 2×, the window before it nothing |
 | Eggs | **Lay THE GOLDEN EGG** | Tap **PUSH!** and keep the pressure in the green zone. All phones can help |
-| Hens | **CHICKEN OVERRUN** | A wheel decides how many free spins you get, from 3 to 12. Then they run while 100 chickens lose their heads and lay eggs everywhere. Tap **CLUCK!** for more points. A million points are CHF 1.00 |
+| Hens | **CHICKEN OVERRUN** | A wheel decides how many free spins you get, from 3 to 12. Then they run while 100 chickens lose their heads and lay eggs everywhere. Tap **CLUCK!** for more points. A million points are 100 C |
 | Corn cobs | Carmelo eats them | You get 1.5× |
 | Feathers | Carmelo has none left | Look away |
 
 **The wheel of free spins** has one field for each number from 3 to 12, and all are equally likely. It waits three
 seconds, turns for ten and stops at the pointer. The more free spins there are, the faster they follow each other.
+
+**After the overrun, you are the Chicken King Champion Queen.** One of four songs plays, never the same one twice in a row,
+and for about 20 seconds you are the biggest winner of all time: a coronation, the top of the world, the front page and
+fireworks. Every tap on **CHEER!** launches a rocket. The credits you won appear when the song is over.
 
 **The golden egg** pays 10× and the whole pot. The pot is always visible and grows by 2% of every price. Back at the
 fire, the flames then burn golden for a while if there is wood.
@@ -425,15 +431,20 @@ With 40 eggs, after a little under 40 games, **EGG PANIC** starts: your own eggs
 catch them. Tap **1** to **4** to send him to a lane. Two eggs are worth a tenth of the average price you paid while
 collecting. Golden eggs count five times, and a rotten one costs three. The basket survives a restart.
 
-On average the machine pays back about 85% of the money played. Perfect play raises that to about 92%, and careless play
-lowers it to about 68%. Almost 80% of all games pay something, mostly a little. Three equal reels start a party game about
+On average the machine pays back about 85% of the credits played. Perfect play raises that to about 91%, and careless play
+lowers it to about 67%. Almost 80% of all games pay something, mostly a little. Three equal reels start a party game about
 every 13 games.
 
 The credit is shared by everyone who is paired, and it survives a restart. If a game is interrupted, its prize or the
-average prize of the quick or party game is added. The machine can hold up to CHF 10’000. The money isn't real: it can't be paid in
-or out. **Add money** also shows the totals and can set the credit to zero.
+average prize of the quick or party game is added. The machine can hold up to 1’000’000 C. The credits aren't money: they can't be paid in
+or out. **Add credits** also shows the totals and can set the credit to zero.
 
-While the machine is open, the fire waits as it does for a video. Music continues, and gets quieter during a game.
+**Debug mode** is for trying things out. When an [admin PIN](#admins) is on and you are logged in as an admin, **Debug: start an
+event** appears below the machine. It starts any quick game, party game or surprise right away, the winner's show and the
+golden egg too, and ends the game that is running. These games cost nothing and pay as usual, but they don't count in the
+totals, add no eggs and leave the pot alone. Without an admin PIN there is no debug mode.
+
+While the machine is open, the fire waits as it does for a video. Music continues, gets quieter during a game and is silent during the winner's song.
 **Back to the fire** closes the machine, and so do five minutes without input. Starting a video closes it too. During a
 video, close the video first.
 
@@ -443,10 +454,10 @@ With a keyboard on the fireplace computer:
 | --- | --- |
 | **1**–**5** | Pick or remove lemon, grapes, melon, strawberry or bell |
 | **1**–**3** | While the reels wait: hold or release a reel |
-| **1**–**4** | At the slingshot: less or more force, lower or higher. In the egg panic and the quick games: run to a lane, hit, bet or lift a bucket. **←** and **→** also run and bet |
+| **1**–**4** | At the slingshot: less or more force, lower or higher. In the egg panic and the quick games: run to a lane, hit, bet, lift a bucket or sing. **←** and **→** also run and bet |
 | **←** or **→** | Lower or raise the stake, or change the angle of the slingshot |
 | **↑** or **↓** | Change the force of the slingshot |
-| **Space** | Spin, shoo, take him out, throw, push, cluck, cheer or hop |
+| **Space** | Spin, shoo, take him out, throw, push, cluck, cheer, hop or drop |
 | **S** | Return to the fire |
 
 The credit, the pot and the egg basket are saved in `~/.fireplace/slot.tsv`.
@@ -522,12 +533,13 @@ Without an admin PIN, everybody who is paired can do everything. For a party, yo
 
 From then on, only admins can
 
-- add money to the slot machine or set its credit to zero,
+- add credits to the slot machine or set them to zero,
+- use the [debug mode](#slot-machine) of the slot machine,
 - delete music,
 - see **HTTP endpoints** and change the PIN there.
 
 Everything else stays open to all paired devices. The URLs you have created keep working without a PIN, including the
-one that adds money.
+one that adds credits.
 
 An admin stays logged in until **Log out as admin** or **Sign out**, also after a restart of the browser or Fireplace.
 Changing the PIN logs out all other admins. After five wrong PINs, nobody can log in as admin for 30 seconds.

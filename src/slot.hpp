@@ -7,21 +7,23 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 // Carmelo's Chicken Casino: a slot machine with play money. A light runs around
 // a ring of 20 fields while three reels turn. Three of a kind start a party
-// game. Amounts are in Rappen. All chances are drawn when a game starts or when
+// game. Amounts are in credits, "C". All chances are drawn when a game starts or when
 // the player acts, and every field and reel position is equally likely.
 class SlotMachine {
 public:
     using Clock=std::chrono::steady_clock;
     // The first pictures in assets/slot.png. Lemon to Bell can be picked.
     enum Symbol { Cherry, Lemon, Grapes, Melon, Strawberry, Bell, Rotten, Fox, Egg, Pan, Sling, Corn, Feather, Carmelo, Hen=64 };
-    enum class Phase { Idle, Spin, Fox, Show, Intro, Fry, Aim, Flight, Push, Hatch, Wheel, Overrun, Catch,
-                       Ready, Whack, Race, Buckets, Road, Treat, Prize };
+    enum class Phase { Idle, Spin, Fox, Show, Intro, Fry, Aim, Flight, Push, Hatch, Wheel, Overrun, Winner, Catch,
+                       Ready, Whack, Race, Buckets, Road, Tower, Choir, Treat, Prize };
     enum class Party { None, Fry, Throw, Egg, Overrun, Basket };
     // Quick games for small prizes. They start on the ring's marked fields.
-    enum class Mini { None, Whack, Race, Buckets, Road };
+    enum class Mini { None, Whack, Race, Buckets, Road, Tower, Choir };
+    static constexpr int minis=6;
     // Nonsense during a spin. It never changes a result.
     enum class Surprise { None, Blackout, Ufo, Giant, Parade, Parachute, Disco, Eggs, Quake };
     enum Zone { Puddle, Hay, Dung, Scarecrow, Henhouse, Window, Church, Beyond };
@@ -37,11 +39,11 @@ public:
     static constexpr double firstStop[]={1.4,1.9,2.4}, secondStop[]={5.5,5.8,6.1};
     static constexpr double foxSeconds=2.5, showSeconds=1.8, introSeconds=2.8, frySeconds=20, aimSeconds=15;
     static constexpr double airSeconds=2.4, flightSeconds=4.6, warmupSeconds=1.5, pushSeconds=9.5, hatchSeconds=3.2;
-    static constexpr double prizeSeconds=4.5, goldenSeconds=10, countSeconds=9;
+    static constexpr double prizeSeconds=4.5, goldenSeconds=10;
     static constexpr double smokeSeconds=2;         // He smokes this long before he burns
-    // The chicken overrun: free spins in a stampede. A million points are CHF 1.
+    // The chicken overrun: free spins in a stampede. A million points are 100 credits.
     // First a wheel with one field for each number of spins decides how many.
-    static constexpr int leastSpins=3, mostSpins=12, wheelFields=mostSpins-leastSpins+1, pointsPerRappen=10000;
+    static constexpr int leastSpins=3, mostSpins=12, wheelFields=mostSpins-leastSpins+1, pointsPerCredit=10000;
     static constexpr std::array<int,wheelFields> wheel{3,9,5,11,4,8,12,6,10,7};  // As they pass the pointer
     static constexpr double wheelFrom=3, wheelStop=wheelFrom+10, wheelSeconds=wheelStop+2.2;
     static constexpr double freeFrom=3.5, freeStop[]={1.6,2.3,3.1};
@@ -49,11 +51,16 @@ public:
     static constexpr double freePace(int spins) { return spins>5 ? 1-.04*(spins-5) : 1; }
     static constexpr double freeEvery(int spins) { return 5.2*freePace(spins); }
     static constexpr double overrunSeconds(int spins) { return freeFrom+spins*freeEvery(spins)+4.5; }
+    // After it, the player is the biggest winner of all time for as long as a song plays.
+    // The credits only appear when it is over.
+    static constexpr double silentSeconds=20;       // Without a song
+    static constexpr int cheers=12;                 // The latest ones are on the display
     // Every game puts an egg into the basket. When it is full, all of them rain down.
     static constexpr int basketSize=40, lanes=4;
     static constexpr double catchSeconds=36;
     // The quick games
-    static constexpr int marked=6;                  // Fields that start one, out of 20
+    static constexpr int marked=5;                  // Fields that start one, out of 20
+    static constexpr int quickOf25=6;               // The light stops on one in 6 of 25 games
     static constexpr double readySeconds=3.4, titleFrom=1, treatSeconds=2.8;
     static constexpr int popups=9;
     static constexpr double whackSeconds=8.4;
@@ -62,6 +69,13 @@ public:
     static constexpr double shuffleFrom=1.8, bucketsOpen=5.3, bucketsSeconds=10.3;
     static constexpr int roads=5;
     static constexpr double roadPeriod[]={2.6,2.2,2.9,2.1,2}, roadDanger=.34, roadSeconds=14;
+    // The tower. Hens swing from side to side, and all distances are in hens.
+    static constexpr int towerHens=6;
+    static constexpr double towerSeconds=17, dropSeconds=.35, nextHen=.55, towerReach=1.55, towerLean=.5, hayWidth=1;
+    // The choir sings 3, 4 and 5 notes of one melody, and the player repeats them.
+    static constexpr int verses=3, firstNotes=3, notes=firstNotes+verses-1;
+    static constexpr double choirLead=.8, noteEvery=.52, noteSeconds=.4;
+    static constexpr double answerSeconds(int n) { return 1.8+.9*n; }
     // The zone's distance in metres and its prize in tenths of the price.
     struct Landing { double until; int tenths; };
     static constexpr Landing zones[]={{30,0},{50,3},{68,5},{80,8},{90,13},{96,0},{104,20},{1e9,0}};
@@ -71,6 +85,7 @@ public:
         std::function<int(int)> random;             // 0 to n-1. Empty uses the operating system
         std::function<Clock::time_point()> clock;   // Empty uses the steady clock
         std::filesystem::path clucks;               // chicken.wav. Without it, the chicken is silent
+        std::vector<std::filesystem::path> songs;   // For the winner of a chicken overrun
     };
     struct Reel {
         double position=0;                          // On the strip. Whole numbers are stops
@@ -91,6 +106,10 @@ public:
         int lane=0;
         bool fox=true;                              // Or Carmelo
         double hit=-1;                              // When he was hit, or -1
+    };
+    struct Perch {                                  // One of the tower
+        double at=0, x=0;                           // When she was let go, and where
+        bool good=true;                             // She lands on the others
     };
     struct View {
         Phase phase=Phase::Idle;
@@ -123,6 +142,14 @@ public:
         double hopped=0;                            // Seconds since the last hop
         std::array<double,roads> cars{};            // Seconds since the last car in each lane passed
         bool flat=false;
+        std::array<Perch,towerHens> tower{};
+        int dropped=0, stacked=0;                   // Hens that were let go, and those that stand
+        bool hanging=false;                         // One is waiting to be dropped, at `swinging`
+        double swinging=0;
+        int verse=0, sung=0;                        // The choir: verses done, and right notes in this one
+        int singer=-1;                              // The hen that sings right now
+        double note=0;                              // Seconds since she started
+        bool wrong=false;
         int treatTenths=0, treat=0;                 // Its prize
         // The party game
         Party party=Party::None;
@@ -138,6 +165,10 @@ public:
         int spins=0;                                // Free spins, once the wheel has stopped
         int freeSpin=-1;                            // The current one, from 0
         long long points=0, gain=0;                 // The gain once the free spin has stopped
+        double song=0;                              // Seconds that the winner's song takes
+        float beat=0;                               // Its drums, from 0 to 1
+        std::array<double,cheers> cheered{};        // Seconds since the latest cheers, or -1
+        int cheer=0;                                // All of them
         std::array<Drop,basketSize> rain{};
         int lane=0, laneBefore=0;                   // Where the basket stands and where it came from
         double laneSince=0;
@@ -178,9 +209,12 @@ public:
     int take();
     int aim(int power,int angle);
     int launch(int power,int angle);
-    int push(int taps);                             // Also clucks along in the overrun
-    int move(int lane);                             // Run, hit, bet on a hen or lift a bucket
-    int hop();
+    int push(int taps);                             // Also clucks along in the overrun and cheers
+    int move(int lane);                             // Run, hit, bet on a hen, lift a bucket or sing
+    int hop();                                      // Also lets a hen go
+    // For trying things out: starts an event, or "stop". It opens the machine and ends what is
+    // running. These games cost nothing, pay as usual and stay out of the statistics.
+    int trigger(const std::string& event);
     // The keyboard. Digits pick fruits, hold reels, choose or aim. Main does what the phase asks for.
     enum class Key { Main, Left, Right, Up, Down };
     int digit(int index);
@@ -196,12 +230,14 @@ public:
     // "lemon,bell" as a bit mask, or -1.
     static int parse(const std::string& names);
     static const char* name(int symbol);
-    static std::string francs(int rappen);
+    static std::string credits(int amount);         // 1’250 C
     static std::string grouped(long long number);   // 1’234’567
     // When the light reaches a step, and how many steps it has taken by then.
     static double stepTime(int step,int steps);
     static double stepsAt(double seconds,int steps);
     static int zoneAt(double metres);
+    // The five acts of the winner's show, by the part of the song that has passed.
+    static int winnerAct(double part);
 
 private:
     struct Impl;

@@ -20,6 +20,11 @@ Nine short clips, 24 kHz mono, cut from four recordings by “alys” from May 6
 | The panic and the applause | `Hens leaving coop.ogg` |
 | The crow | `Medium rooster crowing.ogg` |
 
+## `assets/king-1.mp3` to `king-4.mp3`
+
+Four songs of about 20 seconds for the winner of a chicken overrun: two versions each of “Long Live the King” and “The Chicken
+King”. The author provided them. They were made with the AI Music Generator of aimusic.so. The files are unchanged.
+
 All other sounds and tunes are calculated by the app.
 
 ## `assets/embers.png`

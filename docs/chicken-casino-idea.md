@@ -9,6 +9,10 @@ perfect, 84.9% typical and 68.8% careless.
 In 1.1.23: a wheel decides on 3 to 12 free spins in the chicken overrun, with half as many chickens. Each free spin pays
 about a third less, and the measured payback is 91.9% perfect, 84.5% typical and 68.4% careless.
 
+In 1.1.24: credits ("C") instead of francs, 100 for each franc. Two more quick games, the chicken tower and the chicken
+choir, but 20% fewer quick games overall and never the same one three times in a row. The overrun ends with a coronation to
+one of four songs instead of a joke about the prize. Admins have a debug mode.
+
 Still open: party mode, your own recorded shouts, and the bandage, wool jumper, costumes, hen visits and
 "union" sign from section 5. What differed from the idea in 1.1.20:
 

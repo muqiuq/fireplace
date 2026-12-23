@@ -586,6 +586,8 @@ dialog.wide { width:min(760px,96vw) }
 #slotPanel .hen { background-position:0 90.909% }
 #slotPanel .basket { background-position:28.571% 90.909% }
 #slotPanel .fox { background-position:100% 0 }
+#slotPanel .note { background-position:100% 90.909% }
+#slotPanel .crown { background-position:28.571% 100% }
 #slotStakes { display:grid; grid-template-columns:repeat(3,1fr); gap:9px }
 #slotStakes button { height:46px; border:1px solid #473830; border-radius:12px; background:linear-gradient(#110e0b,#291e18); color:#e3d6cf; font-size:17px }
 #slotFruits [aria-pressed=true],#slotStakes [aria-pressed=true] { border-color:var(--gold); color:var(--gold); box-shadow:inset 0 0 0 1px var(--gold); background:linear-gradient(#1e140d,#4a2d1a) }
@@ -643,6 +645,11 @@ dialog.wide { width:min(760px,96vw) }
 #moneyCredit { margin:10px 0 18px; font-size:19px }
 #moneyAmounts { display:grid; grid-template-columns:repeat(3,1fr); gap:9px }
 #moneyAmounts button { height:48px; font-size:16px; padding:0 }
+#openDebug { width:100%; margin-top:14px }
+#debugEvents fieldset { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:16px }
+#debugEvents button { min-height:46px; padding:6px 8px; font-size:15px; line-height:1.2 }
+#debugStop { width:100%; margin-top:18px }
+#debugDialog.busy button { pointer-events:none }
 #moneyForm { margin:18px 0 0 }
 #moneyForm .row { gap:9px; margin-top:7px }
 #moneyValue { flex:1; min-width:0; min-height:46px; padding:10px 12px }

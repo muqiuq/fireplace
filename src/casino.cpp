@@ -140,13 +140,15 @@ const char* remark(const Slot::View& v) {
         if (v.party==Party::Fry) return v.burned ? "It’s called\na tan." : "I saw a light.\nIt was yellow.";
         if (v.party==Party::Throw) return "Never again.\nNEVER again.";
         if (v.party==Party::Egg) return "You didn’t\nsee anything.";
-        if (v.party==Party::Overrun) return "My ears.\nMY EARS.";
+        if (v.party==Party::Overrun) return nullptr;
         if (v.party==Party::Basket) return "I have yolk\neverywhere.";
         if (v.three==Slot::Feather) return "DON’T LOOK!";
         if (v.three==Slot::Corn) return "Mine!\nALL MINE!";
         if (v.mini==Mini::Whack) return v.treatTenths>=3 ? "I never liked\nthat guy." : "We don’t even\nlook alike!";
         if (v.mini==Mini::Race) return v.treatTenths>1 ? "That was\nmy aunt!" : "She was thinking\nabout corn.";
         if (v.mini==Mini::Buckets) return v.treatTenths>1 ? "How did\nyou know?" : "It smells of\nfeet in there.";
+        if (v.mini==Mini::Tower) return v.treatTenths>2 ? "Mom always said\nI’d go high." : "I was at the\nbottom. Ouch.";
+        if (v.mini==Mini::Choir) return v.treatTenths>2 ? "I cried.\nA little." : "The neighbours\ncalled.";
         if (v.mini==Mini::Road) return v.treatTenths>5 ? "And why did I?\nNobody knows." : "I saw a\nbumper sticker.";
         if (v.won) {
             constexpr const char* lines[]={"Winner, winner…\nwait. NO.","We’re rich!\nWell, you are.","I helped.","Buy me\nsome corn."};
@@ -366,7 +368,7 @@ struct Renderer::SlotScene {
     void prize(float y) {
         float size=pop(at-.15f);
         if (size<=0) return;
-        auto amount=Slot::francs(v.prize);
+        auto amount=Slot::credits(v.prize);
         p.glow(W/2,y,H*.5f,H*.06f,H*.16f,{.05f,.02f,.05f,.75f});
         p.bold(tenths(v.tenths)+(v.potWon ? " + THE POT" : ""),W/2,y-H*.105f,H*.06f,0,cream,W*.9f);
         p.bold(amount,W/2,y,H*.15f,0,yellow,W*.94f,size);
@@ -392,6 +394,14 @@ struct Renderer::SlotScene {
     void race();
     void buckets();
     void road();
+    void tower();
+    void choir();
+    void treasure(const std::string& words,float x,float y,float size,float zoom=1,float room=1e6f,float angle=0);
+    void rocket(float x,float y,float age,int seed);
+    void monarch(float x,float y,float size,float drop,float zoom);
+    void audience(float top,float joy);
+    void winner();
+    void worth();
 };
 
 void Renderer::SlotScene::board() {
@@ -479,7 +489,7 @@ void Renderer::SlotScene::board() {
     p.art(Nest,bx-stage*.27f,potY+stage*.03f,stage*.21f);
     p.art(GoldenEgg,bx-stage*.27f,potY-stage*.035f,stage*.125f,.08f*std::sin(time*2));
     p.text("THE POT",bx-stage*.13f,potY-stage*.045f,stage*.055f,-1,muted);
-    p.text(Slot::francs(v.pot),bx-stage*.13f,potY+stage*.03f,stage*.09f,-1,yellow,stage*.6f);
+    p.text(Slot::credits(v.pot),bx-stage*.13f,potY+stage*.03f,stage*.09f,-1,yellow,stage*.6f);
 
     float reelW=stage*.285f, reelH=stage*.44f, reelY=by-stage*.02f, pitch=stage*.25f;
     bool triple=v.landed && v.three>=0 && v.party!=Party::Basket;
@@ -516,7 +526,7 @@ void Renderer::SlotScene::board() {
         constexpr const char* hints[]={"3 equal = party game","2 equal pay a little","? = quick game"};
         bool soon=v.phase==Phase::Show || v.phase==Phase::Ready;
         const char* text=v.phase==Phase::Ready ? "QUICK GAME!" : soon ? "GAME TIME!" : v.wild ? "Carmelo counts as anything" : hints[int(v.time/4)%3];
-        if (paired) p.bold("A PAIR!  +"+Slot::francs(v.reelWin),bx,y,stage*.075f,0,yellow,stage*.9f,pop(at-.15f));
+        if (paired) p.bold("A PAIR!  +"+Slot::credits(v.reelWin),bx,y,stage*.075f,0,yellow,stage*.9f,pop(at-.15f));
         else p.text(text,bx,y,stage*(soon ? .075f : .06f),0,soon ? yellow : muted,stage*.9f);
     } else if (v.choosing) {
         float part=float((Slot::holdUntil-v.elapsed)/(Slot::holdUntil-Slot::holdFrom));
@@ -539,7 +549,7 @@ void Renderer::SlotScene::board() {
     int from=tall ? -1 : 0, to=tall ? 1 : 0;
     float room=tall ? W*.43f : column*.86f, y=tall ? H*.035f : H*.1f;
     p.text("CREDIT",left,y,unit*.034f,from,muted,room);
-    p.text(Slot::francs(v.credit),left,y+unit*.075f,unit*.072f,from,gold,room);
+    p.text(Slot::credits(v.credit),left,y+unit*.075f,unit*.072f,from,gold,room);
     int picked[2], n=0;
     for (int i=0; i<Slot::fruits && n<2; ++i) if (v.picks>>i&1) picked[n++]=Slot::Lemon+i;
     float slot=std::min(unit*(tall ? .1f : .14f),room*.42f), gap=slot*1.12f;
@@ -550,7 +560,7 @@ void Renderer::SlotScene::board() {
         p.box(fx+i*gap,fy,slot-4,slot-4,slot*.17f,i<n ? Paint{.25f,.16f,.1f,1} : Paint{.1f,.08f,.08f,1});
         if (i<n) p.art(picked[i],fx+i*gap,fy,slot*.85f);
     }
-    auto price=v.cost ? Slot::francs(v.cost) : "–";
+    auto price=v.cost ? Slot::credits(v.cost) : "–";
     if (tall) p.text("Stake "+std::to_string(v.stake)+"× · "+price,right,y+unit*.17f,unit*.04f,to,cream,room);
     else {
         p.text("STAKE",right,y+unit*.27f,unit*.034f,to,muted,room);
@@ -1116,20 +1126,16 @@ void Renderer::SlotScene::wheel() {
 }
 
 void Renderer::SlotScene::overrun() {
-    bool done=v.phase==Phase::Prize;
-    float whole=float(Slot::overrunSeconds(v.spins)), t=done ? whole : at, wild=std::min(1.f,t/20);
+    float whole=float(Slot::overrunSeconds(v.spins)), t=at, wild=std::min(1.f,t/20);
     p.use(pictures);
     // The colors wander slowly. Everything else doesn't.
     auto hue=[&](float shift,float light) {
         float a=time*1.1f+shift;
         return Paint{light*(.55f+.45f*std::sin(a)),light*(.4f+.35f*std::sin(a+2.1f)),light*(.6f+.4f*std::sin(a+4.2f)),1};
     };
-    if (done) p.slope(0,H,{.05f,.04f,.12f,1},{.16f,.1f,.22f,1});
-    else {
-        p.slope(0,H,hue(0,.5f),hue(1.6f,.95f));
-        rays(W/2,H*.4f,.5f,{1,.95f,.6f,.1f+.08f*wild});
-    }
-    float shake=done ? 0 : H*.006f*wild, sx=shake*std::sin(time*31), sy=shake*std::cos(time*27);
+    p.slope(0,H,hue(0,.5f),hue(1.6f,.95f));
+    rays(W/2,H*.4f,.5f,{1,.95f,.6f,.1f+.08f*wild});
+    float shake=H*.006f*wild, sx=shake*std::sin(time*31), sy=shake*std::cos(time*27);
 
     constexpr int count=105;
     constexpr Paint skins[]={{1,1,1,1},{1,.8f,.62f,1},{1,1,1,1},{.8f,1,.72f,1},{1,.76f,.95f,1},{.8f,.6f,.45f,1},{.72f,.95f,1,1}};
@@ -1148,15 +1154,6 @@ void Renderer::SlotScene::overrun() {
         float x=along(age), tempo=7+5*scatter(i,6), hop=std::abs(std::sin(time*tempo+i)), rock=.16f*std::sin(time*tempo+i*2);
         Paint skin=skins[size_t(scatter(i,7)*6.99f)];
         int pose=i%3 ? Crazy : Squawk;
-        if (done) {
-            // Total exhaustion
-            x=W*(-.05f+1.1f*scatter(i,8));
-            if (depth<.62f || i%5>2) continue;
-            bool flat=i%4==0;
-            p.art(flat ? Headless : i%8==2 ? Naked : Burnt,x,ground-size*(flat ? .2f : .4f),size,(flat ? 1.5f : .06f*std::sin(time*2+i)),skin);
-            if (flat) p.art(LooseHead,x+size*.7f,ground-size*.13f,size*.42f,.3f*std::sin(time+i));
-            continue;
-        }
         if (kind<=3) {                                      // Loses his head, looks for it, puts it back on
             float cycle=std::fmod(age+scatter(i,9)*4,9.f)-2.5f;
             if (cycle>0 && cycle<5.5f) {
@@ -1192,35 +1189,33 @@ void Renderer::SlotScene::overrun() {
         else if (kind==10) { rock=age*way*7; pose=Pushing; hop=.4f; } // Rolls along
         p.cut(pose,x,ground-size*(.42f+.16f*hop),size*way,size*(1+.09f*std::sin(time*tempo*2+i)),rock,skin);
     }
-    if (!done) {
-        // Now and then somebody gets much too close to the glass.
-        for (int i=0; i<4; ++i) {
-            float a=(t-6.2f-i*(whole-7)/4)/1.9f;
-            if (a<=0 || a>=1) continue;
-            float up=std::sin(a*pi), side=i%2 ? .8f : .2f;
-            constexpr int faces[]={Crazy,Slot::Hen,LooseHead,Naked};
-            p.cut(faces[i],W*side,H*(1.62f-.86f*up),H*(i%2 ? -1.35f : 1.35f),H*1.35f,.12f*std::sin(time*17));
-        }
-        constexpr const char* shouts[]={"BOK!","MY HEAD!","EGG!","BOKBOKBOK!","AAAAAH!","WHO’S THERE?","CLUCK!","WRONG HEAD!","MOM?!","CORN!"};
-        for (int i=0; i<5; ++i) {
-            float a=t*.8f+i*.2f, part=a-std::floor(a);
-            int n=int(std::floor(a))*5+i;
-            if (t<2.5f+i*3 || part<.05f) continue;
-            float side=std::max(H*.2f,(W/2-H*.36f)*(.3f+.4f*scatter(n,1)));
-            p.bold(shouts[(n*7)%10],n%2 ? W-side : side,H*(.36f+.12f*i)-H*.08f*part,H*.055f,0,
-                   fade(hue(n*1.7f,1.6f),std::min(1.f,(1-part)*3)),W*.3f,pop(part*3));
-        }
-        // The disco ball throws spots over everybody.
-        for (int i=0; i<14; ++i) {
-            float a=time*.7f+i*.45f;
-            p.glow(W*(.5f+.55f*std::sin(a)),H*(.5f+.45f*std::cos(a*1.3f+i)),H*.03f,H*.02f,H*.045f,fade(hue(float(i),1.5f),.3f));
-        }
-        for (int s:{-1,1}) p.art(Speaker,W*.5f+s*(W*.5f-H*.11f),H*.13f,H*.24f*(1+.05f*std::abs(std::sin(time*8.9f))));
-        p.art(DiscoBall,W/2+std::sin(time*1.7f)*H*.42f,H*.36f,H*.2f);
-        for (int i=0; i<10; ++i) {
-            float a=t*.35f+scatter(i,21), part=a-std::floor(a);
-            p.art(Note,W*(.05f+.9f*scatter(i+int(a)*10,22)),H*(1-part),H*.075f,.4f*std::sin(time*4+i),fade(hue(i*.9f,1.6f),std::min(1.f,3*(1-part))));
-        }
+    // Now and then somebody gets much too close to the glass.
+    for (int i=0; i<4; ++i) {
+        float a=(t-6.2f-i*(whole-7)/4)/1.9f;
+        if (a<=0 || a>=1) continue;
+        float up=std::sin(a*pi), side=i%2 ? .8f : .2f;
+        constexpr int faces[]={Crazy,Slot::Hen,LooseHead,Naked};
+        p.cut(faces[i],W*side,H*(1.62f-.86f*up),H*(i%2 ? -1.35f : 1.35f),H*1.35f,.12f*std::sin(time*17));
+    }
+    constexpr const char* shouts[]={"BOK!","MY HEAD!","EGG!","BOKBOKBOK!","AAAAAH!","WHO’S THERE?","CLUCK!","WRONG HEAD!","MOM?!","CORN!"};
+    for (int i=0; i<5; ++i) {
+        float a=t*.8f+i*.2f, part=a-std::floor(a);
+        int n=int(std::floor(a))*5+i;
+        if (t<2.5f+i*3 || part<.05f) continue;
+        float side=std::max(H*.2f,(W/2-H*.36f)*(.3f+.4f*scatter(n,1)));
+        p.bold(shouts[(n*7)%10],n%2 ? W-side : side,H*(.36f+.12f*i)-H*.08f*part,H*.055f,0,
+               fade(hue(n*1.7f,1.6f),std::min(1.f,(1-part)*3)),W*.3f,pop(part*3));
+    }
+    // The disco ball throws spots over everybody.
+    for (int i=0; i<14; ++i) {
+        float a=time*.7f+i*.45f;
+        p.glow(W*(.5f+.55f*std::sin(a)),H*(.5f+.45f*std::cos(a*1.3f+i)),H*.03f,H*.02f,H*.045f,fade(hue(float(i),1.5f),.3f));
+    }
+    for (int s:{-1,1}) p.art(Speaker,W*.5f+s*(W*.5f-H*.11f),H*.13f,H*.24f*(1+.05f*std::abs(std::sin(time*8.9f))));
+    p.art(DiscoBall,W/2+std::sin(time*1.7f)*H*.42f,H*.36f,H*.2f);
+    for (int i=0; i<10; ++i) {
+        float a=t*.35f+scatter(i,21), part=a-std::floor(a);
+        p.art(Note,W*(.05f+.9f*scatter(i+int(a)*10,22)),H*(1-part),H*.075f,.4f*std::sin(time*4+i),fade(hue(i*.9f,1.6f),std::min(1.f,3*(1-part))));
     }
 
     // The free spins in the middle of it all
@@ -1239,22 +1234,13 @@ void Renderer::SlotScene::overrun() {
             p.bold("FREE SPIN "+std::to_string(v.freeSpin+1)+" OF "+std::to_string(v.spins),W/2,y-h/2-H*.055f,H*.045f,0,cream);
             if (good) p.bold("+"+Slot::grouped(v.gain),W/2,y+h/2+H*.065f,H*.085f,0,yellow,W*.9f,pop(float(v.reels[2].still)));
         }
-    } else if (!done) p.bold(std::to_string(v.spins)+" FREE SPINS!",W/2,H*.53f,H*.15f,0,yellow,W*.9f,slam(at-.5f));
+    } else p.bold(std::to_string(v.spins)+" FREE SPINS!",W/2,H*.53f,H*.15f,0,yellow,W*.9f,slam(at-.5f));
     // The counter
-    float y=done ? H*.24f : H*.12f, size=H*(done ? .15f : .125f+.02f*wild);
+    float y=H*.12f, size=H*(.125f+.02f*wild);
     p.glow(W/2,y,H*.7f,H*.06f,H*.12f,{.05f,.01f,.08f,.75f});
-    p.digits(Slot::grouped(v.points),W/2+(done ? 0 : H*.004f*std::sin(time*37)*wild),y,size,done ? cream : yellow);
+    p.digits(Slot::grouped(v.points),W/2+H*.004f*std::sin(time*37)*wild,y,size,yellow);
     p.bold("POINTS",W/2,y+size*.78f,H*.04f,0,cream);
-    if (done && at>3) {
-        p.bold("=",W/2,H*.42f,H*.07f,0,cream);
-        p.bold(Slot::francs(v.prize),W/2,H*.52f,H*.085f,0,yellow,W*.9f,slam(at-3.1f));
-        p.bold("Don’t spend it all at once.",W/2,H*.6f,H*.032f,0,cream,W*.9f);
-    }
-    if (done) {
-        float big=H*.4f;
-        p.art(at<3 ? int(Proud) : int(Squawk),W*.16f,H*.9f-big*.42f,big,.04f*std::sin(time*4));
-        bubble(at<3 ? "We’re RICH!\nMILLIONS!" : at<4 ? nullptr : "A hundred hens.\nFor THIS?!",W*.19f,H*.9f-big*.9f,std::min(H*.042f,W*.026f),0,at<3 ? at-.4f : at-4);
-    } else if (t>whole-.8f) p.box(W/2,H/2,W+4,H+4,0,{1,.97f,.9f,smooth((t-whole+.8f)/.8f)});
+    if (t>whole-.8f) p.box(W/2,H/2,W+4,H+4,0,{1,.97f,.9f,smooth((t-whole+.8f)/.8f)});
     banner(H*.95f,yellow,.045f);
 }
 
@@ -1453,12 +1439,14 @@ void Renderer::SlotScene::quick() {
     if (v.mini==Mini::Whack) whack();
     else if (v.mini==Mini::Race) race();
     else if (v.mini==Mini::Buckets) buckets();
-    else road();
+    else if (v.mini==Mini::Road) road();
+    else if (v.mini==Mini::Tower) tower();
+    else choir();
     if (v.phase==Phase::Ready) {
         float at=this->at-float(Slot::titleFrom);
         p.box(W/2,H/2,W+4,H+4,0,{.1f,.03f,.16f,.6f});
         rays(W/2,H*.44f,.5f,{.85f,.6f,1,.12f});
-        constexpr const char* hints[]={"","Hit the fox. Never hit Carmelo.","Bet on one hen. Then cheer!","Don’t lose sight of him.","One hop is one lane. Look both ways!"};
+        constexpr const char* hints[]={"","Hit the fox. Never hit Carmelo.","Bet on one hen. Then cheer!","Don’t lose sight of him.","One hop is one lane. Look both ways!","Drop every hen onto the others.","Listen. Then sing it back!"};
         float tag=pop(at*1.2f);
         p.box(W/2,H*.24f,H*.42f*tag,H*.085f*tag,H*.043f*tag,{.6f,.3f,1,1});
         p.text("QUICK GAME",W/2,H*.24f,H*.05f,0,{1,1,1,std::min(1.f,at*4)});
@@ -1477,7 +1465,7 @@ void Renderer::SlotScene::quick() {
         if (float size=pop(at-(v.flat ? 1.1f : .35f)); size>0) {
             p.glow(W/2,H*.43f,H*.45f,H*.06f,H*.15f,{.05f,.02f,.05f,.75f});
             p.bold(tenths(v.treatTenths),W/2,H*.34f,H*.05f,0,cream);
-            p.bold("+ "+Slot::francs(v.treat),W/2,H*.43f,H*.12f,0,yellow,W*.94f,size);
+            p.bold("+ "+Slot::credits(v.treat),W/2,H*.43f,H*.12f,0,yellow,W*.94f,size);
         }
     }
     banner(H*.95f,treat ? yellow : cream,.045f);
@@ -1728,6 +1716,340 @@ void Renderer::SlotScene::road() {
     }
 }
 
+void Renderer::SlotScene::tower() {
+    bool ready=v.phase==Phase::Ready, treat=v.phase==Phase::Treat;
+    float t=float(v.playing)+(treat ? at : 0), ground=H*.9f, size=H*.165f, unit=size*.8f, step=size*.6f, hang=H*.185f;
+    p.slope(0,ground,{.32f,.62f,.95f,1},{1,.86f,.7f,1});
+    p.glow(W*.17f,H*.2f,H*.07f,H*.07f,H*.2f,{1,.95f,.7f,.6f});
+    p.box(W*.17f,H*.2f,H*.12f,H*.12f,H*.06f,{1,.93f,.55f,1});
+    for (int i=0; i<4; ++i) {
+        float x=std::fmod(W*scatter(i,2)+time*H*.012f*(1+i%2),W*1.3f)-W*.15f, y=H*(.14f+.13f*i);
+        for (int k=0; k<3; ++k) p.box(x+(k-1)*H*.07f,y-(k==1 ? H*.02f : 0),H*.12f,H*(k==1 ? .09f : .06f),H*.045f,{1,1,1,.55f});
+    }
+    p.art(House,W*.1f,ground-H*.1f,H*.26f);
+    p.art(Henhouse,W*.89f,ground-H*.1f,H*.28f);
+    p.slope(ground-H*.012f,H,{.45f,.7f,.35f,1},{.24f,.46f,.22f,1});
+    // The crane
+    float beam=H*.075f, x=W/2+float(v.swinging)*unit;
+    p.box(W/2,beam,W+4,H*.022f,0,{.95f,.6f,.12f,1});
+    for (float bx=H*.03f; bx<W; bx+=H*.07f) p.box(bx,beam,H*.03f,H*.007f,0,{.3f,.17f,.08f,.8f},.9f);
+
+    const Slot::Perch* last=v.dropped ? &v.tower[size_t(v.dropped-1)] : nullptr;
+    float fell=last ? t-float(last->at+Slot::dropSeconds) : -1;
+    bool crash=last && !last->good && fell>0;
+    p.art(Hay,W/2,ground-H*.085f,H*.27f);
+    float floor=ground-H*.095f, sway=.004f*float(v.stacked*v.stacked)*std::sin(time*2.3f);
+    for (int i=0; i<v.dropped; ++i) {
+        const auto& hen=v.tower[size_t(i)];
+        float age=t-float(hen.at), land=age-float(Slot::dropSeconds);
+        float tx=W/2+float(hen.x)*unit, ty=floor-step*i-size*.4f, y=ty, turn=0, squash=1;
+        tx+=sway*H*i*.35f;
+        int pose=v.stacked==Slot::towerHens ? int(Proud) : i==v.stacked-1 ? int(Normal) : int(Squawk);
+        if (land<0) {
+            float part=std::clamp(age/float(Slot::dropSeconds),0.f,1.f);
+            y=hang+(ty-hang)*part*part;
+            pose=Flying;
+        } else squash=1-.32f*std::exp(-land*9)*std::cos(land*26);
+        if (crash) {
+            // Down they come, the highest first and the farthest.
+            float way=hen.good ? (i%2 ? 1.f : -1.f) : last->x>(v.dropped>1 ? v.tower[size_t(v.dropped-2)].x : 0) ? 1.f : -1.f;
+            float a=std::max(0.f,fell-(hen.good ? .16f+.05f*(v.dropped-i) : 0));
+            tx+=way*H*(.1f+.075f*i)*std::min(a*1.9f,1.5f);
+            y=std::min(ground-size*.3f,ty+H*1.5f*a*a-H*.25f*a);
+            turn=y<ground-size*.31f ? way*a*8 : way*1.5f;
+            squash=1;
+            pose=a>0 ? int(Crazy) : pose;
+        } else if (v.stacked==Slot::towerHens && land>0) y-=H*.012f*std::abs(std::sin(time*8+i));
+        else if (!crash) turn=sway*3;
+        p.cut(pose,tx,y+size*.4f*(1-squash),size*(1.5f-.5f*squash),size*squash,turn,skins[size_t(i)%4]);
+        if (land>0 && land<.5f && hen.good) for (int s:{-1,1}) p.glow(tx+s*size*(.3f+land),y+size*.4f,H*.01f,H*.006f,H*.025f,{1,.95f,.8f,.7f*(1-land*2)});
+        if (land>0 && land<.7f && hen.good && !crash) p.bold(std::to_string(i+1),tx+size*.75f,y-H*.03f*land,H*.07f,0,fade(yellow,std::min(1.f,(.7f-land)*4)),1e6f,pop(land+.03f));
+    }
+    if (crash && fell<1.6f) p.bold("TIMBER!",W/2,H*.34f,H*.15f,0,fade({1,.45f,.25f,1},std::min(1.f,(1.6f-fell)*3)),W*.9f,slam(fell));
+    if (v.hanging || ready) {
+        if (ready) x=W/2;
+        float rock=ready ? 0 : .22f*std::sin(time*3);
+        p.line(x,beam,x,hang-size*.32f,H*.008f,{.35f,.22f,.12f,1});
+        p.box(x,beam,H*.055f,H*.035f,H*.01f,{.5f,.25f,.1f,1});
+        p.art(Squawk,x,hang,size,rock*.4f,skins[size_t(v.dropped)%4]);
+        p.box(x,hang-size*.33f,H*.03f,H*.03f,H*.015f,{.95f,.6f,.12f,1});
+    }
+    if (v.phase==Phase::Tower) {
+        clock(v.left,Slot::towerSeconds);
+        p.bold(std::to_string(v.stacked)+" / "+std::to_string(Slot::towerHens),W-H*.2f,H*.2f,H*.085f,0,yellow);
+        if (!v.dropped) p.bold("DROP!",W/2,H*.45f,H*.09f,0,yellow,1e6f,1+.07f*std::sin(time*9));
+    }
+}
+
+void Renderer::SlotScene::choir() {
+    float floor=H*.7f, size=std::min(H*.34f,(laneX(1)-laneX(0))*1.05f);
+    bool ready=v.phase==Phase::Ready, treat=v.phase==Phase::Treat, all=v.verse==Slot::verses;
+    // An opera house, more or less
+    p.slope(0,H,{.13f,.04f,.16f,1},{.38f,.1f,.2f,1});
+    for (int i=0; i<int(W/(H*.09f))+2; ++i) p.box(i*H*.09f,H*.3f,H*.06f,H*.95f,H*.03f,{.55f,.08f,.13f,.5f+.2f*std::sin(i*1.9f)});
+    p.slope(floor-H*.02f,H,{.62f,.37f,.2f,1},{.3f,.15f,.09f,1});
+    for (int i=0; i<int(W/(H*.1f))+2; ++i) {                // The curtain above
+        p.box(i*H*.1f,H*.02f,H*.11f,H*.14f,H*.055f,{.75f,.12f,.16f,1});
+        p.box(i*H*.1f,H*.085f,H*.05f,H*.012f,H*.006f,{1,.8f,.3f,1});
+    }
+    for (int i=0; i<Slot::lanes; ++i) {
+        float x=laneX(i), a=float(v.note);
+        bool sings=v.singer==i, bad=sings && v.wrong;
+        float open=sings ? std::max(0.f,1-a/float(Slot::noteSeconds)) : 0, tall=sings ? 1+.13f*std::sin(std::min(1.f,a*6)*pi*.5f)*open : 1;
+        float hop=all ? std::abs(std::sin(time*8+i))*H*.04f : ready ? 0 : H*.006f*std::abs(std::sin(time*2.6f+i));
+        if (sings) {
+            // Her own spotlight
+            Paint light=bad ? Paint{1,.25f,.15f,.3f} : fade(laneColors[i],.34f);
+            p.triangle(x,-H*.05f,x-size*.62f,floor+H*.02f,x+size*.62f,floor+H*.02f,light);
+            p.glow(x,floor+H*.01f,size*.8f,H*.02f,H*.05f,fade(light,2));
+        }
+        p.box(x,floor+H*.045f,size*.86f,H*.1f,H*.015f,blend(laneColors[i],ink,sings ? .0f : .45f));
+        p.box(x,floor-H*.002f,size*.95f,H*.022f,H*.011f,blend(laneColors[i],{1,1,1,1},sings ? .5f : .1f));
+        p.cut(sings ? int(Squawk) : all ? int(Proud) : int(Normal),x,floor-size*.42f*tall-hop,size*(2-tall),size*tall,sings ? .05f*std::sin(time*40) : 0,skins[size_t(i)]);
+        p.text(std::to_string(i+1),x,floor+H*.05f,H*.07f,0,sings ? ink : cream);
+        if (sings && !bad) for (int k=0; k<3; ++k) {
+            float up=std::min(1.f,a*2.2f)-.1f*k;
+            if (up>0) p.art(Note,x+size*(.35f+.16f*k)+H*.01f*std::sin(time*8+k),floor-size*(.75f+.4f*up)-H*.03f*k,H*.075f,.3f*std::sin(time*7+k),fade(laneColors[i],std::min(1.f,open*3)));
+        }
+        if (bad) p.bold("OUCH!",x,floor-size*1.15f,H*.085f,0,{1,.4f,.3f,1},1e6f,pop(a));
+        if (all) p.art(Note,x+size*.4f,floor-size*(.6f+.5f*std::fmod(time+i*.3f,1.f)),H*.06f,.3f*std::sin(time*5+i),fade(laneColors[i],1-std::fmod(time+i*.3f,1.f)));
+    }
+    if (ready || treat) return;
+    int n=Slot::firstNotes+std::min(v.verse,Slot::verses-1);
+    for (int i=0; i<n; ++i) {
+        float x=W/2+(i-(n-1)*.5f)*H*.07f;
+        bool done=all || i<v.sung;
+        p.box(x,H*.31f,H*.045f,H*.045f,H*.0225f,{1,1,1,.25f});
+        if (done) p.box(x,H*.31f,H*.045f,H*.045f,H*.0225f,yellow);
+    }
+    p.bold(v.wrong ? "WRONG NOTE!" : all ? "BRAVO!" : v.picking ? "YOUR TURN!" : "LISTEN…",W/2,H*.2f,H*.12f,0,v.wrong ? Paint{1,.45f,.3f,1} : v.picking || all ? yellow : cream,W*.9f,v.picking ? 1+.04f*std::sin(time*8) : 1);
+    if (v.picking) clock(v.left,Slot::answerSeconds(n));
+}
+
+// Letters of solid gold
+void Renderer::SlotScene::treasure(const std::string& words,float x,float y,float size,float zoom,float room,float angle) {
+    if (zoom<=0) return;
+    float d=size*.014f*zoom;
+    for (int k=6; k>0; --k) p.text(words,x+d*.35f*k,y+d*k,size,0,blend({.75f,.36f,.05f,1},{.28f,.1f,.04f,1},k/6.f),room,zoom,angle);
+    p.text(words,x-d*.6f,y-d*1.1f,size,0,{1,.98f,.8f,1},room,zoom,angle);
+    p.text(words,x,y,size,0,{1,.8f,.16f,1},room,zoom,angle);
+}
+
+// One rocket: it climbs for a moment and bursts.
+void Renderer::SlotScene::rocket(float x,float y,float age,int seed) {
+    constexpr float climb=.45f;
+    constexpr Paint colors[]={{1,.8f,.2f,1},{1,.35f,.3f,1},{.4f,.8f,1,1},{.55f,1,.5f,1},{1,.5f,.95f,1},{1,1,.9f,1}};
+    if (age<0 || age>2.1f) return;
+    Paint c=colors[size_t(scatter(seed,41)*5.99f)], other=colors[size_t(scatter(seed,42)*5.99f)];
+    if (age<climb) {
+        float part=age/climb, ry=H*1.05f+(y-H*1.05f)*(1-(1-part)*(1-part));
+        p.line(x,ry,x,ry+H*.07f*(1-part)+4,H*.006f,{1,.9f,.6f,.8f});
+        return;
+    }
+    float a=age-climb, far=H*(.17f+.1f*scatter(seed,43))*(1-std::exp(-a*3.6f)), left=std::max(0.f,1-a/1.6f);
+    if (a<.18f) p.glow(x,y,H*.02f,H*.02f,H*.3f*(1-a*3),{1,1,.9f,.7f*(1-a/.18f)});
+    int sparks=22+int(8*scatter(seed,44));
+    for (int i=0; i<sparks; ++i) {
+        float w=2*pi*i/sparks+scatter(seed,45)*3, reach=far*(i%2 ? 1 : .62f);
+        float sx=x+std::cos(w)*reach, sy=y+std::sin(w)*reach+H*.09f*a*a, dot=H*.011f*(.35f+.65f*left);
+        Paint tone=fade(i%2 ? c : other,left*(.75f+.25f*std::sin(time*40+i*5)));
+        p.line(x+std::cos(w)*reach*.86f,y+std::sin(w)*reach*.86f+H*.07f*a*a,sx,sy,dot*.6f,fade(tone,.45f));
+        p.box(sx,sy,dot,dot,dot/2,tone);
+    }
+}
+
+// "YOU", as large as a house, with the crown on top
+void Renderer::SlotScene::monarch(float x,float y,float size,float drop,float zoom) {
+    p.glow(x,y,size*1.5f,size*.6f,size*.7f,{1,.75f,.2f,.35f+.3f*v.beat});
+    treasure("YOU",x,y,size,zoom,1e6f);
+    p.use(pictures);
+    float crown=size*.86f*zoom, rest=y-size*.36f*zoom-crown*.36f;
+    p.glow(x,rest+(drop-1)*H,crown*.6f,crown*.4f,crown*.5f,{1,.9f,.45f,.45f});
+    p.art(Crown,x,rest+(drop-1)*H,crown,drop<1 ? .14f*std::sin(time*3)*(1-drop) : .035f*std::sin(time*3.1f));
+    // It sparkles.
+    for (int i=0; i<5; ++i) {
+        float a=std::fmod(time*.9f+scatter(i,51),1.f), s=crown*.2f*std::sin(a*pi);
+        p.art(Star,x+crown*(scatter(i+int(time*.9f+scatter(i,51))*5,52)-.5f)*.9f,rest+(drop-1)*H+crown*(.3f*scatter(i,53)-.25f),s,time*2);
+    }
+}
+
+// The whole henhouse has come to see it.
+void Renderer::SlotScene::audience(float top,float joy) {
+    constexpr const char* signs[]={"YOU!","LEGEND","No. 1","QUEEN","KING","WOW","BOK!","CHAMP"};
+    float size=H*.15f;
+    int n=int(W/(size*.62f))+3;
+    for (int row=0; row<3; ++row) for (int i=0; i<n; ++i) {
+        int k=row*50+i;
+        float x=(i-.7f+.5f*(row%2))*size*.62f, ground=top+size*(.62f+.5f*row);
+        float hop=(.25f+.75f*v.beat)*joy*size*(.12f+.2f*scatter(k,61))*std::abs(std::sin(time*(6+2*scatter(k,62))+k));
+        if (k%7==3) {
+            float tilt=.16f*std::sin(time*4+k), sx=x+std::sin(tilt)*size*.75f, sy=ground-hop-size*1.02f;
+            p.line(x,ground-hop-size*.3f,sx,sy,size*.05f,{.62f,.42f,.27f,1});
+            p.box(sx,sy,size*.92f,size*.4f,size*.06f,{1,.98f,.9f,1},tilt);
+            p.text(signs[size_t(k/7)%8],sx,sy,size*.24f,0,{.55f,.08f,.3f,1},1e6f,1,tilt);
+            p.use(pictures);
+        }
+        p.art(k%3==0 ? int(Slot::Hen) : k%3==1 ? int(Crazy) : int(Proud),x,ground-size*.42f-hop,size*(k%3 ? 1 : .85f),.1f*std::sin(time*7+k),skins[size_t(k*7%4)]);
+    }
+}
+
+// The biggest winner of all time, in five acts, as long as the song plays.
+void Renderer::SlotScene::winner() {
+    p.use(pictures);
+    const float song=float(std::max(1.,v.song)), beat=v.beat;
+    constexpr float from[]={0,.1f,.34f,.52f,.7f};
+    const int act=Slot::winnerAct(at/song);
+    const float t=at-from[act]*song, whole=((act<4 ? from[act+1] : 1.f)-from[act])*song;
+    const char* title="CHICKEN KING CHAMPION QUEEN";
+
+    constexpr Paint skies[][2]={{{.02f,.01f,.05f,1},{.12f,.03f,.16f,1}},{{.23f,.02f,.3f,1},{.78f,.16f,.3f,1}},{{.02f,.04f,.2f,1},{.2f,.3f,.75f,1}},
+                                {{.72f,.12f,.08f,1},{1,.62f,.12f,1}},{{.16f,.02f,.32f,1},{.95f,.42f,.12f,1}}};
+    p.slope(0,H,blend(skies[act][0],{1,.8f,.4f,1},.12f*beat),blend(skies[act][1],{1,.9f,.5f,1},.2f*beat));
+
+    if (act==0) {
+        // Darkness, searchlights, and a drum roll
+        for (int i=0; i<4; ++i) {
+            float base=W*(.08f+.28f*i), a=-pi/2+.5f*std::sin(time*1.4f+i*1.7f), wide=.075f, far=H*1.5f;
+            p.triangle(base,H*1.02f,base+std::cos(a-wide)*far,H*1.02f+std::sin(a-wide)*far,base+std::cos(a+wide)*far,H*1.02f+std::sin(a+wide)*far,{1,.95f,.75f,.17f+.12f*beat});
+        }
+        audience(H*.76f,.5f);
+        p.slope(H*.6f,H,{.02f,.01f,.05f,.1f},{.02f,.01f,.05f,.75f});
+        treasure("MAKE WAY!",W/2,H*.32f,H*.24f,slam(t-.1f)*(1+.05f*beat),W*.94f);
+        p.bold("HERE COMES THE CROWN",W/2,H*.52f,H*.075f,0,cream,W*.9f,slam(t-whole*.45f));
+    } else if (act==1) {
+        // The coronation
+        rays(W/2,H*.47f,.35f,{1,.85f,.35f,.13f+.14f*beat});
+        float floor=H*.7f;
+        p.slope(floor,H,{.36f,.12f,.14f,1},{.2f,.05f,.1f,1});
+        p.triangle(W/2-H*.2f,floor,W/2+H*.2f,floor,W/2+H*.62f,H,{.85f,.07f,.12f,1});
+        p.triangle(W/2-H*.2f,floor,W/2+H*.62f,H,W/2-H*.62f,H,{.85f,.07f,.12f,1});
+        for (int s:{-1,1}) p.line(W/2+s*H*.2f,floor,W/2+s*H*.62f,H,H*.014f,{1,.8f,.25f,1});
+        // Everybody bows.
+        for (int s:{-1,1}) for (int i=0; i<4; ++i) {
+            float size=H*(.17f+.045f*i), x=W/2+s*(H*(.36f+.15f*i)+size*.1f), ground=floor+H*(.04f+.075f*i);
+            float bow=smooth((t-1.3f-.12f*i)/.4f)*(.65f+.35f*std::cos((t-.12f*i)*4));
+            if (x<-size || x>W+size) continue;
+            p.cut((i+(s>0))%2 ? int(Normal) : int(Slot::Hen),x,ground-size*(.42f-.1f*bow),size*float(-s),size,-s*.75f*bow,skins[size_t(i)]);
+        }
+        float drop=smooth(t/1.25f), hit=t-1.25f;
+        monarch(W/2,H*.6f,H*.3f,drop*drop,1+(hit>0 ? .12f*std::exp(-hit*7)*std::cos(hit*30) : 0)+.03f*beat);
+        if (hit>0 && hit<.9f) for (int i=0; i<28; ++i) {
+            float a=2*pi*i/28, far=H*(.18f+.75f*(1-std::exp(-hit*3)));
+            p.art(Star,W/2+std::cos(a)*far,H*.42f+std::sin(a)*far*.7f,H*.06f*(1-hit/.9f),hit*8+i);
+        }
+        // The title, in two strokes
+        for (int i=0; i<2; ++i) if (float a=hit-.15f-.5f*i; a>0)
+            treasure(i ? "CHAMPION QUEEN" : "CHICKEN KING",W/2,H*(.085f+.125f*i),H*.125f,slam(a)*(1+.03f*beat),W*.92f);
+    } else if (act==2) {
+        // Higher and higher
+        for (int i=0; i<70; ++i) {
+            float y=std::fmod(scatter(i,71)*H*1.1f+t*H*(.12f+.5f*scatter(i,72)),H*1.1f)-H*.05f, s=H*(.004f+.007f*scatter(i,73));
+            p.box(W*scatter(i,74),y,s,s*(1+2.5f*scatter(i,72)),s/2,{1,1,.9f,.5f+.5f*std::sin(time*5+i)});
+        }
+        rays(W/2,H*.4f,.2f,{.6f,.8f,1,.07f+.1f*beat});
+        float r=H*.62f, x=W/2, y=H*1.28f-H*.06f*smooth(t/whole);
+        p.glow(x,y,r*1.5f,r*1.5f,r*.55f,{.4f,.75f,1,.5f});
+        p.box(x,y,r*2,r*2,r,{.12f,.45f,.85f,1});
+        p.box(x-r*.03f,y-r*.03f,r*1.9f,r*1.9f,r*.95f,{.17f,.55f,.93f,1});
+        for (int i=0; i<11; ++i) {
+            // The continents turn past.
+            float a=std::fmod(i*2*pi/11+t*.55f,2*pi)-pi, lift=.7f+.2f*scatter(i,75);
+            if (std::abs(a)>1.25f) continue;
+            float wide=r*(.24f+.2f*scatter(i,76))*std::cos(a*.9f);
+            p.box(x+std::sin(a)*r*lift,y-std::cos(a)*r*lift,wide,r*.17f,r*.08f,{.36f,.75f,.36f,1},a);
+        }
+        for (int i=0; i<5; ++i) {
+            float a=-pi/2+(i-2)*.31f, far=r*1.03f;
+            if (i==2) continue;
+            float s=H*.13f;
+            p.art(i%2 ? int(Church) : int(House),x+std::cos(a)*far,y+std::sin(a)*far-s*.25f,s,a+pi/2);
+        }
+        for (int i=0; i<6; ++i) {                           // Flying fans circle around
+            float a=time*.9f+i*pi/3, depth=std::sin(a);
+            if (depth<0) p.cut(Flying,x+std::cos(a)*H*.72f,H*.47f+depth*H*.1f,H*.12f*(std::sin(a)>0 ? 1.f : -1.f),H*.12f,.2f*std::sin(time*6+i),skins[size_t(i)%4]);
+        }
+        monarch(x,H*.51f,H*.29f,1,(1+.05f*beat)*pop(t+.05f));
+        for (int i=0; i<6; ++i) {
+            float a=time*.9f+i*pi/3, depth=std::sin(a);
+            if (depth>=0) p.cut(Flying,x+std::cos(a)*H*.72f,H*.47f+depth*H*.1f,H*.17f,H*.17f,.2f*std::sin(time*6+i),skins[size_t(i)%4]);
+        }
+        treasure("TOP OF THE WORLD!",W/2,H*.1f,H*.12f,slam(t-.15f),W*.92f);
+        p.bold(title,W/2,H*.93f,H*.062f,0,cream,W*.92f);
+    } else if (act==3) {
+        // The papers know already.
+        rays(W/2,H*.5f,-.8f,{1,1,.7f,.14f+.16f*beat});
+        for (int i=0; i<12; ++i) {
+            float x=std::fmod(i*H*.24f+t*H*.55f,W+H*.4f)-H*.2f, hop=std::abs(std::sin(time*11+i));
+            p.art(i%3 ? int(Crazy) : int(Slot::Hen),x,H*(.93f-.05f*hop),H*.2f,.1f*std::sin(time*11+i),skins[size_t(i)%4]);
+        }
+        float in=smooth(t/.7f), zoom=.05f+.95f*in, a=-.07f+(1-in)*11, w=H*1.02f*zoom, h=H*.62f*zoom, x=W/2, y=H*.52f+H*.012f*std::sin(time*3), c=std::cos(a), s=std::sin(a);
+        auto on=[&](float dx,float dy) { return std::pair{x+(dx*c-dy*s)*zoom,y+(dx*s+dy*c)*zoom}; };
+        p.glow(x+H*.02f,y+H*.03f,w*.8f,h*.7f,H*.12f,{.2f,.02f,.02f,.55f});
+        p.box(x,y,w,h,H*.006f,{.98f,.95f,.86f,1},a);
+        auto print=[&](const std::string& words,float dx,float dy,float size,float room) { auto [px,py]=on(dx,dy); p.text(words,px,py,size,0,ink,room,zoom,a); };
+        print("THE DAILY CLUCK",0,-H*.255f,H*.055f,H*.95f);
+        for (float dy:{-.292f,-.218f}) { auto [px,py]=on(0,H*dy); p.box(px,py,w*.94f,H*.004f*zoom,0,ink,a); }
+        print("ALL HAIL THE CHICKEN KING",0,-H*.163f,H*.066f,H*.94f);
+        print("CHAMPION QUEEN!",0,-H*.082f,H*.094f,H*.94f);
+        auto [ix,iy]=on(-H*.24f,H*.125f);
+        p.use(pictures);
+        p.box(ix,iy,H*.44f*zoom,H*.28f*zoom,H*.004f,{.99f,.8f,.3f,1},a);
+        p.art(Crown,ix,iy,H*.26f*zoom,a+.05f*std::sin(time*4));
+        for (int i=0; i<5; ++i) {                           // Small print
+            auto [lx,ly]=on(H*.25f-(i==4 ? H*.06f : 0),H*(.075f+.042f*i));
+            p.box(lx,ly,H*(i==4 ? .3f : .42f)*zoom,H*.013f*zoom,H*.004f,{.45f,.4f,.38f,.8f},a);
+        }
+        print("GREATEST WIN OF ALL TIME",H*.25f,H*.022f,H*.031f,H*.44f);
+        bool second=t>whole*.52f;
+        treasure(second ? "SUPREME!" : "UNSTOPPABLE!",W/2,H*.1f,H*.15f,second ? slam(t-whole*.52f) : slam(t-.75f),W*.92f);
+    } else {
+        // Everything at once
+        rays(W/2,H*.43f,.6f,{1,.85f,.3f,.17f+.2f*beat});
+        rays(W/2,H*.43f,-.4f,{1,.5f,.8f,.1f+.1f*beat});
+        for (int i=0; i<46; ++i) {                          // It rains golden eggs.
+            float a=t*(.28f+.2f*scatter(i,81))+scatter(i,82), part=a-std::floor(a), s=H*(.05f+.05f*scatter(i,83));
+            if (t<part/(.28f+.2f*scatter(i,81))) continue;
+            p.art(i%3==0 ? int(GoldenEgg) : i%3==1 ? int(Star) : int(Crown),W*scatter(i+int(a)*46,84),(H+2*s)*part-s,s,a*9*(i%2 ? 1 : -1));
+        }
+        monarch(W/2,H*.485f,H*.3f,1,(1+.09f*beat)*pop(t+.05f));
+        audience(H*.77f,1);
+        treasure(t<whole*.5f ? "GREATEST EVER!" : "LONG LIVE",W/2,H*.08f,H*.115f,slam(t<whole*.5f ? t-.1f : t-whole*.5f),W*.92f);
+        p.glow(W/2,H*.695f,std::min(W*.7f,H*1.2f),H*.05f,H*.09f,{.12f,.01f,.16f,.8f});
+        treasure(title,W/2,H*.695f,H*.095f,1+.03f*beat,W*.95f);
+    }
+    p.use(pictures);
+    // Fireworks from the coronation on, more of them all the time, and one for every cheer
+    if (act) {
+        float every=act==4 ? .22f : act==3 ? .5f : .42f;
+        int now=int(at/every);
+        for (int k=std::max(0,now-int(2.1f/every)); k<=now; ++k) if (k*every>=from[1]*song+1)
+            rocket(W*(k%2 ? .04f+.3f*scatter(k,91) : .96f-.3f*scatter(k,91)),H*(.12f+.38f*scatter(k,92)),at-k*every,k);
+    }
+    for (int i=0; i<Slot::cheers; ++i) if (float age=float(v.cheered[size_t(i)]); age>=0)
+        rocket(W*(.08f+.84f*scatter(i*13+int((at-age)*20),93)),H*(.1f+.35f*scatter(i+int((at-age)*20),94)),age,i*7+int((at-age)*20));
+    // Paper strips fall all the time.
+    constexpr Paint strips[]={{1,.82f,.2f,1},{1,.35f,.4f,1},{.4f,.85f,1,1},{.6f,1,.5f,1},{1,.6f,.95f,1},{1,1,1,1}};
+    if (act) for (int i=0; i<(act==4 ? 150 : 90); ++i) {
+        float speed=.16f+.2f*scatter(i,95), a=(at-from[1]*song-1.25f)*speed-scatter(i,96)*.8f, part=a-std::floor(a);
+        if (a<0) continue;
+        float s=H*(.012f+.012f*scatter(i,97)), turn=time*(3+4*scatter(i,98))+i;
+        p.box(W*scatter(i,99)+H*.04f*std::sin(time*2+i),H*1.06f*part-H*.03f,s*1.6f,std::max(1.5f,s*std::abs(std::cos(turn))),0,strips[i%6],turn*.4f);
+    }
+    // Every act starts with a flash, and the lights go out with the last note.
+    if (act && t<.35f) p.box(W/2,H/2,W+4,H+4,0,{1,.98f,.88f,1-t/.35f});
+    if (float left=song+.4f-at; left<1.5f) p.box(W/2,H/2,W+4,H+4,0,{.02f,.01f,.04f,smooth(1-left/1.5f)});
+}
+
+// Only what it is worth.
+void Renderer::SlotScene::worth() {
+    p.use(pictures);
+    p.slope(0,H,{.05f,.01f,.1f,1},{.28f,.07f,.2f,1});
+    rays(W/2,H*.5f,.3f,{1,.8f,.3f,.1f*smooth(at*2)});
+    p.glow(W/2,H*.5f,H*.5f,H*.1f,H*.4f,{1,.7f,.2f,.35f*smooth(at*2)});
+    confetti(at,70,false);
+    treasure(Slot::credits(v.prize),W/2,H*.5f,H*.27f,slam(at-.1f),W*.92f);
+}
+
 void Renderer::drawSlot(const SlotMachine::View& v,int width,int height,int limit,const std::string& label,bool overFire) {
     constexpr int unit=SlotPainter::unit;
     if (!slotProgram) {
@@ -1789,12 +2111,14 @@ void Renderer::drawSlot(const SlotMachine::View& v,int width,int height,int limi
     case Phase::Push: case Phase::Hatch: scene.nest(); break;
     case Phase::Wheel: scene.wheel(); break;
     case Phase::Overrun: scene.overrun(); break;
+    case Phase::Winner: scene.winner(); break;
     case Phase::Catch: scene.rain(); break;
-    case Phase::Ready: case Phase::Whack: case Phase::Race: case Phase::Buckets: case Phase::Road: case Phase::Treat: scene.quick(); break;
+    case Phase::Ready: case Phase::Whack: case Phase::Race: case Phase::Buckets: case Phase::Road:
+    case Phase::Tower: case Phase::Choir: case Phase::Treat: scene.quick(); break;
     case Phase::Prize:
         if (v.party==Party::Fry) scene.fry(overFire);
         else if (v.party==Party::Throw) scene.toss();
-        else if (v.party==Party::Overrun) scene.overrun();
+        else if (v.party==Party::Overrun) scene.worth();
         else if (v.party==Party::Basket) scene.rain();
         else scene.nest();
     }

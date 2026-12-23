@@ -4,9 +4,10 @@
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <vector>
 
-// The slot machine's sounds: calculated voices and tunes, plus recorded chickens.
+// The slot machine's sounds: calculated voices and tunes, recorded chickens, and the songs for the winner.
 namespace slotsound {
 constexpr int sampleRate=48000;
 using Time=std::chrono::steady_clock::time_point;
@@ -15,10 +16,11 @@ enum Id {
     TickA, TickB, TickC, Whirr, Clack, Win, Cherry, Munch, Trombone, Sniff, Siren, Slam, Spa, Sizzle, Rise, Heart, Foomp,
     Ding, March, Stretch, Twang, Fall, Splat, Rustle, Squelch, Boing, Crash, Church, Plane, Drums, Strain, Pop, Plop,
     Choir, Fanfare, Alarm, Frenzy, Scramble,
-    Gallop, Shuffle, Traffic, Honk, Bonk, Whoosh, Ufo, PowerDown, Bok, BokBok, Boook, Cluck, Cackle, Panic, Crowd, Crow, Chatter, Count
+    Gallop, Shuffle, Traffic, Honk, Bonk, Whoosh, Ufo, PowerDown, Sing, Bok, BokBok, Boook, Cluck, Cackle, Panic, Crowd, Crow, Chatter,
+    Songs, Count=Songs+8            // Up to eight songs
 };
 // Everything in one group can be stopped together. Loops always need that.
-enum Group { Free, Reels, Tease, Tune, Scene };
+enum Group { Free, Reels, Tease, Tune, Scene, Song };
 
 struct Cue {
     int sound=-1;                   // -1 stops the group
@@ -32,15 +34,23 @@ struct Cue {
 
 struct Clip {
     std::vector<float> data;
+    std::vector<float> right;       // Empty for one channel
     double rate=1;                  // Clip samples per output sample
 };
 
 class Library {
 public:
-    explicit Library(const std::filesystem::path& clucks);
+    // Songs that can't be read are left out.
+    explicit Library(const std::filesystem::path& clucks,const std::vector<std::filesystem::path>& songs={});
     const Clip& operator[](int id) const { return clips[size_t(id)]; }
+    int songs() const { return int(beats.size()); }
+    double songSeconds(int song) const { return double(clips[size_t(Songs+song)].data.size())/sampleRate; }
+    // How hard the drums hit at this moment of a song, from 0 to 1.
+    float beat(int song,double seconds) const;
 private:
     std::array<Clip,Count> clips;
+    std::vector<std::vector<float>> beats;          // 50 values a second
+    static bool decode(const std::filesystem::path& file,Clip& clip,std::vector<float>& beat);
     void record(const std::filesystem::path& file);
 };
 

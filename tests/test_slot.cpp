@@ -42,7 +42,7 @@ struct Bench {
             numbers.pop_front();
             check(value<n,"scripted number out of range");
             return value;
-        },[this]{ return time; },{}};
+        },[this]{ return time; },{},{}};
     }
     void wait(double seconds) {
         time+=std::chrono::duration_cast<Slot::Clock::duration>(std::chrono::duration<double>(seconds));
@@ -69,11 +69,13 @@ struct Table {
         b.numbers={steps,first[0],first[1],first[2],second[0],second[1],second[2]};
         check(m.spin(picks,stake)==204 && b.numbers.empty(),"spin");
     }
-    // To the start of a quick game, which is never the same twice in a row.
-    int last=0;
+    // To the start of a quick game, which comes at most twice in a row.
+    int last=0, before=0;
     void quick(Mini kind,std::array<int,3> reels={feather,egg,pan}) {
-        int steps=((4-now().light)%20+20)%20, next=(int(kind)-1-last+4)%4;
-        check(next<3,"the same game twice");
+        int steps=((4-now().light)%20+20)%20, next=int(kind)-1;
+        if (last && last==before) next=(int(kind)-1-last+Slot::minis)%Slot::minis;
+        check(next<(last && last==before ? 5 : 6),"the same game three times");
+        before=last;
         last=int(kind);
         b.numbers={steps,reels[0],reels[1],reels[2],feather,egg,pan,19,0,0,next};
         check(m.spin(lemon,1)==204 && b.numbers.empty(),"spin");
@@ -121,7 +123,7 @@ void rules() {
     v=t.now();
     check(v.phase==Phase::Idle && v.won && v.payout==1250 && v.credit==2250 && v.landing==Slot::Lemon && v.light==1 &&
           has(m,R"("result":{"field":"lemon","three":null,"party":null,"egg":null,"payout":1250})") &&
-          v.message=="You win CHF 12.50!","a picked fruit pays 2.5 times the stake");
+          v.message=="You win 1’250 C!","a picked fruit pays 2.5 times the stake");
 
     auto play=[&](int field) { t.spin(field,{feather,egg,pan}); t.b.wait(6.6); return t.now(); };
     int before=t.now().credit;
@@ -177,7 +179,7 @@ void reels() {
     check(t.now().reels[0].position==pan && t.now().reels[1].position==feather,"reels continue");
     t.b.wait(6.6);
     v=t.now();
-    check(v.three==Slot::Corn && v.payout==150 && v.message=="You win CHF 1.50!","three corn pay 1.5 times the price");
+    check(v.three==Slot::Corn && v.payout==150 && v.message=="You win 150 C!","three corn pay 1.5 times the price");
     t.spin(1,{corn,corn,corn});
     t.b.wait(3);
     check(!t.now().choosing && m.hold(0,false)==409,"three equal reels stay");
@@ -213,13 +215,13 @@ void pairs() {
     check(t.now().pair<0 && !t.now().payout,"the pair waits for the light");
     t.b.wait(.02);
     auto v=t.now();
-    check(v.pair==Slot::Egg && v.payout==10 && v.phase==Phase::Idle && !v.losses && v.message=="A pair! CHF 0.10 of chicken feed","a pair pays a little");
+    check(v.pair==Slot::Egg && v.payout==10 && v.phase==Phase::Idle && !v.losses && v.message=="A pair! 10 C of chicken feed","a pair pays a little");
     t.spin(4,{feather,feather,pan},{feather,feather,pan});
     t.b.wait(6.6);
     check(t.now().pair<0 && !t.now().payout,"feathers are worth nothing");
     t.spin(1,{egg,feather,egg},{pan,corn,sling});
     t.b.wait(6.6);
-    check(t.now().payout==260 && t.now().message=="You win CHF 2.60!","fruit and pair add up");
+    check(t.now().payout==260 && t.now().message=="You win 260 C!","fruit and pair add up");
     t.spin(0,{feather,egg,pan});
     t.b.wait(6.6);
     t.spin(4,{pan,feather,sling},{pan,feather,feather});
@@ -234,12 +236,12 @@ void pairs() {
     lively.credit(100000);
     lively.open();
     std::set<int> kinds, fields, surprises;
-    int quick=0, last=0;
-    for (int i=0; i<400; ++i) {
+    int quick=0, last=0, row=0, longest=0;
+    for (int i=0; i<800; ++i) {
         check(lively.spin(lemon,1)==204,"spin");
         auto marks=lively.view()->marks;
         surprises.insert(int(lively.view()->surprise));
-        check(__builtin_popcount(marks)==Slot::marked,"six marks");
+        check(__builtin_popcount(marks)==Slot::marked,"five marks");
         for (int k=0; k<20; ++k) if (marks>>k&1) fields.insert(k);
         b.wait(6.5);
         if (lively.view()->phase==Phase::Fox) b.wait(2.5);
@@ -247,14 +249,16 @@ void pairs() {
         check(v.marks==marks && (marks>>v.light&1)==(v.phase==Phase::Ready),"a mark means a game");
         if (v.phase==Phase::Ready) {
             ++quick;
-            check(int(v.mini)!=last,"variety");
+            row=int(v.mini)==last ? row+1 : 1;
+            longest=std::max(longest,row);
             last=int(v.mini);
             kinds.insert(last);
         }
         b.wait(150);
         check(lively.view()->phase==Phase::Idle,"every game ends by itself");
     }
-    check(kinds.size()==4 && fields.size()==20 && surprises.size()==9 && quick>90 && quick<150,"all quick games and surprises");
+    check(kinds.size()==size_t(Slot::minis) && fields.size()==20 && surprises.size()==9 && quick>150 && quick<235,"all quick games and surprises");
+    check(longest==2,"never more than twice in a row");
     // Nonsense never changes a result.
     for (int kind=0; kind<9; ++kind) {
         t.b.numbers={(24-t.now().light)%20,egg,feather,egg,pan,corn,sling,0,0,kind ? kind+7 : 0};
@@ -286,7 +290,7 @@ void whack() {
     check(t.now().hits==1 && t.now().credit==before && m.hop()==409 && m.push(1)==409,"the next fox");
     t.b.wait(6);
     v=t.now();
-    check(v.phase==Phase::Treat && v.treatTenths==1 && v.treat==10 && v.credit==before+10 && v.message=="1 fox! CHF 0.10","a small prize");
+    check(v.phase==Phase::Treat && v.treatTenths==1 && v.treat==10 && v.credit==before+10 && v.message=="1 fox! 10 C","a small prize");
     t.b.wait(2.9);
     v=t.now();
     check(v.phase==Phase::Idle && v.payout==10 && has(m,R"("party":null,"egg":null,"payout":10)"),"back to the board");
@@ -406,13 +410,227 @@ void road() {
     check(v.step==1 && v.left>11 && v.phase==Phase::Road,"a bad idea");
     t.b.wait(.3);
     v=t.now();
-    check(v.phase==Phase::Treat && v.flat && v.treat==10 && v.message=="Honk. CHF 0.10","honk");
+    check(v.phase==Phase::Treat && v.flat && v.treat==10 && v.message=="Honk. 10 C","honk");
     t.b.wait(3);
     t.quick(Mini::Race);
     t.b.wait(20);
     t.quick(Mini::Road);
     t.b.wait(14.1);
     check(t.now().phase==Phase::Treat && t.now().step==0 && !t.now().flat && t.now().treat==10,"he stays at home");
+}
+
+void tower() {
+    Table t;
+    auto& m=t.m;
+    int before=t.now().credit-100;
+    t.quick(Mini::Tower);
+    t.b.wait(.03);
+    auto v=t.now();
+    check(v.phase==Phase::Tower && !v.hanging && v.left<17 && m.button(1)==409 && m.hop()==204 && !t.now().dropped,"she needs a moment");
+    // Always when the next one hangs over the last one
+    auto above=[&](double off=0) {
+        for (int i=0; i<400; ++i) {
+            v=t.now();
+            double below=v.dropped ? v.tower[size_t(v.dropped-1)].x : 0;
+            if (v.hanging && std::abs(v.swinging-below-off)<.05) return;
+            check(!v.hanging || std::abs(v.swinging-below)<=Slot::towerReach+.001,"the rope follows the tower");
+            t.b.wait(.01);
+        }
+        check(false,"she swings");
+    };
+    for (int i=0; i<Slot::towerHens; ++i) {
+        above(i%2 ? .3 : -.2);
+        check(m.button(0)==204,"drop");
+        v=t.now();
+        check(v.dropped==i+1 && v.stacked==i && !v.hanging && has(m,"\"stacked\":"+std::to_string(i)+','),"she falls");
+        m.hop();
+        check(t.now().dropped==i+1,"one hen at a time");
+        t.b.wait(.36);
+        check(t.now().stacked==i+1,"she stands");
+    }
+    t.b.wait(1);
+    v=t.now();
+    check(v.phase==Phase::Treat && v.stacked==6 && v.treat==80 && v.credit==before+80 && v.message=="Six hens! An architect! 80 C","six hens");
+    t.b.wait(3);
+    t.quick(Mini::Tower);
+    t.b.wait(.03);
+    above();
+    m.hop();
+    t.b.wait(.4);
+    above(.8);
+    m.press(Slot::Key::Main);
+    check(t.now().stacked==1 && t.now().left>10,"nobody knows yet");
+    t.b.wait(1.4);
+    v=t.now();
+    check(v.phase==Phase::Treat && v.stacked==1 && !v.tower[1].good && v.treat==10 && v.message=="A tower of 1! 10 C","she misses");
+    t.b.wait(3);
+    t.quick(Mini::Race);
+    t.b.wait(20);
+    t.quick(Mini::Tower);
+    t.b.wait(17.1);
+    check(t.now().phase==Phase::Treat && t.now().treat==10,"nobody dropped a hen");
+}
+
+void choir() {
+    Table t;
+    auto& m=t.m;
+    int before=t.now().credit-100;
+    auto listen=[&](std::vector<int> song) {
+        std::vector<int> heard;
+        Slot::View v;
+        for (double last=-1; !(v=t.now()).picking; t.b.wait(.02)) {
+            check(v.phase==Phase::Choir && m.move(0)==409,"only listen");
+            if (v.singer>=0 && v.note<.03 && v.at-last>.2) { heard.push_back(v.singer); last=v.at; }
+        }
+        check(heard==song,"the hens sing the melody");
+    };
+    t.quick(Mini::Choir);
+    t.b.numbers={2,0,1,2,0};                                // 2, 3, 1, 0, 1
+    t.b.wait(.03);
+    listen({2,3,1});
+    check(t.b.numbers.empty() && t.now().lane==-1 && m.button(3)==204 && t.now().singer==2 && t.now().sung==1,"sing");
+    t.b.wait(.2);
+    m.move(3);
+    t.b.wait(.2);
+    m.move(1);
+    check(t.now().verse==1 && !t.now().picking && t.now().sung==0,"the first verse");
+    t.b.wait(.45);
+    listen({2,3,1,0});
+    for (int lane:{2,3,1,0}) { check(m.move(lane)==204,"sing"); t.b.wait(.2); }
+    t.b.wait(.3);
+    listen({2,3,1,0,1});
+    for (int lane:{2,3,1,0,1}) { check(m.move(lane)==204,"sing"); t.b.wait(.2); }
+    check(t.now().verse==3 && !t.now().wrong && m.move(0)==409,"all verses");
+    t.b.wait(1);
+    auto v=t.now();
+    check(v.phase==Phase::Treat && v.treatTenths==6 && v.credit==before+60 && v.message=="Standing ovation! 60 C","the whole melody");
+    t.b.wait(3);
+    t.quick(Mini::Choir);
+    t.b.wait(.03);
+    listen({0,1,2});
+    m.move(1);
+    check(t.now().wrong && !t.now().picking && t.now().message=="Ouch! My ears!","a wrong note");
+    t.b.wait(1.2);
+    check(t.now().phase==Phase::Treat && t.now().treat==10,"a small prize");
+    t.b.wait(3);
+    t.quick(Mini::Whack);
+    t.b.wait(20);
+    t.quick(Mini::Choir);
+    t.b.wait(.03);
+    listen({0,1,2});
+    t.b.wait(4.6);
+    check(t.now().phase==Phase::Treat && t.now().treat==10,"nobody sings");
+}
+
+// One of the songs, never the same twice in a row, and the credits only after it.
+void champion(const fs::path& dir) {
+    std::vector<fs::path> songs;
+    for (int i=1; i<=4; ++i) songs.push_back("assets/king-"+std::to_string(i)+".mp3");
+    songs.insert(songs.begin()+2,"assets/slot.png");        // Can't be played and is left out
+    Bench b;
+    std::mt19937 rng(3);
+    auto options=b.options();
+    options.random=[&](int n) { return int(rng()%unsigned(n)); };
+    options.songs=songs;
+    auto file=dir/"champion.tsv";
+    std::vector<float> buffer(2*480);
+    double before=-1;
+    std::set<double> all;
+    for (int visit=0; visit<4; ++visit) {
+        Slot m(file,options);
+        m.credit(1000);
+        m.volume(100);
+        for (int k=0; k<5; ++k) {
+            check(m.trigger("winner")==204,"winner");
+            auto v=*m.view();
+            int credit=v.credit;
+            check(v.phase==Phase::Winner && v.song>18 && v.song<23 && v.song!=before,"another song");
+            all.insert(before=v.song);
+            if (visit || k) { m.trigger("stop"); check(m.view()->credit>credit,"stopping still pays"); continue; }
+            float beats=0, most=0;
+            double music=0, side=0;
+            int blocks=int(v.song*100);
+            for (int i=0; i<blocks; ++i) {
+                std::fill(buffer.begin(),buffer.end(),.25f);
+                m.mix(buffer.data(),480);
+                float peak=0;
+                for (size_t s=0; s<buffer.size(); s+=2) {
+                    peak=std::max(peak,std::abs(buffer[s]));
+                    side+=std::abs(buffer[s]-buffer[s+1]);
+                }
+                music+=peak;
+                b.wait(.01);
+                v=*m.view();
+                check(v.phase==Phase::Winner && v.credit==credit && !v.prize,"the song plays to its end");
+                check(i<100 || i>blocks-150 || peak>.004f,"no gaps");
+                beats+=v.beat;
+                most=std::max(most,v.beat);
+                if (i%7==0) m.push(20);                     // A room full of phones never cuts it off
+            }
+            check(music/blocks>.15 && side>100 && most>.9f && beats/float(blocks)>.05f && beats/float(blocks)<.7f,"a loud song with a beat");
+            b.wait(.5);
+            v=*m.view();
+            check(v.phase==Phase::Prize && v.prize && v.credit==credit+v.prize && v.message==Slot::credits(v.prize),"then the credits");
+        }
+    }
+    check(all.size()==4,"all four songs");
+}
+
+void debugging() {
+    Bench b;
+    std::mt19937 rng(5);
+    auto options=b.options();
+    options.random=[&](int n) { return int(rng()%unsigned(n)); };
+    Slot m({},options);
+    check(m.trigger("nothing")==400 && m.trigger("")==400 && !m.active() && m.trigger("stop")==409,"unknown events");
+    auto running=[&] { return *m.view(); };
+    constexpr const char* quick[]={"whack","race","buckets","road","tower","choir"};
+    constexpr const char* parties[]={"fry","throw","egg","overrun","basket"};
+    constexpr const char* odd[]={"blackout","ufo","giant","parade","parachute","disco","splats","quake"};
+    // Without money, on a closed machine and in the middle of something else
+    for (int i=0; i<6; ++i) {
+        check(m.trigger(quick[i])==204 && running().phase==Phase::Ready && int(running().mini)==i+1,"quick game");
+        b.wait(3.5);
+        check(int(running().phase)==int(Phase::Whack)+i,"it starts");
+        b.wait(40);
+        check(running().phase==Phase::Idle && running().payout==running().treat && running().treat>0,"it pays");
+    }
+    for (int i=0; i<5; ++i) {
+        check(m.trigger(parties[i])==204 && running().phase==Phase::Show && int(running().party)==i+1,"party game");
+        b.wait(130);
+        check(running().phase==Phase::Idle && running().payout>0,"it ends and pays");
+    }
+    int pot=running().pot;
+    check(m.trigger("golden")==204 && running().phase==Phase::Hatch,"golden egg");
+    b.wait(4);
+    check(running().laid==Laid::Golden && running().prize==1000 && running().pot==pot,"the pot stays");
+    for (int i=0; i<8; ++i) {
+        check(m.trigger(odd[i])==204 && running().phase==Phase::Spin && int(running().surprise)==i+1,"surprise");
+        b.wait(3);
+    }
+    b.wait(120);
+    constexpr struct { const char* name; int field; } lights[]={{"cherry",Slot::Cherry},{"fox",Slot::Fox},{"rotten",Slot::Rotten},{"joker",Slot::Carmelo}};
+    for (const auto& light:lights) {
+        check(m.trigger(light.name)==204,"light");
+        b.wait(6.6);
+        check(running().landing==light.field && !running().added,"the light stops there");
+        b.wait(120);
+        running();
+    }
+    check(m.trigger("fruit")==204,"fruit");
+    b.wait(6.6);
+    check(running().won && running().payout>=250,"a fruit wins");
+    b.wait(120);
+    for (int reel:{int(Slot::Corn),int(Slot::Feather)}) {
+        check(m.trigger(reel==Slot::Corn ? "corn" : "feathers")==204,"reels");
+        b.wait(6.6);
+        check(running().three==reel,"three of a kind");
+        b.wait(120);
+        running();
+    }
+    check(has(m,"\"games\":0,\"played\":0,\"won\":0,") && running().eggs==0,"no trace in the statistics");
+    m.trigger("race");
+    check(m.trigger("stop")==204 && running().phase==Phase::Idle && m.trigger("stop")==204,"stop");
 }
 
 // A quick game comes first, and nothing is lost when the display closes.
@@ -642,10 +860,15 @@ void overrun() {
     t.b.wait(.2);
     v=t.now();
     // 65 + 200 + 1350 + 65 + 65 + 200 thousandths, and three clucks of 1000 points
-    check(v.phase==Phase::Prize && v.points==1948000 && v.prize==194 && v.credit==before+194,"a million points are one franc");
-    t.b.wait(4);
-    check(t.now().message=="1’948’000 points are CHF 1.94. Sorry.","the exchange rate");
-    t.b.wait(5.1);
+    auto secret=[&] { v=t.now(); return v.phase==Phase::Winner && !v.prize && !v.payout && v.credit==before && has(m,"\"phase\":\"winner\"") &&
+        has(m,"\"prize\":0,") && v.message.find_first_of("0123456789")==std::string::npos; };
+    check(secret() && v.points==1948000 && v.song==Slot::silentSeconds,"the biggest winner ever");
+    for (int i=0; i<200; ++i) { check(secret() && v.beat>=0 && v.beat<=1,"no credits before the end"); t.b.wait(.1); }
+    check(m.push(3)==204 && m.press(Slot::Key::Main) && t.now().cheer==4 && m.take()==409,"cheers");
+    t.b.wait(.4);
+    v=t.now();
+    check(v.phase==Phase::Prize && v.prize==194 && v.credit==before+194 && v.message=="194 C" && has(m,"\"prize\":194,"),"only the credits");
+    t.b.wait(4.6);
     check(t.now().phase==Phase::Idle && has(m,R"("party":"overrun")"),"the chickens leave");
     t.party(hen);
     t.b.numbers={2,0};
@@ -656,7 +879,7 @@ void overrun() {
     for (int i=0; i<300; ++i) { t.b.numbers.assign(20,8999); m.push(20); t.b.wait(.1); }
     t.b.numbers.clear();
     check(t.now().points>7050000 && t.now().points<=7150000,"taps are limited"); // Five times three of a kind
-    t.b.wait(20);
+    t.b.wait(40);
     check(t.now().phase==Phase::Idle,"overrun ends");
     // Every field of the wheel, from its start to its end
     std::set<int> seen;
@@ -684,7 +907,7 @@ void overrun() {
             t.b.wait(.1);
         }
         check(last==spins-1 && whole<54,"all free spins");
-        t.b.wait(12);
+        t.b.wait(33);
         check(t.now().phase==Phase::Idle && t.now().prize==135*spins+20,"every free spin pays");
         m.credit(10000);
     }
@@ -799,7 +1022,7 @@ void light() {
 // Whole evenings through the machine itself. Skill makes a difference, but not too much.
 struct Player { double aim, push; bool hold, two; double react, grab; };
 // Wins and parties count games. The shares are what each part pays back.
-struct Evening { double payback=0, wins=0, parties=0, minis=0, treats=0, big=0, basket=0; std::array<double,5> average{}; };
+struct Evening { double payback=0, wins=0, parties=0, minis=0, treats=0, big=0, basket=0; std::array<double,Slot::minis+1> average{}; };
 Evening evening(Player player,unsigned seed) {
     constexpr int games=200000;
     Bench b;
@@ -812,7 +1035,7 @@ Evening evening(Player player,unsigned seed) {
     double paid=0, won=0;
     int winners=0, party=0, baskets=0, quick=0;
     double treats=0, big=0, basket=0;
-    std::array<double,5> sums{}, counts{};
+    std::array<double,Slot::minis+1> sums{}, counts{};
     auto luck=[&]{ return std::uniform_real_distribution<double>(0,1)(rng); };
     unsigned picks=player.two ? 3 : 1;
     int price=player.two ? 200 : 100;
@@ -915,12 +1138,41 @@ Evening evening(Player player,unsigned seed) {
             }
             break;
         }
+        case Phase::Tower: {
+            // Let go when she is above the others, a little late.
+            while ((v=*m.view()).phase==Phase::Tower) {
+                double below=v.dropped ? v.tower[size_t(v.dropped-1)].x : 0;
+                if (!v.hanging) { b.wait(.05); continue; }
+                if (player.react<0) b.wait(.2+1.5*luck());
+                else if (std::abs(v.swinging-below)>.12) { b.wait(.02); continue; }
+                else if (player.aim>0) b.wait(.09*std::abs(error(rng)));
+                m.hop();
+            }
+            break;
+        }
+        case Phase::Choir: {
+            std::vector<int> heard;
+            double at=-1;
+            while ((v=*m.view()).phase==Phase::Choir) {
+                if (!v.picking) {
+                    if (v.singer>=0 && v.note<.05 && v.at-at>.3) { heard.push_back(v.singer); at=v.at; }
+                    b.wait(.04);
+                    continue;
+                }
+                double right=player.react<0 ? .6 : player.aim>0 ? v.verse==0 ? .985 : v.verse==1 ? .96 : .93 : 1;
+                for (int lane:heard) { m.move(luck()<right ? lane : (lane+1)%4); b.wait(.42); }
+                heard.clear();
+                at=-1;
+            }
+            break;
+        }
         case Phase::Treat:
             treats+=v.treat;
             sums[size_t(v.mini)]+=v.treatTenths;
             ++counts[size_t(v.mini)];
             b.wait(2.8001);
             break;
+        case Phase::Winner: b.wait(v.left+.001); break;
         case Phase::Prize:
             (v.party==Party::Basket ? basket : big)+=v.prize;
             b.wait(v.left+.001);
@@ -933,7 +1185,7 @@ Evening evening(Player player,unsigned seed) {
         winners+=v.payout>0;
     }
     Evening e{won/paid,double(winners)/games,double(games)/party,double(games)/quick,treats/paid,big/paid,basket/paid,{}};
-    for (size_t i=1; i<5; ++i) e.average[i]=sums[i]/counts[i];
+    for (size_t i=1; i<=Slot::minis; ++i) e.average[i]=sums[i]/counts[i];
     return e;
 }
 
@@ -947,8 +1199,8 @@ void payback() {
     for (size_t i=0; i<running.size(); ++i) {
         auto e=running[i].get();
         std::printf("  %s: payback %.1f%% (quick games %.1f%%, party games %.1f%%, basket %.1f%%), wins %.1f%%,\n"
-                    "    a quick game every %.1f games (%.1f %.1f %.1f %.1f tenths), a party game every %.1f\n",cases[i].name,
-                    100*e.payback,100*e.treats,100*e.big,100*e.basket,100*e.wins,e.minis,e.average[1],e.average[2],e.average[3],e.average[4],e.parties);
+                    "    a quick game every %.1f games (%.1f %.1f %.1f %.1f %.1f %.1f tenths), a party game every %.1f\n",cases[i].name,
+                    100*e.payback,100*e.treats,100*e.big,100*e.basket,100*e.wins,e.minis,e.average[1],e.average[2],e.average[3],e.average[4],e.average[5],e.average[6],e.parties);
         fine=fine && e.payback>cases[i].low && e.payback<cases[i].high;
     }
     check(fine,"payback");
@@ -989,7 +1241,7 @@ void storage(const fs::path& dir) {
         Slot m(file,b.options());
         m.open();
         check(m.credit(2000)==204 && start(m,1,feather)==204 && m.view()->credit==1600,"spin");
-        check(row()=="fireplace-slot\t2\n1600\t500\t8\t0\t17\t2\t1\t400\t0\t0\t0","saved before the light starts");
+        check(row()=="fireplace-slot\t2\n1600\t500\t8\t0\t17\t2\t1\t400\t0\t0\t0\t-1","saved before the light starts");
     }
     {
         // As after a power cut while the light runs.
@@ -1063,7 +1315,7 @@ void opening() {
     check(!m.active() && !m.view() && has(m,"\"open\":0,\"phase\":\"idle\",\"at\":0"),"closes after five minutes");
     check(Slot::parse("lemon,bell")==17 && Slot::parse("")==0 && Slot::parse("cherry")==-1 &&
           Slot::parse("lemon,lemon")==-1 && Slot::parse("lemon,")==-1,"fruit names");
-    check(Slot::francs(5)=="CHF 0.05" && Slot::francs(1234567)=="CHF 12’345.67","amounts");
+    check(Slot::credits(5)=="5 C" && Slot::credits(1234567)=="1’234’567 C","amounts");
 }
 
 // Real buttons: Main and four numbers, without any phone
@@ -1149,22 +1401,23 @@ void sound() {
             loud.launch(70,45);
             check(run(1.5)>.05f,"action");
             // Ends by itself, with every loop stopped.
-            run(50);
+            run(72);
             check(loud.view()->phase==Phase::Idle && run(.3)<.001f,"sounds end");
         }
         // Quick games and surprises are loud and end as well.
-        for (int kind=0; kind<4; ++kind) {
-            b.numbers={1,feather,egg,pan,feather,egg,pan,19,0,8+kind,0};
+        for (int kind=0; kind<Slot::minis; ++kind) {
+            b.numbers={(24-loud.view()->light)%20,feather,egg,pan,feather,egg,pan,19,0,8+kind,kind};
             loud.spin(lemon,1);
             check(run(6.5)>.05f && loud.view()->phase==Phase::Ready && int(loud.view()->mini)==kind+1,"quick game");
             check(run(3.4)>.05f && run(2)>.05f,"quick game is audible");
+            if (kind==5) run(.5);                           // The hens have to finish first
             for (int lane=0; lane<4; ++lane) loud.move(lane);
             loud.push(2);
             loud.hop();
             check(run(1)>.05f,"action");
             run(20);
             check(loud.view()->phase==Phase::Idle && run(.3)<.001f,"quick games end");
-            b.numbers={1,feather,egg,pan,feather,egg,pan,0,0,12+kind};
+            b.numbers={(24-loud.view()->light)%20,feather,egg,pan,feather,egg,pan,0,0,10+kind};
             loud.spin(lemon,1);
             check(run(6.5)>.05f,"surprise");
             run(6);
@@ -1232,11 +1485,15 @@ int main(int argc,char**) {
         race();
         buckets();
         road();
+        tower();
+        choir();
         interrupted();
         fry();
         toss();
         golden();
         overrun();
+        champion(dir);
+        debugging();
         basket();
         light();
         payback();

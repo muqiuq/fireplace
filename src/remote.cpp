@@ -94,12 +94,12 @@ constexpr const char* controls[]={"add-log","fire-on","fire-off","music-on","mus
 
 // These URLs end with a number that anybody may change. This is the suggested one.
 std::string suggestedLevel(const std::string& control) {
-    return control=="music-volume" ? "/50" : control=="slot-credit" ? "/10" : "";
+    return control=="music-volume" ? "/50" : control=="slot-credit" ? "/1000" : "";
 }
 
-// "/35" as 35, or -1.
+// "/35" as 35, or -1. Six digits are enough for all of them.
 int level(const std::string& suffix) {
-    if (suffix.size()<2 || suffix.size()>5 || suffix.find_first_not_of("0123456789",1)!=std::string::npos) return -1;
+    if (suffix.size()<2 || suffix.size()>7 || suffix.find_first_not_of("0123456789",1)!=std::string::npos) return -1;
     return std::stoi(suffix.substr(1));
 }
 
@@ -607,8 +607,7 @@ struct Remote::Impl {
         bool available=display.audioAvailable;
         guard.unlock(); // Music may need to refresh its queue, and the slot machine writes its file.
         if (control=="slot-credit") {
-            int francs=level(suffix);
-            res.status=francs<1 || francs>1000 ? 400 : slot->credit(francs*100);
+            res.status=slot->credit(level(suffix));
             return;
         }
         if (control.rfind("slot-",0)==0) {
@@ -798,6 +797,8 @@ struct Remote::Impl {
             bool guarded=req.method=="POST" && ((req.path=="/api/library" && action=="delete") ||
                                                 (req.path=="/api/slot" && (action=="credit" || action=="reset")));
             if (guarded && !trusted(req,who)) { res.status=403; return; }
+            // Only for a real admin. Without a PIN there are none.
+            if (req.path=="/api/slot" && action=="trigger" && !(admins.active() && isAdmin(req,who))) { res.status=403; return; }
             available=display.audioAvailable;
         }
         if (req.path=="/api/music") {
@@ -898,6 +899,10 @@ struct Remote::Impl {
             res.status=slot->credit(number(req,"amount",1,SlotMachine::limit));
         } else if (action=="reset") {
             res.status=slot->reset();
+        } else if (action=="trigger") {
+            if (video && video->active()) { res.status=409; return; }
+            res.status=slot->trigger(req.get_param_value("event"));
+            if (res.status==204 && screen && screen->asleep()) screen->power(true);
         } else if (action=="hold") {
             int on=number(req,"on",0,1);
             res.status=on<0 ? 400 : slot->hold(number(req,"reel",0,2),on==1);

@@ -4,7 +4,7 @@ CONFIG ?= release
 OUT := build/$(CONFIG)
 PROGRAM := $(OUT)/fireplace
 SOURCES := src/main.cpp src/screen.cpp src/autostart.cpp src/audio.cpp src/music.cpp src/fire.cpp src/hearth.cpp src/renderer.cpp src/casino.cpp src/remote.cpp src/pairings.cpp src/messages.cpp src/lettering.cpp \
-           src/library.cpp src/id3.cpp src/digest.cpp src/process.cpp src/ytdlp.cpp src/video_library.cpp src/video.cpp src/slot.cpp src/slot_sound.cpp
+           src/library.cpp src/id3.cpp src/digest.cpp src/process.cpp src/ytdlp.cpp src/video_library.cpp src/video.cpp src/slot.cpp src/slot_sound.cpp src/mp3.cpp
 OBJECTS := $(SOURCES:src/%.cpp=$(OUT)/%.o)
 CPPFLAGS += $(shell sdl2-config --cflags) $(shell libpng-config --cflags)
 CXXFLAGS += -std=c++17 -Wall -Wextra -Wpedantic -MMD -MP
@@ -66,7 +66,7 @@ $(OUT)/test_remote.o: tests/test_remote.cpp | $(OUT)
 	$(CXX) -Isrc $(CXXFLAGS) -O0 -c $< -o $@
 $(OUT)/test_remote: $(OUT)/test_remote.o $(OUT)/remote.o $(OUT)/pairings.o $(OUT)/screen.o $(OUT)/autostart.o $(OUT)/messages.o \
                     $(OUT)/music.o $(OUT)/library.o $(OUT)/id3.o $(OUT)/digest.o $(OUT)/process.o $(OUT)/ytdlp.o \
-                    $(OUT)/video_library.o $(OUT)/video.o $(OUT)/slot.o $(OUT)/slot_sound.o
+                    $(OUT)/video_library.o $(OUT)/video.o $(OUT)/slot.o $(OUT)/slot_sound.o $(OUT)/mp3.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/test_lettering.o: tests/test_lettering.cpp | $(OUT)
 	$(CXX) -Isrc $(CXXFLAGS) -c $< -o $@
@@ -75,17 +75,17 @@ $(OUT)/test_lettering: $(OUT)/test_lettering.o $(OUT)/lettering.o
 $(OUT)/test_audio.o: tests/test_audio.cpp | $(OUT)
 	$(CXX) -Isrc $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 $(OUT)/test_audio: $(OUT)/test_audio.o $(OUT)/audio.o $(OUT)/music.o $(OUT)/library.o $(OUT)/id3.o $(OUT)/digest.o \
-                   $(OUT)/video.o $(OUT)/video_library.o $(OUT)/process.o $(OUT)/slot.o $(OUT)/slot_sound.o
+                   $(OUT)/video.o $(OUT)/video_library.o $(OUT)/process.o $(OUT)/slot.o $(OUT)/slot_sound.o $(OUT)/mp3.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/test_library.o: tests/test_library.cpp | $(OUT)
 	$(CXX) -Isrc $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 $(OUT)/test_library: $(OUT)/test_library.o $(OUT)/audio.o $(OUT)/music.o $(OUT)/library.o $(OUT)/id3.o $(OUT)/digest.o \
-                     $(OUT)/video.o $(OUT)/video_library.o $(OUT)/process.o $(OUT)/slot.o $(OUT)/slot_sound.o
+                     $(OUT)/video.o $(OUT)/video_library.o $(OUT)/process.o $(OUT)/slot.o $(OUT)/slot_sound.o $(OUT)/mp3.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/test_ytdlp.o: tests/test_ytdlp.cpp | $(OUT)
 	$(CXX) -Isrc $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 $(OUT)/test_ytdlp: $(OUT)/test_ytdlp.o $(OUT)/ytdlp.o $(OUT)/process.o $(OUT)/music.o $(OUT)/library.o $(OUT)/id3.o $(OUT)/digest.o \
-                   $(OUT)/video_library.o
+                   $(OUT)/video_library.o $(OUT)/mp3.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/test_video.o: tests/test_video.cpp | $(OUT)
 	$(CXX) -Isrc $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
@@ -93,7 +93,7 @@ $(OUT)/test_video: $(OUT)/test_video.o $(OUT)/video.o $(OUT)/video_library.o $(O
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/test_slot.o: tests/test_slot.cpp | $(OUT)
 	$(CXX) -Isrc $(CXXFLAGS) -c $< -o $@
-$(OUT)/test_slot: $(OUT)/test_slot.o $(OUT)/slot.o $(OUT)/slot_sound.o
+$(OUT)/test_slot: $(OUT)/test_slot.o $(OUT)/slot.o $(OUT)/slot_sound.o $(OUT)/mp3.o
 	$(CXX) $(LDFLAGS) $^ -pthread -o $@
 test: $(OUT)/test_fire $(OUT)/test_remote $(OUT)/test_lettering $(OUT)/test_audio $(OUT)/test_library $(OUT)/test_ytdlp $(OUT)/test_video $(OUT)/test_slot
 	$(OUT)/test_fire
@@ -109,7 +109,7 @@ smoke: $(PROGRAM)
 	$(TEST_ENV) $(PROGRAM) --snapshot $(OUT)/scaled.png --size 1280x720 --max-width 960 --frames 30
 	$(TEST_ENV) $(PROGRAM) --snapshot $(OUT)/colors.png --size 1434x600 --frames 240 \
 	    --chemical copper:2 --chemical strontium:2 --chemical boron
-	for scene in hold win crisp land golden basket wheel stampede points rain whack finish buckets crossed disco; do \
+	for scene in hold win crisp land golden basket wheel stampede champion crown finale points rain whack finish buckets crossed tower choir disco; do \
 	    $(TEST_ENV) $(PROGRAM) --snapshot $(OUT)/slot-$$scene.png --size 1280x720 --fps 10 --frames 12 --slot $$scene || exit 1; done
 sanitize:
 	$(MAKE) CONFIG=sanitize test smoke
@@ -119,6 +119,7 @@ clean:
            $(OUT)/test_library.d $(OUT)/test_ytdlp.d $(OUT)/test_video.d $(OUT)/test_slot.d
 
 ASSETS := assets/fire.frag assets/lettering.frag assets/embers.png assets/wood.png assets/slot.png assets/chicken.wav \
+          assets/king-1.mp3 assets/king-2.mp3 assets/king-3.mp3 assets/king-4.mp3 \
           assets/index.html assets/remote.css assets/remote.js docs/preview.png
 ifeq ($(shell uname -s),Darwin)
 APP := build/Fireplace.app/Contents

@@ -5,8 +5,12 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <random>
+#include <utility>
+
+#include "vendor/dr_mp3.h"
 
 namespace slotsound {
 namespace {
@@ -107,12 +111,12 @@ struct Synth {
     Clip finish() {
         // Round off peaks where many voices meet.
         for (auto& s:out) s=0.9f*std::tanh(s);
-        return {std::move(out),1};
+        return {std::move(out),{},1};
     }
 };
 } // namespace
 
-Library::Library(const std::filesystem::path& clucks) {
+Library::Library(const std::filesystem::path& clucks,const std::vector<std::filesystem::path>& songs) {
     using F=Synth::Filter;
     auto make=[&](Id id,auto fill) {
         Synth s;
@@ -421,13 +425,18 @@ Library::Library(const std::filesystem::path& clucks) {
         s.tone(0,420,Wave::Sine,3.2,.35,.4,{{1.5,.25,Wave::Sine},{2,.12,Wave::Triangle}},760,.09);
         s.tone(.2,95,Wave::Saw,2.8,.12,.5,{},150,.05);
     });
+    make(Sing,[](Synth& s) {                                // A hen with a singing lesson: middle C
+        s.tone(0,247,Wave::Saw,.06,.3,.004,{{2,.5,Wave::Square}},262);
+        s.tone(.05,262,Wave::Triangle,.36,.55,.012,{{2,.5,Wave::Square},{3,.3,Wave::Saw},{4,.2,Wave::Sine}},0,.012);
+        s.noise(0,.03,.25,F::Band,1800,900,1);
+    });
     make(PowerDown,[](Synth& s) {
         s.noise(0,.04,.7,F::Band,2600,900,1);
         s.tone(.02,310,Wave::Saw,1.1,.3,.004,{{.5,.7,Wave::Square}},38);
     });
     record(clucks);
     // Bring everything to a similar loudness. Loops stay behind, and the ticks are quiet by design.
-    for (int i=Whirr; i<Count; ++i) {
+    for (int i=Whirr; i<Songs; ++i) {
         auto& data=clips[size_t(i)].data;
         float peak=0;
         double energy=0;
@@ -441,6 +450,85 @@ Library::Library(const std::filesystem::path& clucks) {
         float scale=std::min(.9f/peak,float((behind ? .06 : .1)/std::sqrt(energy/double(data.size()))));
         for (auto& v:data) v*=scale;
     }
+    // Four songs take a moment on a small computer, so every one gets its own core.
+    size_t count=std::min(songs.size(),size_t(Count-Songs));
+    std::vector<std::pair<Clip,std::vector<float>>> loaded(count);
+    std::vector<std::future<bool>> work;
+    for (size_t i=0; i<count; ++i)
+        work.push_back(std::async(std::launch::async,[&,i] { return decode(songs[i],loaded[i].first,loaded[i].second); }));
+    for (size_t i=0; i<count; ++i) if (work[i].get()) {
+        clips[Songs+beats.size()]=std::move(loaded[i].first);
+        beats.push_back(std::move(loaded[i].second));
+    }
+}
+
+float Library::beat(int song,double seconds) const {
+    if (song<0 || song>=songs() || seconds<0) return 0;
+    const auto& all=beats[size_t(song)];
+    double at=seconds*50;
+    size_t i=size_t(at);
+    return i+1<all.size() ? all[i]+(all[i+1]-all[i])*float(at-double(i)) : 0;
+}
+
+bool Library::decode(const std::filesystem::path& file,Clip& clip,std::vector<float>& beat) {
+    drmp3_config format{};
+    drmp3_uint64 frames=0;
+    std::unique_ptr<float,void(*)(float*)> pcm(drmp3_open_file_and_read_pcm_frames_f32(file.c_str(),&format,&frames,nullptr),
+                                               [](float* p) { drmp3_free(p,nullptr); });
+    // Three minutes at most. Nobody is a winner for longer than that.
+    if (!pcm || !frames || !format.channels || format.sampleRate<8000 || format.sampleRate>96000 || frames>180ull*format.sampleRate) return false;
+    double step=double(format.sampleRate)/sampleRate;
+    const float* p=pcm.get();
+    size_t last=size_t(frames);
+    // The silence at the end doesn't count.
+    auto loud=[&](size_t i) { return std::max(std::abs(p[i*format.channels]),std::abs(p[(i+1)*format.channels-1])); };
+    while (last && loud(last-1)<.004f) --last;
+    size_t size=size_t(double(last)/step);
+    if (size<sampleRate) return false;
+    clip.data.resize(size);
+    clip.right.resize(size);
+    float peak=0;
+    double energy=0;
+    for (size_t i=0; i<size; ++i) {
+        double at=double(i)*step;
+        size_t k=size_t(at), next=std::min(k+1,last-1);
+        float part=float(at-double(k));
+        for (unsigned c=0; c<2; ++c) {
+            unsigned from=std::min(c,format.channels-1);
+            float v=p[k*format.channels+from]*(1-part)+p[next*format.channels+from]*part;
+            (c ? clip.right : clip.data)[i]=v;
+            peak=std::max(peak,std::abs(v));
+            energy+=double(v)*v/2;
+        }
+    }
+    float scale=std::min(.92f/peak,float(.17/std::sqrt(energy/double(size))));
+    // Drums live below 150 Hz. Every hit jumps up and fades within a fifth of a second.
+    constexpr size_t block=sampleRate/50;
+    std::vector<float> bass(size/block+1);
+    float low=0, lower=0;
+    for (size_t i=0; i<size; ++i) {
+        low+=.0194f*((clip.data[i]+clip.right[i])/2-low);
+        lower+=.0194f*(low-lower);
+        bass[i/block]+=lower*lower;
+        clip.data[i]*=scale;
+        clip.right[i]*=scale;
+        // The very end fades, in case the song was cut.
+        if (size-i<sampleRate/20) for (auto* v:{&clip.data[i],&clip.right[i]}) *v*=float(size-i)/(sampleRate/20);
+    }
+    beat.resize(bass.size());
+    float mean=0, held=0, most=.000001f;
+    for (size_t i=0; i<bass.size(); ++i) {
+        float now=std::sqrt(bass[i]/block), jump=std::max(0.f,now-mean);
+        mean+=.12f*(now-mean);
+        held=std::max(jump,held*.84f);
+        beat[i]=held;
+    }
+    auto sorted=beat;
+    auto near=sorted.begin()+long(sorted.size()*19/20);
+    std::nth_element(sorted.begin(),near,sorted.end());
+    most=std::max(most,*near);
+    for (auto& v:beat) v=std::min(1.f,v/most);
+    return true;
 }
 
 // The recordings are one small file: 16 bits, mono, with the clips in a row.
@@ -502,12 +590,14 @@ void Mixer::mix(float* stereo,int frames,const Library& library,Time now,float l
         const auto& clip=library[cue.sound];
         // Nobody looked at the machine for a while. Loops still have to start.
         if (clip.data.empty() || (wait<-.6 && !cue.loop)) continue;
-        // Take a free voice, or the one that has played longest.
-        auto* voice=&voices[0];
+        // Take a free voice, or the one that has played longest. A song always plays to its end.
+        Voice* voice=nullptr;
         for (auto& v:voices) {
-            if (!voice->clip) break;
-            if (!v.clip || (!v.loop && v.position>voice->position)) voice=&v;
+            if (voice && !voice->clip) break;
+            if (v.clip && v.group==Song) continue;
+            if (!voice || !v.clip || (!v.loop && v.position>voice->position)) voice=&v;
         }
+        if (!voice) continue;
         Voice v;
         v.clip=&clip;
         v.rate=cue.rate*clip.rate;
@@ -525,14 +615,16 @@ void Mixer::mix(float* stereo,int frames,const Library& library,Time now,float l
         gain+=.004f*(level-gain);
         duck+=.00006f*(behind-duck);
         if (std::abs(behind-duck)<.0005f) duck=behind;
-        float sum=0;
+        float sum=0, side=0;                                // Everything, and what only the right side has
         for (auto& v:voices) {
             if (!v.clip) continue;
             if (v.delay>0) { --v.delay; continue; }
             const auto& data=v.clip->data;
             size_t k=size_t(v.position), next=k+1<data.size() ? k+1 : v.loop ? 0 : k;
             float part=float(v.position-double(k));
-            sum+=(data[k]*(1-part)+data[next]*part)*v.gain*v.fade;
+            float left=data[k]*(1-part)+data[next]*part, strength=v.gain*v.fade;
+            sum+=left*strength;
+            if (const auto& right=v.clip->right; !right.empty()) side+=(right[k]*(1-part)+right[next]*part-left)*strength;
             v.position+=v.rate;
             v.rate*=v.slide;
             v.gain=std::min(1.5f,v.gain*v.swell);
@@ -544,8 +636,7 @@ void Mixer::mix(float* stereo,int frames,const Library& library,Time now,float l
             if (v.fade<.0005f) v.clip=nullptr;
         }
         // Many voices can meet in a party game. Bend their peaks instead of cutting them.
-        sum=std::tanh(sum);
-        for (int c=0; c<2; ++c) stereo[2*i+c]=std::clamp(stereo[2*i+c]*duck+gain*sum,-1.f,1.f);
+        for (int c=0; c<2; ++c) stereo[2*i+c]=std::clamp(stereo[2*i+c]*duck+gain*std::tanh(sum+side*float(c)),-1.f,1.f);
     }
 }
 }

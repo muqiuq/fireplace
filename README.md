@@ -49,10 +49,11 @@ Listen to the coals crackle, put on a song, or hide a message in the flames.
 ### 🎰 Slot machine
 
 - **[Carmelo’s Chicken Casino](docs/features.md#slot-machine)** plays on the fireplace, with every phone as a control panel.
-  Add play money, hold the reels, and try to **Fry the Chicken**, **Throw the Chicken** or **Lay THE GOLDEN EGG**.
+  Add play credits, hold the reels, and try to **Fry the Chicken**, **Throw the Chicken** or **Lay THE GOLDEN EGG**.
 - **Three hens call their friends.** In the **CHICKEN OVERRUN**, a wheel decides on 3 to 12 free spins, 100 chickens lose their heads, and
-  millions of points turn into a few francs. A full egg basket ends in **EGG PANIC**.
-- **Something always happens.** Whack the fox, bet on a hen, find Carmelo under the buckets or help him cross the road.
+  then you are crowned **Chicken King Champion Queen**, with your own song and fireworks. A full egg basket ends in **EGG PANIC**.
+- **Something always happens.** Whack the fox, bet on a hen, find Carmelo under the buckets, help him cross the road,
+  build a tower of hens or sing with the choir.
   Now and then, somebody turns off the light.
 - **Your timing, aim and thumbs count.** Pushing works best when the whole room helps.
 
@@ -69,7 +70,7 @@ Listen to the coals crackle, put on a song, or hide a message in the flames.
 
 - **[Pair a phone or browser](docs/features.md#pairing)** with a six-digit PIN shown on the fire.
   Switch to fullscreen or adjust the fire from across the room.
-- **[Set an admin PIN](docs/features.md#admins)** so that only you can add play money, delete music and see the HTTP endpoints.
+- **[Set an admin PIN](docs/features.md#admins)** so that only you can add play credits, delete music and see the HTTP endpoints.
 - **[Raspberry Pi screen power](docs/features.md#raspberry-pi-screen)** puts the display to sleep and wakes it
   on a daily schedule, including overnight hours. Music can keep playing while the screen sleeps.
 - **[Open after reboot](docs/features.md#raspberry-pi-startup)** launches Fireplace when the Raspberry Pi desktop starts.

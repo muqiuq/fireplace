@@ -268,9 +268,12 @@ function updateAdmin(state={active:0,me:0}) {
   $('adminButton').hidden = !on;
   $('adminButton').textContent = me ? 'Log out as admin' : 'Log in as admin';
   $('openEndpoints').hidden = $('openMoney').hidden = !trusted();
+  // Without a PIN there are no admins, and no debug mode.
+  $('openDebug').hidden = !me;
+  if (!me) $('debugDialog').close();
   $('adminHeading').textContent = on ? 'Admin PIN is on' : 'Admin PIN';
-  $('adminText').textContent = on ? 'Only admins can open this window, add money to the slot machine or delete music. A new PIN logs out all other admins.' :
-    'With a PIN, only admins can open this window, add money to the slot machine or delete music.';
+  $('adminText').textContent = on ? 'Only admins can open this window, add credits to the slot machine or delete music. A new PIN logs out all other admins.' :
+    'With a PIN, only admins can open this window, add credits to the slot machine or delete music.';
   $('adminSetup').textContent = on ? 'Change PIN' : 'Turn on admin PIN';
   $('adminOff').hidden = !on;
   if (before===trusted()) return;
@@ -645,11 +648,11 @@ const endpointGroups = [
     ['slot-2','Button 2','Pick grapes, hold the second wheel, or lane 2. Throws the chicken with more force.'],
     ['slot-3','Button 3','Pick melon, hold the third wheel, or lane 3. Throws the chicken flatter.'],
     ['slot-4','Button 4','Pick strawberry, or lane 4. Throws the chicken steeper.'],
-    ['slot-credit','Add money','Change the last number in the URL to 1 to 1000 francs. This URL needs no PIN, so whoever has it can add money.']
+    ['slot-credit','Add credits','Change the last number in the URL to 100 to 100000 credits, in steps of 100. This URL needs no PIN, so whoever has it can add credits.']
   ]]
 ];
 // These URLs end with a number.
-const endpointLevels = {'music-volume':['Music volume','%',0,100,'50'],'slot-credit':['Amount','CHF',1,1000,'10']};
+const endpointLevels = {'music-volume':['Music volume','%',0,100,'50'],'slot-credit':['Amount','C',100,100000,'1000',100]};
 const endpointErrors = {403:'Only an admin can manage URLs.',500:'Can’t access the URL. Check storage permissions on the fireplace.',
   503:'This action is unavailable on this device.'};
 let endpointRequest=0, endpointRow=null, endpointUrl='';
@@ -685,7 +688,7 @@ function homeAssistantPackage(urls) {
     if (!urls[key]) continue;
     const url=key==='music-volume'
       ? urls[key].replace(/\d+$/, '{{ [[volume | int, 0] | max, 100] | min }}')
-      : key==='slot-credit' ? urls[key].replace(/\d+$/, '{{ [[amount | int, 1] | max, 1000] | min }}') : urls[key];
+      : key==='slot-credit' ? urls[key].replace(/\d+$/, '{{ [[amount | int // 100 * 100, 100] | max, 100000] | min }}') : urls[key];
     lines.push('  '+command(key)+':','    url: '+JSON.stringify(url));
     if (key==='message') {
       lines.push('    method: post','    content_type: application/x-www-form-urlencoded',
@@ -815,7 +818,7 @@ function showEndpointUrl() {
   const valid=!level || percent.checkValidity();
   $('buttonUrl').value=!valid ? '' : level ? endpointUrl.replace(/\d+$/,String(percent.valueAsNumber)) : endpointUrl;
   $('copyButton').disabled=!valid;
-  $('buttonInfo').textContent=valid ? '' : 'Enter a whole number from '+level[2]+' to '+level[3]+'.';
+  $('buttonInfo').textContent=valid ? '' : 'Enter a whole number from '+level[2]+' to '+level[3]+(level[5] ? ', in steps of '+level[5] : '')+'.';
 }
 $('endpointPercent').oninput=showEndpointUrl;
 
@@ -840,6 +843,7 @@ async function manageEndpoint(row,action) {
     $('endpointLevel').hidden=!level;
     if (level) {
       [$('endpointLevelName').textContent,$('endpointUnit').textContent,$('endpointPercent').min,$('endpointPercent').max]=level;
+      $('endpointPercent').step=level[5] || 1;
       if (action==='show') $('endpointPercent').value=control==='music-volume' && music ? music.volume : level[4];
     }
     detail.querySelectorAll('button').forEach(b=>b.disabled=false);
@@ -2250,20 +2254,19 @@ videoSeek = seekBar($('videoPosition'),$('videoElapsed'),async position => {
 },updateVideoElapsed);
 
 // Slot machine: this page is the control panel. The game runs on the fireplace.
-function francs(rappen) {
-  return 'CHF '+Math.floor(rappen/100).toString().replace(/\B(?=(\d{3})+$)/g,'’')+'.'+String(rappen%100).padStart(2,'0');
-}
+const credits = amount => String(amount).replace(/\B(?=(\d{3})+$)/g,'’')+' C';
 // What the big button does in each phase. It never moves, only its words change.
 const slotActions = {
   fox:['shoo','SHOO!','Chase the fox away'], fry:['take','TAKE HIM OUT!','Before he burns'], push:['push','PUSH!','Everybody! Stay in the green'],
   overrun:['push','CLUCK!','Everybody! Clucking makes points'], aim:['throw','THROW!','Pull the sling back first'],
-  road:['hop','HOP!','One hop, one lane'], race:['push','CHEER!','She can hear you']
+  road:['hop','HOP!','One hop, one lane'], tower:['hop','DROP!','When she is above the others'],
+  winner:['push','CHEER!','Every tap is a rocket'], race:['push','CHEER!','She can hear you']
 };
 const slotPictures = {fry:'pan',throw:'slingshot',egg:'egg',overrun:'hen',basket:'basket'};
-const quickPictures = {whack:'fox',race:'hen',buckets:'basket',road:'carmelo'};
+const quickPictures = {whack:'fox',race:'hen',buckets:'basket',road:'carmelo',tower:'hen',choir:'note'};
 // Four big numbers for everything that happens in four lanes
 const laneTexts = {catch:['Run to the falling eggs!','Tap a number to run there'],whack:['Where is the fox?','Tap a number to hit'],
-  race:['Which hen wins?','Tap a number to bet'],buckets:['Where is Carmelo?','Tap a number to look']};
+  race:['Which hen wins?','Tap a number to bet'],buckets:['Where is Carmelo?','Tap a number to look'],choir:['Sing it back!','Tap a number to sing']};
 const choosesLane = s => s?.phase==='catch' || !!s?.picking;
 // The last taps of one phase must not start something in the next one.
 const slotGuard = {idle:1200,fry:700,aim:700};
@@ -2273,12 +2276,12 @@ function drawMain() {
   if (!s) return;
   const count = s.fruits.length, cost = s.game*s.stake*count, wait = slotReady-performance.now();
   let action = slotActions[s.phase], label = 'Watch the fireplace!', hint = '';
-  if ((s.phase==='fox' && s.shooed) || s.picking || (s.phase==='road' && s.step>5)) action = null;
+  if ((s.phase==='fox' && s.shooed) || s.picking || (s.phase==='road' && s.step>5) || (s.phase==='tower' && s.stacked>5)) action = null;
   if (action) [,label,hint] = action;
-  else if (s.phase==='idle') label = !count ? 'Pick a fruit' : s.credit>=cost ? 'SPIN' : trusted() ? 'Add money to play' : 'Ask an admin for money';
+  else if (s.phase==='idle') label = !count ? 'Pick a fruit' : s.credit>=cost ? 'SPIN' : trusted() ? 'Add credits to play' : 'Ask an admin for credits';
   else if (choosesLane(s)) label = laneTexts[s.phase][1];
   else if (s.choosing) label = 'Tap a wheel to keep it';
-  if (label==='SPIN') { action = ['spin']; hint = francs(cost); }
+  if (label==='SPIN') { action = ['spin']; hint = credits(cost); }
   clearTimeout(slotReadyTimer);
   if (action && wait>0) slotReadyTimer = setTimeout(drawMain,wait+5);
   main.disabled = !action || wait>0;
@@ -2288,24 +2291,30 @@ function drawMain() {
 function drawShow() {
   const s = slot, show = $('slotShow');
   if (!s) return;
-  let big = '', small = '', quick = ['ready','whack','race','buckets','road','treat'].includes(s.phase);
-  let picture = s.phase==='wheel' ? 'hen' : s.phase==='fox' ? 'fox' : quick ? quickPictures[s.mini] : slotPictures[s.party] || 'carmelo';
+  let big = '', small = '', quick = ['ready','whack','race','buckets','road','tower','choir','treat'].includes(s.phase);
+  let picture = s.phase==='wheel' ? 'hen' : s.phase==='fox' ? 'fox' : quick ? quickPictures[s.mini] : s.party==='overrun' && ['winner','prize'].includes(s.phase) ? 'crown' : slotPictures[s.party] || 'carmelo';
   if (s.phase==='fry') {
     // Both numbers climb smoothly between two answers from the fireplace.
     const tenths = Math.floor(10*Math.min(20,Math.exp(.15*(s.at+performance.now()-slotAt)/1000)));
     big = (tenths/10).toFixed(1)+'×';
-    small = s.smoking ? 'HE’S SMOKING!' : francs(Math.floor(tenths*s.game*s.stake*s.fruits.length/10));
-  } else if (s.phase==='overrun' || (s.phase==='prize' && s.party==='overrun')) {
-    shownPoints = shownPoints>s.points || s.phase==='prize' ? s.points : Math.ceil(shownPoints+(s.points-shownPoints)*.3);
+    small = s.smoking ? 'HE’S SMOKING!' : credits(Math.floor(tenths*s.game*s.stake*s.fruits.length/10));
+  } else if (s.phase==='winner') {
+    big = 'YOU';
+    small = 'Chicken King Champion Queen';
+  } else if (s.phase==='prize' && s.party==='overrun') big = credits(s.prize);
+  else if (s.phase==='overrun') {
+    shownPoints = shownPoints>s.points ? s.points : Math.ceil(shownPoints+(s.points-shownPoints)*.3);
     big = String(shownPoints).replace(/\B(?=(\d{3})+$)/g,'’');
-    small = 'points · 1 million = CHF 1.00';
+    small = 'points';
   } else if (s.phase==='wheel') {
     big = s.spins ? String(s.spins) : '3 – 12';
     small = 'free spins';
   } else if (s.phase==='push') picture = '';
   else if (s.phase==='race') { big = 'Number '+(s.lane+1); small = 'That’s your hen'; }
   else if (s.phase==='road') { big = Math.max(0,s.step-1)+' / 5'; small = 'lanes'; }
-  else if (s.phase==='treat') big = '+ '+francs(s.treat);
+  else if (s.phase==='tower') { big = s.stacked+' / 6'; small = 'hens'; }
+  else if (s.phase==='choir') { big = 'Listen!'; small = 'Then sing it back'; }
+  else if (s.phase==='treat') big = '+ '+credits(s.treat);
   show.classList.toggle('danger',s.phase==='fry' && s.smoking);
   show.children[0].className = 'picture '+picture;
   show.children[0].hidden = !picture;
@@ -2327,15 +2336,15 @@ function updateSlot(s) {
     if (s.phase==='overrun') shownPoints = 0;
     slotPhase = s.phase;
   }
-  $('slotCredit').textContent = francs(s.credit);
-  $('slotPot').textContent = 'Pot '+francs(s.pot);
+  $('slotCredit').textContent = credits(s.credit);
+  $('slotPot').textContent = 'Pot '+credits(s.pot);
   $('slotEggs').textContent = s.eggs+' / '+s.basket+' eggs';
   $('slotOpen').hidden = !!s.open;
   $('slotOpen').disabled = !!video?.active;
   $('slotOpen').textContent = video?.active ? 'Close the video to play' : 'Play on the fireplace';
   $('slotPanel').hidden = !s.open;
   if ($('slotSay').textContent!==s.message) $('slotSay').textContent = s.message;
-  $('slotSay').classList.toggle('won',s.phase==='prize' || s.phase==='treat' || !!s.result?.payout);
+  $('slotSay').classList.toggle('won',['prize','treat','winner'].includes(s.phase) || !!s.result?.payout);
   const pane = {idle:'slotBet',spin:'slotReels',show:'slotReels',aim:'slotAim'}[s.phase] || (choosesLane(s) ? 'slotLanes' : 'slotShow');
   for (const e of $('slotStage').children) e.classList.toggle('on',e.id===pane);
   for (const b of $('slotFruits').children) {
@@ -2365,8 +2374,8 @@ function updateSlot(s) {
   } else sling.pulling = false;
   // Every step has a fixed time. Ask again right after it, and often enough to see the others play.
   if (s.open) slotTimer = setTimeout(pollSlot,Math.min(busy ? 400 : 1000,(s.left || 1000)+40));
-  $('moneyCredit').textContent = 'Credit: '+francs(s.credit);
-  $('moneyStats').textContent = s.games ? s.games+(s.games===1 ? ' game · ' : ' games · ')+francs(s.played)+' played · '+francs(s.won)+' won' : '';
+  $('moneyCredit').textContent = 'Credit: '+credits(s.credit);
+  $('moneyStats').textContent = s.games ? s.games+(s.games===1 ? ' game · ' : ' games · ')+credits(s.played)+' played · '+credits(s.won)+' won' : '';
 }
 async function pollSlot() {
   if (slotPolling || pending || document.hidden || !connection) {
@@ -2389,7 +2398,7 @@ async function slotCommand(data,errors={},target='slotMessage') {
   ++version;
   $(target).textContent = '';
   try {
-    await request('slot',data,{402:trusted() ? 'Not enough money. Add some to play.' : 'Not enough money. Ask an admin for more.',403:'Only an admin can add money.',409:'The machine is busy or closed. Try again.',
+    await request('slot',data,{402:trusted() ? 'Not enough credits. Add some to play.' : 'Not enough credits. Ask an admin for more.',403:'Only an admin can add credits.',409:'The machine is busy or closed. Try again.',
       500:'Fireplace can’t save the credit. Check the disk and permissions.',503:'The slot machine isn’t available on this fireplace.',...errors});
     return true;
   } catch (e) { $(target).textContent = e.message; return false; }
@@ -2564,7 +2573,7 @@ $('openMoney').onclick = () => {
   $('moneyDialog').showModal();
 };
 $('closeMoney').onclick = () => $('moneyDialog').close();
-const addMoney = amount => slotCommand({action:'credit',amount:amount*100},{409:'The machine holds at most CHF 10’000.'},'moneyError');
+const addMoney = amount => slotCommand({action:'credit',amount},{400:'Enter 100 to 100’000 credits, in steps of 100.',409:'The machine holds at most 1’000’000 credits.'},'moneyError');
 for (const b of $('moneyAmounts').children) b.onclick = () => addMoney(Number(b.dataset.money));
 $('moneyForm').onsubmit = async event => {
   event.preventDefault();
@@ -2572,6 +2581,43 @@ $('moneyForm').onsubmit = async event => {
 };
 $('moneyReset').onclick = () => confirmAction('Set the credit to zero?','The credit is removed from the slot machine. The pot stays.','Set to zero',
   () => slotCommand({action:'reset'},{409:'Wait until the game is over.'},'moneyError'));
+
+// Debug mode: an admin starts whatever should be looked at.
+const debugEvents = [
+  ['Quick games',{whack:'Whack the fox',race:'Chicken race',buckets:'Where is Carmelo?',road:'Cross the road',tower:'Chicken tower',choir:'Chicken choir'}],
+  ['Party games',{fry:'Fry the chicken',throw:'Throw the chicken',egg:'Lay the golden egg',overrun:'Chicken overrun',basket:'Egg panic'}],
+  ['Big moments',{winner:'Biggest winner ever',golden:'The golden egg'}],
+  ['Spin, and the light stops on',{fruit:'A picked fruit',cherry:'Cherry',fox:'Fox',rotten:'Rotten egg',joker:'Carmelo'}],
+  ['Spin, and the reels show',{corn:'Three corn',feathers:'Three feathers'}],
+  ['Spin with a surprise',{blackout:'Blackout',ufo:'UFO',giant:'Giant chicken',parade:'Parade',parachute:'Parachute',disco:'Disco',splats:'Eggs on the screen',quake:'Earthquake'}]
+];
+async function debugEvent(event) {
+  $('debugDialog').classList.add('busy');
+  if (await slotCommand({action:'trigger',event},{403:'Log in as admin first.',409:event==='stop' ? 'The machine is closed.' : 'Close the video first.'},'debugError'))
+    $('debugDialog').close();
+  $('debugDialog').classList.remove('busy');
+}
+for (const [title,events] of debugEvents) {
+  const group = document.createElement('fieldset'), legend = document.createElement('legend');
+  legend.textContent = title;
+  group.append(legend);
+  for (const [event,label] of Object.entries(events)) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'outline';
+    b.dataset.event = event;
+    b.textContent = label;
+    b.onclick = () => debugEvent(event);
+    group.append(b);
+  }
+  $('debugEvents').append(group);
+}
+$('openDebug').onclick = () => {
+  $('debugError').textContent = '';
+  $('debugDialog').showModal();
+};
+$('closeDebug').onclick = () => $('debugDialog').close();
+$('debugStop').onclick = () => debugEvent('stop');
 
 async function loadOutput() {
   const id = outputJob;

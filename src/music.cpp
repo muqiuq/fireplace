@@ -4,7 +4,6 @@
 #include "text.hpp"
 
 #define DR_MP3_ONLY_MP3
-#define DR_MP3_IMPLEMENTATION
 #include "vendor/dr_mp3.h"
 
 #include <algorithm>

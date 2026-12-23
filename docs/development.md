@@ -147,13 +147,18 @@ pictures as YUV4MPEG, the other sound as 48 kHz samples. The samples taken by th
 without a sound device a steady clock takes over. `Renderer::drawVideo` converts the pictures to RGB in a shader.
 Fireplace links no video decoder. `src/video_library.cpp` keeps the index.
 
-`src/slot.cpp` holds the slot machine's rules, credit and timing. Amounts are in Rappen. A game is a chain of phases with
+`src/slot.cpp` holds the slot machine's rules, credit and timing. Amounts are in credits. A game is a chain of phases with
 fixed lengths, and whoever looks at the machine first works through everything that has happened since. Light and reels are
 drawn when a game starts, and every field and position is equally likely. The price is saved before the light starts.
 Prizes wait in a pending amount until they are shown, and a background thread saves them, so drawing never waits for the
 disk. Phones ask `GET /api/slot` for a short status, which never contains results that aren't on the display yet.
 
 `src/slot_sound.cpp` calculates the sounds and tunes, reads the chickens from `assets/chicken.wav` and mixes timed cues.
+It also decodes the winner's songs `assets/king-1.mp3` to `king-4.mp3` when the machine opens for the first time, and measures their drums,
+so that the show follows the music. The show lasts as long as the song. The decoder itself is compiled once, in `src/mp3.cpp`.
+
+`SlotMachine::trigger()` starts an event for the debug mode. `POST /api/slot` accepts it only from an admin, and never without
+a PIN.
 `src/casino.cpp` draws the scenes from `SlotMachine::View` alone. Look at any of them without playing:
 
 ```sh

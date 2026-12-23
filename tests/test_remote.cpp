@@ -163,6 +163,7 @@ void checkAdmins(const std::string& home) {
     check(call({{"X-Fireplace","1"}},"admin","action=activate&pin=1234")->status==401 && sees(host,off),"only paired browsers");
     check(call(guest,"admin","action=login&pin=1234")->status==409 && call(guest,"slot","action=credit&amount=100")->status==204 &&
           call(guest,"button","action=list")->status==200,"no restrictions without a PIN");
+    check(call(host,"slot","action=trigger&event=race")->status==403 && !slot.active(),"no debug mode without a PIN");
     for (auto pin:{"","123","12345","12a4","-123"})
         check(call(host,"admin",std::string("action=activate&pin=")+pin)->status==400 && sees(host,off),"four digits");
     check(call(host,"admin","action=activate&pin=0427")->status==204 && sees(host,in) && sees(guest,out),"turn on");
@@ -174,16 +175,20 @@ void checkAdmins(const std::string& home) {
     auto url=call(host,"button","action=show&control=slot-credit")->body;
     url=url.substr(url.find("/button/"),url.rfind('"')-url.find("/button/"));
     auto refused=[&](const httplib::Headers& who) {
-        return call(who,"slot","action=credit&amount=100")->status==403 && call(who,"slot","action=reset")->status==403 &&
+        return call(who,"slot","action=credit&amount=100")->status==403 && call(who,"slot","action=reset")->status==403 && call(who,"slot","action=trigger&event=race")->status==403 &&
                call(who,"button","action=list")->status==403 && call(who,"button","action=show&control=status")->status==403 &&
                call(who,"button","action=export&create=1")->status==403 && call(who,"admin","action=activate&pin=1111")->status==403 &&
                call(who,"admin","action=deactivate")->status==403;
     };
     check(refused(guest) && call(guest,"slot","action=open")->status==204 && call(guest,"slot","action=close")->status==204,"a guest can only play");
     check(call(host,"slot","action=credit&amount=100")->status==204 && call(host,"button","action=list")->status==200,"an admin may");
+    check(call(host,"slot","action=trigger&event=race")->status==204 && slot.status().find(R"("phase":"ready")")!=std::string::npos &&
+          call(host,"slot","action=trigger&event=dance")->status==400 && call(host,"slot","action=trigger")->status==400 &&
+          call(host,"slot","action=trigger&event=stop")->status==204 && slot.status().find(R"("phase":"idle")")!=std::string::npos,"debug mode");
+    slot.close();
     {
         httplib::Client client(remote->address());
-        check(url.size()>10 && client.Get(url)->status==204 && slot.status().find("\"credit\":1200,")!=std::string::npos,"the URL needs no PIN");
+        check(url.size()>10 && client.Get(url)->status==204 && slot.status().find("\"credit\":1230,")!=std::string::npos,"the URL needs no PIN");
     }
     start(remote);
     check(sees(host,in) && refused(guest),"admins stay logged in after a restart");
@@ -200,7 +205,7 @@ void checkAdmins(const std::string& home) {
     std::filesystem::remove(home+"/admin");
     check(sees(host,off) && call(host,"slot","action=credit&amount=100")->status==204,"deleting the file helps if the PIN is lost");
     check(call(host,"admin","action=activate&pin=1234")->status==204 && call(host,"admin","action=deactivate")->status==204 &&
-          sees(host,off) && call(host,"admin","action=dance")->status==400,"turn off");
+          sees(host,off) && call(host,"admin","action=dance")->status==400 && call(host,"slot","action=trigger&event=race")->status==403,"turn off");
 }
 
 template<typename Get,typename Post,typename List>
@@ -744,7 +749,7 @@ int main(int argc, char**) {
     slotSeconds+=5;
     check(game(R"("phase":"push")") && post("slot","action=push&taps=7")->status==204 && game(R"("pressure":70,)"),"push");
     slotSeconds+=40;
-    // Everything lands on the smallest number, so it is the golden egg: 10 times CHF 4 and the pot.
+    // Everything lands on the smallest number, so it is the golden egg: 10 times 400 C and the pot.
     check(game(R"("credit":5108,)") && game(R"("pot":0,)") && game(R"("egg":"golden","payout":4508})"),"the golden egg");
     slotRandom=3;
     check(post("slot","action=spin&fruits=lemon&stake=1")->status==204,"spin");
@@ -759,28 +764,32 @@ int main(int argc, char**) {
     check(game(R"("phase":"overrun")") && game(R"("spins":5,)") && game(R"("eggs":3,"basket":40,)") && game(R"("party":"overrun")") &&
           post("slot","action=push&taps=3")->status==204 && !game(R"("points":0,)"),"chicken overrun");
     slotSeconds+=60;
-    // Everything on the largest number: a marked field, a surprise and the road.
+    // Everything on the largest number: a marked field, a surprise and the choir.
     slotRandom=1000000;
     check(post("slot","action=hop")->status==409 && post("slot","action=spin&fruits=lemon&stake=1")->status==204 && game(R"("mini":"none")"),"spin for a quick game");
     slotSeconds+=7;
-    check(game(R"("phase":"ready")") && game(R"("mini":"buckets","picking":0,)"),"quick game");
+    check(game(R"("phase":"ready")") && game(R"("mini":"choir","picking":0,)"),"quick game");
     slotSeconds+=9;
-    check(game(R"("phase":"buckets")") && game(R"("mini":"buckets","picking":1,)") && post("slot","action=move&lane=0")->status==204 &&
-          game(R"("phase":"treat")") && !game(R"("treat":0,)"),"a bucket");
+    check(game(R"("phase":"choir")") && game(R"("mini":"choir","picking":1,)") && post("slot","action=move&lane=0")->status==204 &&
+          post("slot","action=move&lane=3")->status==409,"a wrong note");
+    slotSeconds+=2;
+    check(game(R"("phase":"treat")") && !game(R"("treat":0,)"),"a small prize");
+    // The choir again, and then something else
     slotSeconds+=60;
-    slotRandom=19;
+    check(post("slot","action=spin&fruits=lemon&stake=1")->status==204,"spin for the next quick game");
+    slotSeconds+=7;
+    check(game(R"("mini":"choir")"),"twice in a row");
+    slotSeconds+=60;
     check(post("slot","action=spin&fruits=lemon&stake=1")->status==204,"spin for the next quick game");
     slotSeconds+=11;
-    check(game(R"("phase":"race")") && game(R"("picking":1,)") && post("slot","action=move&lane=3")->status==204 && game(R"("lane":3,)") &&
-          post("slot","action=hop")->status==409,"bet on a hen");
-    slotSeconds+=4;
-    check(game(R"("picking":0,)") && post("slot","action=push&taps=5")->status==204 && post("slot","action=move&lane=1")->status==409,"cheer");
+    check(game(R"("phase":"tower")") && game(R"("stacked":0,)") && post("slot","action=move&lane=3")->status==409 &&
+          post("slot","action=hop")->status==204,"never three times");
     slotSeconds+=60;
     check(post("slot","action=reset")->status==204 && post("slot","action=spin&fruits=lemon&stake=1")->status==402,"no money");
     auto credit=endpoint("slot-credit"), hit=endpoint("slot-main"), one=endpoint("slot-1"), four=endpoint("slot-4");
-    auto amount=[&](const char* francs) { return client.Get(credit.substr(0,credit.rfind('/')+1)+francs)->status; };
-    check(credit.substr(credit.size()-3)=="/10" && amount("0")==400 && amount("1001")==400 && amount("-5")==400 && amount("1.5")==400 &&
-          amount("99999")==400 && client.Get(credit.substr(0,credit.size()-3))->status==400 && amount("12")==204 &&
+    auto amount=[&](const char* credits) { return client.Get(credit.substr(0,credit.rfind('/')+1)+credits)->status; };
+    check(credit.substr(credit.size()-5)=="/1000" && amount("0")==400 && amount("10")==400 && amount("150")==400 && amount("100100")==400 && amount("-5")==400 && amount("1.5")==400 &&
+          amount("9999999")==400 && client.Get(credit.substr(0,credit.size()-5))->status==400 && amount("1200")==204 &&
           game(R"("credit":1200,)"),"add money by URL");
     check(client.Post(four)->status==204 && game(R"("fruits":["lemon","strawberry"])") && client.Get(four+"/1")->status==400 &&
           client.Get(one)->status==204 && game(R"("fruits":["strawberry"])") && client.Post(hit)->status==204 &&
