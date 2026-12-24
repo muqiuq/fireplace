@@ -47,8 +47,6 @@ public:
     void pace(double seconds);
     void draw(const Sky& sky,float aspect);
     void draw(const Cosmos& cosmos,float aspect);
-    // In a rectangle, from -1 to 1. Noise is a tile that repeats.
-    void flame(float x,float y,float halfW,float halfH,float time,float seed,float strength,unsigned noise);
 private:
     enum Picture { Alps, Wide, Europe, Earth, Maps, Moon, Band, Galaxy, Deep, Count };
     struct Image { std::vector<unsigned char> pixels; int width=0, height=0; };
@@ -58,7 +56,7 @@ private:
     std::string failure;                            // Read it only after the last picture
     int uploaded=0;
     std::thread reader;
-    unsigned sky=0, cosmos=0, fire=0, array=0, buffer=0;
+    unsigned sky=0, cosmos=0, array=0, buffer=0;
     bool small=false;
     double slow=0;
     int counted=0, share=4;                         // Quarters of the full width

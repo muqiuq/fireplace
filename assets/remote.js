@@ -2817,6 +2817,9 @@ const linkErrors = {404:'This code is wrong or too old. Show a new one on the ot
   429:'Too many wrong codes. Wait 30 seconds.',503:'The casino isn’t available on this fireplace.'};
 function showStage(stage) {
   linkStage = stage;
+  // One thing at a time
+  $('nameForm').hidden = stage!=='choose' || !slot?.me?.name;
+  $('linkPanel').classList.toggle('alone',$('nameForm').hidden);
   for (const e of $('linkPanel').children) e.classList.toggle('on',e.dataset.stage===stage);
   drawAccount();
 }
@@ -2832,7 +2835,7 @@ function drawAccount() {
     if (left<=0) makeCode();
     else $('qrTime').textContent = 'Good for '+Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
   }
-  $('adminShare').hidden = !share;
+  $('adminShare').hidden = !share || linkStage!=='choose';
   if (!share) return;
   $('shareAdmin').setAttribute('aria-checked',!!share.shared);
   $('shareInfo').textContent = !share.shared ? 'This device has an account of its own.' :
@@ -2843,7 +2846,6 @@ function drawAccount() {
 function openAccount(stage='choose') {
   $('accountError').textContent = $('codeValue').value = '';
   $('nameValue').value = slot?.me?.name || '';
-  $('nameForm').hidden = !slot?.me?.name;
   if (!$('accountDialog').open) $('accountDialog').showModal();
   showStage(stage);
 }

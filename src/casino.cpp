@@ -403,8 +403,7 @@ struct Renderer::SlotScene {
     void worth();
     Renderer& r() const { return p.r; }
     template<class Draw> void paint(const Draw& draw);
-    void sovereign(float x,float y,float size,float drop,float burn,float angle);
-    void burning(const std::string& words,float y,float size,float zoom,float room);
+    void sovereign(float x,float y,float size,float drop,float angle);
     void emperor();
     void fortune();
 };
@@ -2362,8 +2361,8 @@ void Renderer::SlotScene::worth() {
 }
 
 // The player's new body: Carmelo in a cape, with a corn cob for a scepter. The crown falls
-// from the sky until `drop` is 1, and then it burns.
-void Renderer::SlotScene::sovereign(float x,float y,float size,float drop,float burn,float angle) {
+// from the sky until `drop` is 1.
+void Renderer::SlotScene::sovereign(float x,float y,float size,float drop,float angle) {
     const float c=std::cos(angle), s=std::sin(angle), sway=.03f*std::sin(time*2.3f);
     auto on=[&](float dx,float dy) { return std::pair{x+(dx*c-dy*s)*size,y+(dx*s+dy*c)*size}; };
     auto cloth=[&](float ax,float ay,float bx,float by,float dx,float dy,Paint tone) {
@@ -2386,16 +2385,7 @@ void Renderer::SlotScene::sovereign(float x,float y,float size,float drop,float 
     const float crown=size*.40f, fall=(1-drop)*H*1.1f, tip=drop<1 ? .25f*std::sin(time*5)*(1-drop) : 0;
     const auto head=on(.03f,-.455f);
     const float kx=head.first, ky=head.second;
-    if (burn>0) {
-        paint([&](Space& space) {
-            space.flame(2*kx/W-1,1-2*(ky-fall-crown*.62f)/H,crown*1.05f/W*2*.62f,crown*1.45f/H,time,.13f,burn*(1+.25f*v.beat),r().textures[2]);
-        });
-        p.glow(kx,ky-fall-crown*.1f,crown*.5f,crown*.3f,crown*.8f,{1,.45f,.08f,.32f*burn});
-    }
     p.art(Crown,kx,ky-fall,crown,angle+tip);
-    if (burn>0) paint([&](Space& space) {               // Some of it burns in front.
-        space.flame(2*kx/W-1,1-2*(ky-fall+crown*.02f)/H,crown*.95f/W,crown*.62f/H,time*1.1f,.57f,burn*.62f,r().textures[2]);
-    });
 }
 
 // The sky, below everything that comes after it.
@@ -2405,22 +2395,6 @@ template<class Draw> void Renderer::SlotScene::paint(const Draw& draw) {
     glUseProgram(r().slotProgram);
     glBindVertexArray(r().slotArray);
     glBindBuffer(GL_ARRAY_BUFFER,r().slotBuffer);
-    p.use(pictures);
-}
-
-// Letters of gold that burn
-void Renderer::SlotScene::burning(const std::string& words,float y,float size,float zoom,float room) {
-    if (zoom<=0) return;
-    float wide=std::min(p.measure(words,size),room)*zoom;
-    p.glow(W/2,y,wide*.9f,size*.5f*zoom,size*.8f,{1,.35f,.05f,.35f+.2f*v.beat});
-    paint([&](Space& space) {
-        int n=std::max(2,int(wide/(size*.95f)));
-        for (int i=0; i<n; ++i) {
-            float x=W/2+wide*((i+.5f)/n-.5f);
-            space.flame(2*x/W-1,1-2*(y-size*.52f*zoom)/H,size*1.05f*zoom/W,size*1.25f*zoom/H,time,.31f*i+.2f,.85f+.3f*v.beat,r().textures[2]);
-        }
-    });
-    treasure(words,W/2,y,size,zoom,room);
     p.use(pictures);
 }
 
@@ -2497,7 +2471,7 @@ void Renderer::SlotScene::emperor() {
         paint([&](Space& space) { space.draw(sky,aspect); });
         rays(W/2,H*.5f,.25f,{1,.8f,.35f,(.05f+.09f*beat)*out});
         float rise=smooth((e-.15f)/.9f), size=H*.66f*(1+.03f*beat), drop=smooth(1+landed/.55f);
-        sovereign(W/2,H*(1.45f-.90f*rise),size,drop*drop,smooth(landed*3),.03f*std::sin(time*2.6f));
+        sovereign(W/2,H*(1.45f-.90f*rise),size,drop*drop,.03f*std::sin(time*2.6f));
         if (landed>0 && landed<.9f) for (int i=0; i<28; ++i) {
             float a=2*pi*i/28, far=H*(.12f+.85f*(1-std::exp(-landed*3)));
             p.art(Star,W/2+std::cos(a)*far,H*.24f+std::sin(a)*far*.7f,H*.06f*(1-landed/.9f),landed*8+i);
@@ -2506,7 +2480,7 @@ void Renderer::SlotScene::emperor() {
             treasure("SUPREME",W*.5f-std::min(W*.31f,H*.56f),H*.17f,H*.12f,slam(e),W*.4f);
             treasure("GALACTIC",W*.5f+std::min(W*.31f,H*.56f),H*.17f,H*.12f,slam(t-float(s.galactic)),W*.4f);
             treasure("CHICKEN EMPEROR",W/2,H*.885f,H*.15f,slam(t-float(s.emperor))*(1+.03f*beat),W*.94f);
-        } else burning("CROWNED IN FLAME",H*.87f,H*.15f,slam(landed-.35f+.1f)*(1+.03f*beat),W*.92f);
+        } else treasure("CROWNED IN FLAME",W/2,H*.87f,H*.15f,slam(landed-.35f+.1f)*(1+.03f*beat),W*.92f);
         flash(e,1,.35f);
         flash(landed,.7f,.3f);
     } else if (act==Act::King || act==Act::Queen || act==Act::Champion) {
@@ -2534,7 +2508,7 @@ void Renderer::SlotScene::emperor() {
             p.cut(who,x,ground-size*(.42f-.1f*bow),size*float(-side),size,a,skins[size_t(i+n)%4]);
             p.art(n==2 ? int(Star) : int(Crown),x-side*size*(.05f+.30f*bow),ground-size*(.90f-.22f*bow),size*.36f,a);
         }
-        sovereign(W/2,H*.545f,H*(.62f+.05f*n)*(.75f+.25f*slam(since+.1f))*(1+.04f*beat),1,1,(n%2 ? -.06f : .06f)*std::cos(time*3));
+        sovereign(W/2,H*.545f,H*(.62f+.05f*n)*(.75f+.25f*slam(since+.1f))*(1+.04f*beat),1,(n%2 ? -.06f : .06f)*std::cos(time*3));
         treasure(titles[n][0],W/2-std::min(W*.32f,H*.60f),H*.17f,H*.15f,slam(since)*(1+.03f*beat),W*.36f);
         treasure(titles[n][1],W/2+std::min(W*.32f,H*.60f),H*.17f,H*.15f,slam(since-.18f)*(1+.03f*beat),W*.36f);
         flash(since,.8f,.25f);
@@ -2553,19 +2527,19 @@ void Renderer::SlotScene::emperor() {
         const float inside=H*.5f*sky.egg*.95f, leave=smooth((last+.05f)/.7f);
         const float big=H*.52f*(1+.035f*beat), size=inside+(big-inside)*leave;
         const float y=H*(.5f-.5f*sky.eggY)+(leave>0 ? (H*.475f-H*(.5f-.5f*sky.eggY))*leave : 0);
-        sovereign(W/2,y-H*.16f*std::sin(pi*leave)*(leave<1),size,1,1,.04f*std::sin(time*2.6f));
+        sovereign(W/2,y-H*.16f*std::sin(pi*leave)*(leave<1),size,1,.04f*std::sin(time*2.6f));
         for (int i=0; i<26; ++i) {                          // Stars rise from the egg.
             float speed=.22f+.2f*scatter(i,101), a=e*speed+scatter(i,102), part=a-std::floor(a);
             p.art(i%4 ? int(Star) : int(GoldenEgg),W/2+(scatter(i,103)-.5f)*W*(.3f+.8f*part),H*(1.08f-1.2f*part),H*(.02f+.03f*scatter(i,104)),a*6,{1,1,1,smooth(e)*std::sin(pi*part)});
         }
         if (act==Act::Eternal) {
-            burning("ETERNAL",H*.80f,H*.23f,slam(e)*(1+.03f*beat),W*.94f);
+            treasure("ETERNAL",W/2,H*.80f,H*.23f,slam(e)*(1+.03f*beat),W*.94f);
             treasure(s.eternally,W/2,H*.945f,H*.075f,slam(e-.7f),W*.92f);
             flash(e,.9f,.4f);
         } else {
             bool second=last>1.5f;
             treasure(second ? "LONG LIVE THE EMPEROR!" : "YOU ARE THE",W/2,H*.075f,H*(second ? .10f : .085f),slam(second ? last-1.5f : last),W*.92f);
-            burning("SUPREME GALACTIC",H*.76f,H*.125f,slam(last-.15f)*(1+.03f*beat),W*.92f);
+            treasure("SUPREME GALACTIC",W/2,H*.76f,H*.125f,slam(last-.15f)*(1+.03f*beat),W*.92f);
             treasure("CHICKEN EMPEROR",W/2,H*.90f,H*.15f,slam(last-.35f)*(1+.03f*beat),W*.94f);
             flash(last,.7f,.3f);
             p.use(pictures);

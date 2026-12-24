@@ -712,13 +712,15 @@ dialog.wide { width:min(760px,96vw) }
 #cashList strong { flex:1 0 100%; font-size:clamp(14px,4.8vw,21px); white-space:nowrap; font-variant-numeric:tabular-nums; user-select:text; -webkit-user-select:text }
 #accountDialog { width:min(440px,94vw) }
 #nameForm label,#codeForm label { display:block; margin:14px 0 7px }
+#nameForm[hidden] { display:none }
 #nameForm .row,#codeForm .row { gap:9px }
-#nameValue,#codeValue { flex:1; min-width:0; min-height:46px; padding:10px 12px }
+#nameValue,#codeValue { flex:1; width:0; min-width:0; min-height:46px; padding:10px 12px }
 #nameForm button,#codeForm button { width:auto; height:46px; padding:0 18px }
 #codeValue { font-size:20px; letter-spacing:.08em; font-variant-numeric:tabular-nums }
 #linkPanel,#adminShare { margin-top:20px; padding-top:18px; border-top:1px solid var(--line) }
+#linkPanel.alone { margin-top:14px; padding-top:0; border:0 }
 #linkPanel>div { display:none }
-#linkPanel>.on { display:grid; gap:10px }
+#linkPanel>.on { display:grid; grid-template-columns:minmax(0,1fr); gap:10px }
 #linkChoice { display:grid; grid-template-columns:1fr 1fr; gap:9px; margin-top:4px }
 #linkChoice button,#linkPanel [data-back],#absorb { min-height:48px; padding:0 8px; font-size:16px }
 #qr { width:min(260px,100%); margin:6px auto 0 }
@@ -727,7 +729,7 @@ dialog.wide { width:min(760px,96vw) }
 #qrTime { text-align:center }
 #scanPhoto { display:grid; place-content:center; height:52px; margin-top:4px; border-radius:14px; cursor:pointer; font-weight:650; background:linear-gradient(120deg,#ffbd7c,#ff9b50); color:#321b0e }
 #scanPhoto:focus-within { outline:3px solid var(--gold); outline-offset:3px }
-#adminShare { display:grid; gap:10px }
+#adminShare { display:grid; grid-template-columns:minmax(0,1fr); gap:10px }
 #adminShare[hidden] { display:none }
 #shareAdmin { text-align:left }
 #debugEvents fieldset { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:16px }

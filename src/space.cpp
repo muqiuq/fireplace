@@ -268,25 +268,6 @@ out vec4 color;
 uniform sampler2D canvas;
 void main() { color = texture(canvas,p*0.5+0.5); }
 )";
-constexpr auto fireShader=R"(
-in vec2 p;
-out vec4 color;
-uniform sampler2D noise;
-uniform float time, seed, strength;
-void main() {
-    float y = p.y*0.5+0.5;
-    vec2 q = vec2(p.x*0.55+seed,y*0.42-time*0.62);
-    float a = texture(noise,q).r-0.5, b = texture(noise,q*2.1+vec2(0.3,-time*0.5)).g-0.5, c = texture(noise,q*4.3+vec2(0.7,-time*0.9)).b-0.5;
-    float x = p.x+(a*1.5+b*0.8)*y*1.1;
-    float body = 1.0-pow(abs(x)/(0.80*sqrt(max(1.0-y*0.72,0.05))),2.2);
-    float heat = (body-y*1.05+(a*1.7+b*1.5+c*0.9)*(0.35+y))*strength;
-    heat *= smoothstep(0.0,0.10,y)*smoothstep(1.0,0.8,abs(p.x))*smoothstep(1.0,0.75,y);
-    heat = clamp(heat*1.7,0.0,1.6);
-    vec3 fire = vec3(1.25,0.0,0.0)*smoothstep(0.0,0.45,heat)+vec3(0.0,0.68,0.0)*smoothstep(0.12,0.95,heat)+vec3(0.0,0.10,0.55)*smoothstep(0.75,1.6,heat);
-    color = vec4(min(fire,1.0),smoothstep(0.0,0.7,heat)*0.85);
-}
-)";
-
 struct Vector { double x, y, z; };
 Vector operator*(Vector a,double s) { return {a.x*s,a.y*s,a.z*s}; }
 Vector operator+(Vector a,Vector b) { return {a.x+b.x,a.y+b.y,a.z+b.z}; }
@@ -333,7 +314,7 @@ Space::Space(const std::string& folder,bool small) : small(small) {
 Space::~Space() {
     reader.join();
     glDeleteTextures(Count,textures.data());
-    for (unsigned program:{sky,cosmos,fire,copy}) if (program) glDeleteProgram(program);
+    for (unsigned program:{sky,cosmos,copy}) if (program) glDeleteProgram(program);
     if (array) glDeleteVertexArrays(1,&array);
     if (buffer) glDeleteBuffers(1,&buffer);
     if (canvas) glDeleteFramebuffers(1,&canvas);
@@ -345,7 +326,6 @@ bool Space::prepare() {
     if (!sky) {
         sky=gl::program(vertexShader,(std::string(starShader)+skyShader).c_str());
         cosmos=gl::program(vertexShader,(std::string(starShader)+cosmosShader).c_str());
-        fire=gl::program(vertexShader,fireShader);
         copy=gl::program(vertexShader,copyShader);
         glGenVertexArrays(1,&array);
         glGenBuffers(1,&buffer);
@@ -498,20 +478,4 @@ void Space::draw(const Cosmos& s,float aspect) {
     glUniform1f(at("focalLength"),focal);
     glUniform1f(at("aspect"),aspect);
     fill();
-}
-
-void Space::flame(float x,float y,float halfW,float halfH,float time,float seed,float strength,unsigned noise) {
-    finish();
-    glUseProgram(fire);
-    glBindVertexArray(array);
-    auto at=[&](const char* name) { return glGetUniformLocation(fire,name); };
-    glActiveTexture(GL_TEXTURE0+firstUnit);
-    glBindTexture(GL_TEXTURE_2D,noise);
-    glUniform1i(at("noise"),firstUnit);
-    glUniform1f(at("time"),time);
-    glUniform1f(at("seed"),seed);
-    glUniform1f(at("strength"),strength);
-    glUniform1f(at("aspect"),1);
-    glUniform4f(at("place"),x,y,halfW,halfH);
-    glDrawArrays(GL_TRIANGLE_STRIP,0,4);
 }

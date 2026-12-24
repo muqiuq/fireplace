@@ -433,7 +433,7 @@ fireworks. Every tap on **CHEER!** launches a rocket. The credits you won appear
 
 **The golden egg** pays 10× and the whole pot. The pot is always visible and grows by 2% of every bet. But first comes the
 triumph: one of four songs plays, and the camera leaves the Alps, the Earth, the Moon, the Sun and the Milky Way behind.
-Out there you become the **Supreme Galactic Chicken Emperor**, King of Kings and Queen of Queens, crowned in flame. Every
+Out there you become the **Supreme Galactic Chicken Emperor**, King of Kings and Queen of Queens. Every
 title appears when it is sung. It takes about 20 seconds, as long as the song, and other music waits. Every tap on **HAIL!**
 launches a rocket. The credits you won appear at the end. The pictures of the Earth, the Moon and the galaxies come from
 [NASA](artwork.md#assetsspace). Back at the

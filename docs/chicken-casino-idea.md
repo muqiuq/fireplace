@@ -23,6 +23,8 @@ and prizes are unchanged.
 In 1.1.27: several people play roulette at the same time, each with their own account, chips and color. Two devices can share an account
 with a QR code, and all admins share one by default. Chances and prizes are unchanged.
 
+In 1.1.28: the triumph of the golden egg has no flames any more.
+
 Still open: party mode, your own recorded shouts, and the bandage, wool jumper, costumes, hen visits and
 "union" sign from section 5. What differed from the idea in 1.1.20:
 
