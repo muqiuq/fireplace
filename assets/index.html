@@ -260,7 +260,7 @@
           <button type="button" class="outline" id="payIn">Pay in</button>
           <button type="button" class="outline" id="payOut">Pay out</button>
           <button type="button" class="outline" id="cashOut" hidden>Cash out</button>
-          <button type="button" class="outline" id="rename">Rename</button>
+          <button type="button" class="outline" id="openAccount" aria-haspopup="dialog">Account</button>
           <button type="button" class="outline" id="leaveSeat">I’m done</button>
         </div>
       </div>
@@ -315,6 +315,7 @@
             <button type="button" aria-label="Lane 4">4</button>
           </div>
           <div id="tableBet">
+            <div id="tableGuests" role="list" aria-label="Players at the table"></div>
             <div id="tableChips" role="radiogroup" aria-label="Chip"></div>
             <div id="tableSpots"></div>
           </div>
@@ -749,14 +750,67 @@
   <div id="cashError" class="error" role="alert"></div>
   <ul id="cashList" class="list"></ul>
 </dialog>
-<dialog id="nameDialog" class="card inside" aria-labelledby="nameTitle">
-  <h1 id="nameTitle">Your name</h1>
+<dialog id="accountDialog" class="card inside" aria-labelledby="accountTitle">
+  <div class="row">
+    <h1 id="accountTitle">Your account</h1>
+    <button class="iconBtn" id="closeAccount" aria-label="Close">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+    </button>
+  </div>
   <form id="nameForm">
-    <label for="nameValue">The fireplace shows it while you play</label>
-    <input id="nameValue" maxlength="20" autocomplete="off" required>
-    <div id="nameError" class="error" role="alert"></div>
-    <div class="row actionsRow"><button type="button" id="cancelName">Cancel</button><button class="primary" id="saveName">Save</button></div>
+    <label for="nameValue">Name on the fireplace</label>
+    <div class="row">
+      <input id="nameValue" maxlength="20" autocomplete="off" required>
+      <button class="outline" id="saveName">Rename</button>
+    </div>
   </form>
+  <section id="linkPanel">
+    <div data-stage="choose">
+      <strong>Same account on another device</strong>
+      <div class="muted" id="linkInfo"></div>
+      <div id="linkChoice">
+        <button type="button" class="outline" id="showCode">Show QR code</button>
+        <button type="button" class="outline" id="scanCode">Scan QR code</button>
+      </div>
+      <button type="button" class="small subtle" id="unlink">Separate this device</button>
+    </div>
+    <div data-stage="show">
+      <strong>Scan this with the other device</strong>
+      <div class="muted">Its camera app is enough. Or open Fireplace there and tap Account, Scan QR code.</div>
+      <div id="qr" role="img" aria-label="QR code to link another device"></div>
+      <div id="qrDigits"></div>
+      <div class="muted" id="qrTime"></div>
+      <button type="button" class="outline" data-back>Back</button>
+    </div>
+    <div data-stage="scan">
+      <strong>Scan the code of the other device</strong>
+      <div class="muted">Tap Account, Show QR code there. Then take a photo of it here, or just point your camera app at it.</div>
+      <label class="primary" id="scanPhoto"><span>Take a photo</span><input type="file" id="scanFile" accept="image/*" capture="environment" class="sr"></label>
+      <form id="codeForm">
+        <label for="codeValue">Or type the eight digits</label>
+        <div class="row">
+          <input id="codeValue" inputmode="numeric" pattern="[0-9]{4} ?[0-9]{4}" maxlength="9" autocomplete="off" placeholder="0000 0000" required>
+          <button class="outline">Next</button>
+        </div>
+      </form>
+      <button type="button" class="outline" data-back>Back</button>
+    </div>
+    <div data-stage="ask">
+      <strong id="linkTitle"></strong>
+      <div class="muted" id="linkText"></div>
+      <div class="row actionsRow"><button type="button" data-back>Cancel</button><button type="button" class="primary" id="linkGo">Link</button></div>
+    </div>
+    <div data-stage="done">
+      <strong id="linkDone" role="status"></strong>
+      <button type="button" class="outline" data-back>OK</button>
+    </div>
+  </section>
+  <section id="adminShare" hidden>
+    <button class="row" type="button" role="switch" aria-checked="true" id="shareAdmin"><span>Use the admin account on this device</span><i aria-hidden="true"></i></button>
+    <div class="muted" id="shareInfo"></div>
+    <button type="button" class="outline" id="absorb"></button>
+  </section>
+  <div id="accountError" class="error" role="alert"></div>
 </dialog>
 <dialog id="debugDialog" class="card inside" aria-labelledby="debugTitle">
   <div class="row">

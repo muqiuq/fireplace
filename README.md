@@ -56,8 +56,9 @@ Listen to the coals crackle, put on a song, or hide a message in the flames.
   finally the universe behind, with real pictures from NASA.
 - **Something always happens.** Whack the fox, bet on a hen, find Carmelo under the buckets, help him cross the road,
   build a tower of hens, sing with the choir or stop the escape from the slaughterhouse.
-- **[Roulette](docs/features.md#roulette)** with zero and double zero. Everybody puts chips on the same table.
+- **[Roulette](docs/features.md#roulette)** with zero and double zero. Up to eight players put their own chips on the same table, each in their own color.
 - **[Your own money](docs/features.md#accounts).** Pay out into your pocket and in again, or let an admin give everybody their own account.
+  [Link two devices](docs/features.md#link-devices) with a QR code to share one.
   [Cash out](docs/features.md#cash-out) sends a signed code to a system of your choice.
   Now and then, somebody turns off the light.
 - **Your timing, aim and thumbs count.** Pushing works best when the whole room helps.

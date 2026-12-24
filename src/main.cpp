@@ -62,7 +62,7 @@ constexpr const char* scenes[]={"idle","spin","hold","win","lose","feathers","wi
     "taken","burnt","aim","flight","land","push","pop","hatch","fried","boiled","easter","golden","triumph",
     "smoke","basket","full","hens","wheel","spins","overrun","stampede","finale","points","rain","eggs",
     "pair","mark","ready","whack","race","finish","buckets","found","road","crossed","honk","tower","timber","choir","sing",
-    "chop","chopped","table","roll","lucky","champion","crown","world","papers","blackout","ufo","giant","parade","parachute","disco","splats","quake"};
+    "chop","chopped","table","roll","lucky","party","lastbets","winners","champion","crown","world","papers","blackout","ufo","giant","parade","parachute","disco","splats","quake"};
 
 void help() {
     std::cout << R"(Usage: fireplace [options]
@@ -274,6 +274,28 @@ void prepareSlot(std::optional<SlotMachine>& slot,const Options& options,const s
     slot->open();
     slot->select(1|16,2);
     if (scene=="idle") return;
+    if (scene=="party" || scene=="lastbets" || scene=="winners") {
+        // Friends with accounts of their own at one table
+        namespace rl=roulette;
+        const int friends=scene=="winners" ? 3 : scene=="party" ? 7 : 4;
+        slot->close();
+        slot->personalise(true,"0");
+        for (int i=0; i<friends; ++i) {
+            auto who=std::to_string(i);
+            slot->play(SlotMachine::Machine::Roulette,who);
+            if (i) slot->credit(20000,i+1);
+            slot->bet(rl::Red,100*(1+i%4*5),who);
+            if (i%2) slot->bet(17,500,who);
+            slot->bet(i%3 ? 8+3*i : 17,1000+100*i,who);
+            slot->bet(rl::Dozen1+i%3,300,who);
+        }
+        if (scene=="party") return;
+        if (scene=="lastbets") { slot->roll("1"); slot->roll("2"); wait(11.4); return; }
+        script->numbers={17};
+        for (int i=0; i<friends; ++i) slot->roll(std::to_string(i));
+        wait(SlotMachine::rollSeconds+1);
+        return;
+    }
     if (scene=="table" || scene=="roll" || scene=="lucky") {
         namespace rl=roulette;
         slot->play(SlotMachine::Machine::Roulette);

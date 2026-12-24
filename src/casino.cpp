@@ -1985,7 +1985,16 @@ void Renderer::SlotScene::table() {
     }
     bool told=v.pocket>=0 && (rolls || at<9);
     float since=rolls ? at-float(Slot::ballStops) : at+float(Slot::rollSeconds-Slot::ballStops);
-    if (told) {
+    if (v.closing>=0) {
+        // Everybody hurries.
+        float d=R*.74f, beat=1-std::fmod(float(v.closing),1.f);
+        bool hot=v.closing<5;
+        p.glow(cx,cy,d*.7f,d*.7f,R*.25f,{1,hot ? .4f : .9f,.3f,.5f});
+        p.box(cx,cy,d*1.08f,d*1.08f,d*.54f,{1,.9f,.6f,1});
+        p.box(cx,cy,d,d,d/2,hot ? red : Paint{.12f,.08f,.16f,1});
+        p.bold(std::to_string(int(std::ceil(v.closing))),cx,cy-R*.04f,R*.36f,0,{1,1,1,1},1e6f,1+(hot ? .18f : .06f)*(1-beat));
+        p.text("LAST BETS",cx,cy+R*.21f,R*.085f,0,cream);
+    } else if (told) {
         float d=R*.74f*pop(since);
         p.glow(cx,cy,d*.7f,d*.7f,R*.25f,{1,.9f,.5f,.5f});
         p.box(cx,cy,d*1.08f,d*1.08f,d*.54f,{1,.9f,.6f,1});
@@ -1995,6 +2004,9 @@ void Renderer::SlotScene::table() {
 
     // The table
     float left=cx+R*1.16f, right=W-H*.055f, cw=(right-left)/14, ch=std::min(H*.115f,cw*1.75f), top=H*.075f, chip=std::min(cw*.94f,ch*.74f);
+    // Several stacks on one field overlap: side by side on a wide field, else one above the other.
+    auto people=[&](int spot) { return int(std::count_if(v.guests.begin(),v.guests.end(),[&](const auto& guest) { return guest.bets[size_t(spot)]>0; })); };
+    auto spread=[&](int n,bool wide) { return n<2 ? 0 : chip*std::min(.3f*float(n-1),wide ? .62f : .5f); };
     auto cell=[&](int spot,float x,float y,float w,float h,Paint c,const std::string& words,float size) {
         bool hit=told && rl::wins(spot,v.pocket);
         if (hit) p.glow(x,y,w,h,H*.02f,{1,.85f,.3f,.55f+.35f*std::sin(time*9)});
@@ -2002,13 +2014,30 @@ void Renderer::SlotScene::table() {
         p.box(x,y,w-(hit ? 8 : 5),h-(hit ? 8 : 5),H*.007f,c);
         // Wide fields keep their words next to the chips.
         bool shares=w>1.2f*h && v.bets[size_t(spot)];
-        p.text(words,shares ? x-chip*.45f : x,y,size,0,{1,1,1,1},shares ? w-chip*1.15f : w*.94f);
+        float taken=shares ? chip*1.05f+spread(people(spot),true) : 0;
+        p.text(words,x-taken*.45f,y,size,0,{1,1,1,1},shares ? w-taken-chip*.1f : w*.94f);
     };
-    struct Chip { float x, y; int amount; };
+    // With accounts of their own, everybody has a color. Otherwise it shows the value.
+    constexpr Paint colors[]={{.15f,.45f,.95f,1},{.95f,.45f,.2f,1},{.55f,.25f,.85f,1},{.93f,.72f,.08f,1},{.1f,.68f,.72f,1},{.95f,.4f,.7f,1},{.5f,.5f,.55f,1},{.5f,.75f,.15f,1}};
+    static_assert(std::size(colors)==size_t(Slot::guestLimit));
+    auto value=[](int amount) { return amount>=5000 ? Paint{.95f,.7f,.1f,1} : amount>=1000 ? Paint{.55f,.25f,.85f,1} : amount>=500 ? Paint{.15f,.45f,.95f,1} : Paint{.95f,.45f,.2f,1}; };
+    struct Chip { float x, y; int amount; Paint color; float size; };
     std::vector<Chip> chips;
     auto spot=[&](int n,float x,float y,float w,float h,Paint c,const std::string& words,float size) {
         cell(n,x,y,w,h,c,words,size);
-        if (int amount=v.bets[size_t(n)]) chips.push_back({w>1.2f*h ? x+w/2-chip*.58f : x,y,amount});
+        int amount=v.bets[size_t(n)];
+        if (!amount) return;
+        float at=w>1.2f*h ? x+w/2-chip*.58f : x;
+        if (v.guests.empty()) { chips.push_back({at,y,amount,value(amount),chip}); return; }
+        const int all=people(n);
+        const bool wide=w>1.2f*h;
+        float small=chip*(all>1 ? .8f : 1), far=spread(all,wide);
+        int i=0;
+        for (const auto& guest:v.guests) if (int own=guest.bets[size_t(n)]) {
+            float part=all>1 ? float(i++)/float(all-1) : .5f;
+            if (wide) chips.push_back({at+(all>1 ? chip*.1f+far*(part-1) : 0),y,own,colors[guest.color],small});
+            else chips.push_back({x+chip*.16f*(all>1 ? 2*part-1 : 0),y+far*(part-.5f),own,colors[guest.color],small});
+        }
     };
     float num=std::min(H*.05f,cw*.62f);
     spot(rl::doubleZero,left+cw/2,top+ch*.75f,cw,ch*1.5f,green,"00",num);
@@ -2023,11 +2052,10 @@ void Renderer::SlotScene::table() {
     const Side sides[]={{rl::Low,"1 – 18",felt},{rl::Even,"EVEN",felt},{rl::Red,"RED",red},{rl::Black,"BLACK",black},{rl::Odd,"ODD",felt},{rl::High,"19 – 36",felt}};
     for (int i=0; i<6; ++i) spot(sides[i].spot,left+cw*(2+2*i),y2,cw*2,low,sides[i].c,sides[i].words,num*.82f);
     for (const auto& c:chips) {
-        Paint color=c.amount>=5000 ? Paint{.95f,.7f,.1f,1} : c.amount>=1000 ? Paint{.55f,.25f,.85f,1} : c.amount>=500 ? Paint{.15f,.45f,.95f,1} : Paint{.95f,.45f,.2f,1};
-        float d=chip;
+        float d=c.size;
         p.glow(c.x,c.y+d*.06f,d*.8f,d*.8f,d*.2f,{0,0,0,.6f});
         p.box(c.x,c.y,d,d,d/2,{1,1,1,1});
-        p.box(c.x,c.y,d*.9f,d*.9f,d*.45f,color);
+        p.box(c.x,c.y,d*.9f,d*.9f,d*.45f,c.color);
         p.box(c.x,c.y,d*.68f,d*.68f,d*.34f,{1,1,1,.92f});
         auto words=c.amount<1000 ? std::to_string(c.amount) : std::to_string(c.amount/1000)+(c.amount%1000 ? "."+std::to_string(c.amount%1000/100) : "")+"k";
         p.text(words,c.x,c.y,d*.34f,0,ink,d*.72f);
@@ -2046,10 +2074,30 @@ void Renderer::SlotScene::table() {
 
     // Money along the bottom, and Carmelo is the croupier.
     float line=H*.865f, room=W*.26f;
-    p.text(v.personal && !v.player.empty() ? v.player : "CREDIT",W*.035f,line,H*.034f,-1,muted,room);
-    p.text(Slot::credits(v.credit),W*.035f,line+H*.065f,H*.066f,-1,gold,room);
-    p.text("BET",cx+R*.35f,line,H*.034f,-1,muted);
-    p.text(v.total ? Slot::credits(v.total) : "–",cx+R*.35f,line+H*.065f,H*.066f,-1,cream,left-cx-R*.35f-H*.03f);
+    if (v.personal) {
+        // Who plays, with which color, and who is ready
+        int people=int(v.guests.size()), columns=std::max(2,(people+1)/2), rows=people>2 ? 2 : 1;
+        float width=(left-H*.02f-W*.03f)/columns, d=H*.05f;
+        for (int i=0; i<people; ++i) {
+            const auto& guest=v.guests[size_t(i)];
+            float x=W*.03f+width*(i%columns), y=rows>1 ? H*(.848f+.078f*(i/columns)) : H*.885f;
+            bool won=guest.payout && at<8 && !v.total;
+            p.box(x+d/2,y,d,d,d/2,{1,1,1,1});
+            p.box(x+d/2,y,d*.88f,d*.88f,d*.44f,colors[guest.color]);
+            if (guest.ready) {                      // A tick
+                p.line(x+d*.28f,y+d*.02f,x+d*.44f,y+d*.2f,d*.12f,{1,1,1,1});
+                p.line(x+d*.44f,y+d*.2f,x+d*.74f,y-d*.2f,d*.12f,{1,1,1,1});
+            }
+            p.text(guest.name,x+d*1.2f,y-H*.015f,H*.03f,-1,cream,width-d*1.35f);
+            p.text(won ? "+ "+Slot::credits(guest.payout) : guest.total ? Slot::credits(guest.total) : "–",x+d*1.2f,y+H*.018f,H*.03f,-1,won ? yellow : guest.total ? gold : muted,width-d*1.35f);
+        }
+        if (!people) p.text("EVERYBODY CAN PLAY",W*.035f,line+H*.03f,H*.04f,-1,muted,left-W*.05f);
+    } else {
+        p.text("CREDIT",W*.035f,line,H*.034f,-1,muted,room);
+        p.text(Slot::credits(v.credit),W*.035f,line+H*.065f,H*.066f,-1,gold,room);
+        p.text("BET",cx+R*.35f,line,H*.034f,-1,muted);
+        p.text(v.total ? Slot::credits(v.total) : "–",cx+R*.35f,line+H*.065f,H*.066f,-1,cream,left-cx-R*.35f-H*.03f);
+    }
     float big=H*.27f, bx=W-H*.17f, floor=H*.965f, hop=win && at<5 ? H*.03f*std::abs(std::sin(at*7)) : H*.004f*std::sin(time*2.5f);
     p.glow(bx,floor-H*.01f,big*.35f,H*.004f,H*.025f,{0,0,0,.5f});
     p.art(win && at<5 ? int(Proud) : rolls ? int(Squawk) : int(Normal),bx,floor-big*.43f-hop,big,rolls ? .04f*std::sin(time*11) : .02f*std::sin(time*2));
@@ -2059,14 +2107,30 @@ void Renderer::SlotScene::table() {
     int n=int(v.serial);
     if (rolls) words=at<3 ? pick({"Rien ne va plus.\nThat’s French.","Round it goes.\nI feel sick.","Is that an egg?\nIT’S AN EGG?!"},n) : v.pocket<0 ? pick({"No more bets!\nNo more corn!","I can’t look.","Come on, zero…\nI mean, good luck!"},n) : nullptr;
     else if (fresh && at<7) words=win ? pick({"We’re rich!\nWell, you are.","Who let\nyou in here?","Tip the croupier.\nHe takes corn."},n) : pick({"The house wins.\nI live there.","So close.\nNot really.","It’s chicken feed.\nLet it go."},n);
-    else if (!v.player.empty() || !v.personal) { if (std::fmod(v.time,11.)<6) words=v.total ? "Interesting.\nVery brave." : pick({"Place your bets!\nOr your eggs.","Red or black?\nI’m more of a white.","I studied law\nfor this."},int(v.time/11)); }
-    bubble(words,bx-big*.5f,floor-big*.36f,H*.034f,-1,rolls ? (at<3 ? at : at-3) : fresh && at<7 ? at : float(std::fmod(v.time,11.)));
+    else if (v.closing>=0) words=v.closing>5 ? "Last bets!\nAnyone? Anyone?" : "Quick, quick!\nI mean: cluck!";
+    else { if (std::fmod(v.time,11.)<6) words=v.total ? "Interesting.\nVery brave." : pick({"Place your bets!\nOr your eggs.","Red or black?\nI’m more of a white.","I studied law\nfor this."},int(v.time/11)); }
+    bubble(words,bx-big*.5f,floor-big*.36f,H*.034f,-1,rolls ? (at<3 ? at : at-3) : fresh && at<7 ? at : v.closing>=0 ? float(v.closing>5 ? Slot::lastBetsSeconds-v.closing : 5-v.closing) : float(std::fmod(v.time,11.)));
     if (win && at<5.5f && !v.total) {
         confetti(at,v.payout>=20000 ? 120 : 70,false);
         float x=(left+right)/2, y=top+ch*1.7f;
         p.box(x,y-H*.02f,(right-left)*.98f*pop(at),H*.29f*pop(at),H*.03f,{.02f,.06f,.04f,.88f});
-        p.bold("YOU WIN",x,y-H*.1f,H*.06f,0,cream,1e6f,pop(at));
-        p.bold(Slot::credits(v.payout),x,y+H*.02f,H*.15f,0,yellow,(right-left)*.95f,pop(at-.15f));
+        std::vector<const Slot::Guest*> winners;
+        for (const auto& guest:v.guests) if (guest.payout) winners.push_back(&guest);
+        if (winners.size()<2) {
+            p.bold(winners.empty() ? "YOU WIN" : winners[0]->name+" WINS",x,y-H*.1f,H*.06f,0,cream,(right-left)*.9f,pop(at));
+            p.bold(Slot::credits(v.payout),x,y+H*.02f,H*.15f,0,yellow,(right-left)*.95f,pop(at-.15f));
+        } else {
+            // The luckiest four
+            std::stable_sort(winners.begin(),winners.end(),[](auto* a,auto* b) { return a->payout>b->payout; });
+            int n=int(std::min<size_t>(winners.size(),4));
+            float each=H*.25f/n, size=std::min(each*.72f,H*.085f);
+            for (int i=0; i<n; ++i) {
+                float row=y-H*.02f+each*(i-(n-1)*.5f), show=pop(at-.12f*i);
+                p.box(left+(right-left)*.07f,row,size*.7f*show,size*.7f*show,size*.35f*show,colors[winners[size_t(i)]->color]);
+                p.bold(winners[size_t(i)]->name,left+(right-left)*.12f,row,size,-1,cream,(right-left)*.42f,show);
+                p.bold(Slot::credits(winners[size_t(i)]->payout),right-(right-left)*.05f,row,size,1,yellow,(right-left)*.36f,show);
+            }
+        }
     }
     // The message sits under the history, left of Carmelo.
     float free=bx-big*.5f-left;

@@ -94,9 +94,9 @@ Fireplace only simulates these colors. Don’t throw chemicals into a real fire.
 | Screen on | `/button/screen-on/<token>` | Wakes all Raspberry Pi displays. |
 | Screen off | `/button/screen-off/<token>` | Puts Raspberry Pi displays in standby. Fire and music continue. |
 | Clean up colors | `/button/chemicals-clear/<token>` | Removes all chemicals. The flames return to their natural color within seconds. |
-| Slot machine, main button | `/button/slot-main/<token>` | Opens the casino, then does what the big button on the phone does: spin, shoo, take him out, throw, push, cluck, cheer, hop, drop or chop. At the roulette table: spin, or the same bets again. |
-| Slot machine, buttons 1 to 4 | `/button/slot-1/<token>` to `/button/slot-4/<token>` | Pick lemon, grapes, melon or strawberry. A third fruit replaces the other two. During a spin, 1 to 3 hold or release a reel. In the games they choose a lane, hole, hen, bucket or note. At the slingshot, 1 and 2 pull less or more, 3 and 4 aim lower or higher. At the roulette table they bet 100 C on red, black, odd or even. |
-| Slot machine, add credits | `/button/slot-credit/<token>/1000` | Adds 1’000 C. Replace the last number with 100 to 100000, in steps of 100. With [personal accounts](#accounts) they go to whoever is playing. **This URL needs no admin PIN.** |
+| Slot machine, main button | `/button/slot-main/<token>` | Opens the casino, then does what the big button on the phone does: spin, shoo, take him out, throw, push, cluck, cheer, hop, drop or chop. At the roulette table: spin, or the same bets again. With [personal accounts](#accounts) it only asks for the last bets. |
+| Slot machine, buttons 1 to 4 | `/button/slot-1/<token>` to `/button/slot-4/<token>` | Pick lemon, grapes, melon or strawberry. A third fruit replaces the other two. During a spin, 1 to 3 hold or release a reel. In the games they choose a lane, hole, hen, bucket or note. At the slingshot, 1 and 2 pull less or more, 3 and 4 aim lower or higher. At the roulette table they bet 100 C on red, black, odd or even, but not with personal accounts. |
+| Slot machine, add credits | `/button/slot-credit/<token>/1000` | Adds 1’000 C. Replace the last number with 100 to 100000, in steps of 100. With [personal accounts](#accounts) they go to whoever is playing. If several people sit at the roulette table, it returns 409. **This URL needs no admin PIN.** |
 
 Screen requests return HTTP 202 while the Pi applies the change. The next scheduled switch still takes effect.
 Add log returns HTTP 200 with the effect and log count, such as `{"effect":"log","logs":5}`. Fire, color and
@@ -472,7 +472,18 @@ Tap **Roulette** in **Casino**. The wheel has 38 pockets: 1 to 36, the zero and 
 
 These are the usual rules of the American wheel. Every pocket is equally likely, and with 0 and 00 only their own number
 wins. On average the table pays back 94.7% of the bets, so more than the slot machine. It takes at most 20’000 C a
-game. Roulette adds no eggs and leaves the pot alone. The screen shows the last numbers.
+game from each player. Roulette adds no eggs and leaves the pot alone. The screen shows the last numbers.
+
+**Playing together:** without [personal accounts](#accounts), everybody puts chips on the table with the credits in the machine. With them,
+up to eight people play at the same time, each with their own credits and a color of their own:
+
+- The screen shows whose chips lie where, and what everybody bets and wins. On your phone, your chips show their value and those of the
+  others are dots.
+- Tap **I’M READY** when you are done. The ball rolls as soon as all are ready. The first one who is ready starts a countdown of 15 seconds
+  for the last bets, so nobody can hold up the table. If you play alone, it rolls at once.
+- Whoever has chips on the table when the time is over plays, ready or not. Changing your bets means you aren’t ready any more.
+- **I’m done** takes your chips off the table and gives up your place. Without chips you lose it 30 seconds after your last tap if somebody
+  else needs it.
 
 <a id="accounts"></a>
 #### Money and accounts
@@ -491,13 +502,32 @@ its access to the pocket.
    move to your account.
 2. Tap **+** beside an account to add credits. The list shows the credits, games and wins of everybody. The trash button removes an account and its
    credits.
-3. Whoever taps **PLAY** gets the seat and plays with their account. The others see who plays. They can cheer and cluck, but not
-   touch anything else.
+3. At the slot machine, whoever taps **PLAY** gets the seat and plays with their account. The others see who plays. They can cheer and
+   cluck, but not touch anything else. At the [roulette](#roulette) table, everybody plays at the same time.
 4. **I’m done** frees the seat. After 30 seconds without a tap, somebody else can take it, and after five minutes the casino closes.
    A game that is running always ends first.
 
-Every account starts with a funny name and no credits. Tap **Rename** to change yours. The pot and the egg basket belong to everybody.
+Every account starts with a funny name and no credits. Tap **Account**, then **Rename** to change yours. The pot and the egg basket belong to everybody.
 Turning personal accounts off keeps all of them, and everybody can pay their credits into the machine.
+
+<a id="link-devices"></a>
+**One account on several devices:** link your phone and your tablet, or play as a team with a friend.
+
+1. On one device, tap **Account** in **Casino**, then **Show QR code**.
+2. Point the camera app of the other device at it and open the address. A device that is new to this fireplace pairs first. If the
+   camera opens a different browser from the one you use, tap **Account** and **Scan QR code** in yours instead, and take a photo of the code or
+   type its eight digits.
+3. Tap **Link** on the second device.
+
+Both devices now use the account of the device that has shown the code. Their credits, games and codes from
+[cashing out](#cash-out) are added together, unless that makes more than 1’000’000 C. A code works once and for three minutes.
+**Separate this device** gives the device a new, empty account. The credits stay with the others. It works the same
+with pockets, without personal accounts. The page can’t show a live camera picture, because browsers only allow that with HTTPS.
+
+**The account of the admins:** all devices that are logged in as admin share one account. The first one brings its own account and
+its credits. If another device had credits before, they wait until it logs out as admin, or you move them with
+**Account** and **Move … into the admin account**. There you can also turn off **Use the admin account on this device**, until the next login.
+Turning off the admin PIN leaves the shared account to the device that does it.
 
 <a id="cash-out"></a>
 **Cash out:** with an [admin PIN](#admins), credits can also leave the fireplace as a code for another system, such as a
@@ -572,7 +602,7 @@ With a keyboard on the fireplace computer:
 | **←** or **→** | Lower or raise the bet, or change the angle of the slingshot |
 | **↑** or **↓** | Change the force of the slingshot |
 | **Space** | Spin, shoo, take him out, throw, push, cluck, cheer, hop, drop or chop |
-| **1**–**5**, **←**, **→** | At the roulette table: 100 C on red, black, odd, even or 1 – 18, no bets, the same bets |
+| **1**–**5**, **←**, **→** | At the roulette table: 100 C on red, black, odd, even or 1 – 18, no bets, the same bets. With personal accounts, only **Space** works and asks for the last bets |
 | **S** | Return to the fire |
 
 The credits, the accounts, the pot and the egg basket are saved in `~/.fireplace/slot.tsv`.
@@ -653,6 +683,8 @@ From then on, only admins can
 - use the [debug mode](#slot-machine) of the slot machine,
 - delete music,
 - see **HTTP endpoints** and change the PIN there.
+
+In the casino, all admins [share one account](#accounts).
 
 Everything else stays open to all paired devices. The URLs you have created keep working without a PIN, including the
 one that adds credits.

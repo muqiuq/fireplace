@@ -1,32 +1,40 @@
 #pragma once
 
 #include <iosfwd>
+#include <set>
 #include <string>
 #include <vector>
 
-// One purse of play money for every browser. The key belongs to its pairing and never
-// leaves this computer. Phones only see the number and the name.
+// A purse of play money. It belongs to one browser, or to several that were linked. Their
+// keys belong to the pairings and never leave this computer. Phones only see the number and
+// the name.
 struct Purse {
     int id=0;
-    std::string key, name;
+    std::vector<std::string> keys;
+    std::string name;
     int balance=0;
+    int pending=0;                                  // A prize while the ball still rolls
     long long games=0, played=0, won=0;
+    bool owns(const std::string& key) const;
 };
 
 // Credits that left the fireplace as a code. Open until the other system has agreed.
 struct Voucher {
-    std::string key, code, date;                    // The key of the purse, as above
+    int purse=0;
+    std::string code, date;
     int amount=0;
     bool open=true;
 };
 
 struct Purses {
     bool personal=false;                            // Everybody plays with their own purse
-    int player=0;                                   // Whose money is in the machine, or 0
+    int player=0;                                   // Whose money is in the slot machine, or 0
     std::vector<Purse> all;
     std::vector<Voucher> vouchers;                  // The oldest first
+    std::set<std::string> apart;                    // Admins' browsers that keep a purse of their own
     int serial=-1;                                  // Of the last code, or -1
 
+    static constexpr const char* admin="admin";     // The key that all other admins' browsers share
     static constexpr size_t plenty=100;             // From here on, new ones replace old empty ones
     static constexpr int nameLimit=20;
     static constexpr size_t memory=200;             // Vouchers to remember
@@ -37,8 +45,14 @@ struct Purses {
     // Finds the purse of this browser, or makes one with a funny name.
     Purse& enroll(const std::string& key);
     void remove(int id);
-    Voucher* waiting(const std::string& key);
-    const Voucher* waiting(const std::string& key) const;
+    // Everything in `from` moves to `into`: browsers, money, history and codes.
+    void fuse(int from,int into);
+    // This browser has no purse any more. The purse stays, even without a browser.
+    void detach(const std::string& key);
+    // Nothing would be lost without it.
+    bool blank(const Purse& purse) const;
+    Voucher* waiting(int id);
+    const Voucher* waiting(int id) const;
     // Forgets the oldest ones that are paid.
     void trim();
     // Lines for the machine's file. Unknown and damaged lines are left out.

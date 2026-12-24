@@ -43,7 +43,7 @@ function paired(ready) {
     $('screenPanel').hidden = true;
     $('startupPanel').hidden = true;
     updateAdmin();
-    for (const id of ['adminDialog','libraryDialog','videoDialog','trackMenu','trackEditor','playlistPicker','outputDialog','moneyDialog','accountsDialog','nameDialog']) $(id).close();
+    for (const id of ['adminDialog','libraryDialog','videoDialog','trackMenu','trackEditor','playlistPicker','outputDialog','moneyDialog','accountsDialog','accountDialog']) $(id).close();
     library = {revision:-1,tracks:[],playlists:[]};
     tracksById = new Map();
     music = video = slot = null;
@@ -2271,8 +2271,10 @@ const quickPictures = {whack:'fox',race:'hen',buckets:'basket',road:'carmelo',to
 // Four big numbers for everything that happens in four lanes
 const laneTexts = {catch:['Run to the falling eggs!','Tap a number to run there'],whack:['Where is the fox?','Tap a number to hit'],
   race:['Which hen wins?','Tap a number to bet'],buckets:['Where is Carmelo?','Tap a number to look'],choir:['Sing it back!','Tap a number to sing']};
-// With personal accounts, one browser plays and the others watch. Everybody may cheer.
-const seated = s => !s.personal || !!s.me?.seated;
+// With personal accounts, one browser plays the slot machine and the others watch. Everybody
+// may cheer. The roulette table has room for all.
+const seated = s => !s.personal || s.machine==='roulette' || !!s.me?.seated;
+const lastBets = s => s.closing ? Math.max(0,Math.ceil((s.closing-performance.now()+slotAt)/1000)) : 0;
 const cheering = s => ['overrun','winner','emperor'].includes(s.phase) || (s.phase==='race' && !s.picking);
 const seatFree = s => s.phase==='idle' && (!s.player || !s.seat);
 const choosesLane = s => !!s && seated(s) && (s.phase==='catch' || !!s.picking);
@@ -2291,9 +2293,12 @@ function drawMain() {
     hint = action ? 'With your account' : s.phase==='idle' ? 'Your turn in '+s.seat+' s' : '';
   } else if (action) [,label,hint] = action;
   else if (s.phase==='idle' && s.machine==='roulette') {
-    if (s.total) { label = 'SPIN'; action = ['roll']; hint = credits(s.total); }
+    const others = s.guests.filter(g => !g.me && !g.ready).length;
+    if (s.guests.some(g => g.me && g.ready)) label = others ? 'Waiting for the others' : 'Here we go!';
+    else if (s.total) { label = others ? 'I’M READY' : 'SPIN'; action = ['roll']; hint = credits(s.total); }
     else if (s.lastTotal && s.lastTotal<=s.credit) { label = 'SAME BETS'; action = ['again']; hint = credits(s.lastTotal); }
     else label = s.credit>=s.game ? 'Place your bets' : trusted() ? 'Add credits to play' : 'Ask an admin for credits';
+    if (s.closing) hint = 'The ball rolls in '+lastBets(s)+' s';
   } else if (s.phase==='idle') label = !count ? 'Pick a fruit' : s.credit>=cost ? 'SPIN' : trusted() ? 'Add credits to play' : 'Ask an admin for credits';
   else if (choosesLane(s)) label = laneTexts[s.phase][1];
   else if (s.choosing) label = 'Tap a wheel to keep it';
@@ -2382,11 +2387,10 @@ function updateSlot(s) {
   $('payOut').disabled = !s.credit || !idle;
   $('cashOut').hidden = !cashier && !s.me?.waiting;
   $('cashOut').disabled = !s.me?.waiting && (!pocket || (!!s.me?.seated && !idle));
-  $('rename').hidden = !s.personal;
   drawCash();
   $('leaveSeat').hidden = !s.personal || !s.me?.seated;
   $('leaveSeat').disabled = !idle;
-  const may = seated(s) || seatFree(s);
+  const may = !!s.free;
   for (const b of $('slotMachines').children) {
     const on = !!s.open && b.dataset.machine===s.machine;
     b.setAttribute('aria-pressed',on);
@@ -2394,6 +2398,7 @@ function updateSlot(s) {
   }
   $('slotMachines').classList.toggle('open',!!s.open);
   $('slot').classList.toggle('roulette',!!s.open && roulette);
+  $('slot').classList.toggle('shared',!!s.personal);
   $('slotClose').disabled = !!s.open && !may && !admin.me;
   $('slotPanel').hidden = !s.open;
   if ($('slotSay').textContent!==s.message) $('slotSay').textContent = s.message;
@@ -2430,6 +2435,7 @@ function updateSlot(s) {
   // Every step has a fixed time. Ask again right after it, and often enough to see the others play.
   if (s.open) slotTimer = setTimeout(pollSlot,Math.min(busy ? 400 : 1000,(s.left || 1000)+40));
   drawMoney();
+  drawAccount();
   $('moneyStats').textContent = s.games ? s.games+(s.games===1 ? ' game · ' : ' games · ')+credits(s.played)+' played · '+credits(s.won)+' won' : '';
 }
 async function pollSlot() {
@@ -2465,6 +2471,7 @@ async function slotCommand(data,errors={},target='slotMessage') {
     else refresh();
   }
 }
+const tableFull = 'All eight places at the table are taken.';
 // Every paired device shows the same selection. Send only the newest one.
 let choiceBusy = false, choiceChanged = false;
 async function chooseSlot(fruits,stake) {
@@ -2485,23 +2492,11 @@ for (const b of $('slotFruits').children) b.onclick = () => {
 for (const b of $('slotStakes').children) b.onclick = () => chooseSlot(slot.fruits,Number(b.dataset.stake));
 for (const b of $('slotMachines').children) b.onclick = () => {
   if (slot?.open && b.dataset.machine===slot.machine) return;
-  slotCommand({action:'open',machine:b.dataset.machine},{409:slot?.open ? 'Wait until the game is over.' : 'Close the video first.'});
+  slotCommand({action:'open',machine:b.dataset.machine},{422:tableFull,409:slot?.open ? 'Wait until the game is over.' : 'Close the video first.'});
 };
 $('payIn').onclick = () => slotCommand({action:'payin'},{402:'Your pocket is empty, or the machine is full.'});
 $('payOut').onclick = () => slotCommand({action:'payout'},{402:'The machine is empty, or your pocket is full.',409:'Wait until the game is over.'});
 $('leaveSeat').onclick = () => slotCommand({action:'leave'},{409:'Wait until the game is over.'});
-$('rename').onclick = () => {
-  $('nameError').textContent = '';
-  $('nameValue').value = slot?.me?.name || '';
-  $('nameDialog').showModal();
-};
-$('cancelName').onclick = () => $('nameDialog').close();
-$('nameForm').onsubmit = async event => {
-  event.preventDefault();
-  if (await slotCommand({action:'name',name:$('nameValue').value.trim()},{400:'Enter up to 20 characters.',409:'Somebody else has this name.'},'nameError'))
-    $('nameDialog').close();
-};
-
 // The roulette table. Every tap puts one chip on a field, and all phones see it.
 const redNumbers = [1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36];
 const pocketColor = n => n==='0' || n==='00' ? 'Green' : redNumbers.includes(Number(n)) ? 'Red' : 'Black';
@@ -2538,14 +2533,33 @@ for (const [spot,text,wide,color] of [['0','0',3,'green'],['00','00',3,'green'],
   b.type = 'button';
   b.className = 'w'+wide+' '+(color || '');
   b.dataset.spot = spot;
-  b.append(text,document.createElement('b'));
+  b.append(text,document.createElement('b'),document.createElement('em'));
   b.onclick = () => placeBet(spot);
   spots.set(spot,b);
   $('tableSpots').append(b);
 }
+let shownGuests = '';
 function drawBets() {
+  const mine = slot.guests.find(g => g.me), others = slot.guests.filter(g => !g.me), key = JSON.stringify(slot.guests);
+  if (key!==shownGuests) {
+    shownGuests = key;
+    $('tableSpots').className = mine ? 'g'+mine.color : 'g0';
+    $('tableGuests').replaceChildren(...(mine ? [mine,...others] : others).map(g => {
+      const e = document.createElement('span'), dot = document.createElement('i');
+      e.className = 'g'+g.color+(g.me ? ' me' : '');
+      e.setAttribute('role','listitem');
+      e.append(dot,(g.me ? 'You' : g.name)+(g.payout && slot.phase==='idle' && !g.total ? ' + '+credits(g.payout) : g.total ? ' '+credits(g.total) : '')+(g.ready ? ' ✓' : ''));
+      return e;
+    }));
+    // The chips of the others are only dots.
+    for (const [spot,b] of spots) b.lastElementChild.replaceChildren(...others.filter(g => g.spots.includes(spot)).slice(0,4).map(g => {
+      const dot = document.createElement('u');
+      dot.className = 'g'+g.color;
+      return dot;
+    }));
+  }
   for (const [spot,b] of spots) {
-    const amount = slot.bets[spot] || 0, mark = b.lastElementChild;
+    const amount = slot.bets[spot] || 0, mark = b.children[0];
     if (mark.textContent!==(amount ? chipText(amount) : '')) mark.textContent = amount ? chipText(amount) : '';
     b.setAttribute('aria-label',b.firstChild.data+(amount ? ', '+credits(amount) : ''));
   }
@@ -2565,13 +2579,13 @@ async function placeBet(spot) {
   navigator.vibrate?.(10);
   bets.push({action:'bet',spot,amount});
   ++version;
-  updateSlot({...slot,bets:all,total});
+  updateSlot({...slot,bets:all,total,guests:slot.guests.map(g => g.me ? {...g,total,ready:0} : g)});
   if (betting) return;
   betting = true;
   ++pending;
   // One after the other, in the order of the taps
   while (bets.length) {
-    try { await request('slot',bets.shift(),{...late,402:'Not enough credits for this chip.',422:'The table is full.',423:'Somebody else is playing.'}); }
+    try { await request('slot',bets.shift(),{...late,402:'Not enough credits for this chip.',422:tableFull,423:'Somebody else is playing.'}); }
     catch (e) { $('slotMessage').textContent = e.message; bets.length = 0; }
   }
   betting = false;
@@ -2640,7 +2654,7 @@ $('slotMain').onclick = event => {
   else if (slot.machine==='roulette') {
     // Two quick taps must not repeat the bets and spin at once.
     if (!slot.total) slotReady = performance.now()+700;
-    slotCommand({action:slot.total ? 'roll' : 'again'});
+    slotCommand({action:slot.total ? 'roll' : 'again'},{422:tableFull});
   } else slotCommand({action:'spin',fruits:slot.fruits.join(),stake:slot.stake});
 };
 let runTo = -1, running = false;
@@ -2721,15 +2735,21 @@ $('slotSling').onkeydown = event => {
   drawSling();
   sendAim();
 };
-setInterval(() => { if (slot?.open && (slot.phase==='fry' || slot.phase==='overrun')) drawShow(); },100);
+setInterval(() => {
+  if (!slot?.open) return;
+  if (slot.phase==='fry' || slot.phase==='overrun') drawShow();
+  if (slot.closing) drawMain();
+},100);
 // Accounts: an admin sees everybody's, and chooses who gets the credits.
 let accounts = [];
 const moneyTarget = () => slot?.personal && admin.me ? accounts.find(a => a.id===Number($('moneyAccount').value)) : null;
+// At the table, credits without a name only have an owner when one player is there.
+const payee = () => slot.machine!=='roulette' ? slot.player : slot.guests.length===1 ? slot.guests[0].name : '';
 function drawMoney() {
   const target = moneyTarget();
   $('moneyFor').hidden = !slot?.personal || !admin.me;
   $('moneyCredit').textContent = target ? 'Credit: '+credits(target.credit) :
-    slot?.personal ? (slot.player ? 'For '+slot.player+', who is playing' : 'Nobody is playing') : 'Credit: '+credits(slot.credit);
+    slot?.personal ? (payee() ? 'For '+payee()+', who is playing' : 'Choose an account') : 'Credit: '+credits(slot.credit);
 }
 async function loadAccounts(target='accountsError') {
   if (!admin.me) return;
@@ -2738,7 +2758,7 @@ async function loadAccounts(target='accountsError') {
     accounts = state.accounts;
     $('personal').setAttribute('aria-checked',!!state.personal);
     $('personalInfo').textContent = state.personal ?
-      'Every browser has an account. Whoever taps PLAY plays with it, one at a time. The pot and the egg basket belong to everybody.' :
+      'Every browser has an account, and all admins share one. At the slot machine, one plays at a time. At the roulette table, everybody plays together.' :
       'Everybody plays with the credits in the machine, and can pay them out into their own pocket. When you turn this on, the credits in the machine move to your account.';
     const chosen = $('moneyAccount').value;
     $('moneyAccount').replaceChildren(...accounts.map(a => new Option(a.name+(a.me ? ' (this device)' : a.playing ? ' (playing)' : ''),a.id)));
@@ -2753,7 +2773,7 @@ function accountRow(a) {
   name.textContent = a.name;
   name.dir = 'auto';
   info.className = 'muted';
-  info.textContent = [a.playing && 'Playing now',a.me && 'This device',a.games ? a.games+(a.games===1 ? ' game' : ' games')+' · '+credits(a.won)+' won' : 'No games yet'].filter(Boolean).join(' · ');
+  info.textContent = [a.playing && 'Playing now',a.admin && 'Admins',a.me && 'This device',a.devices>1 && a.devices+' devices',a.games ? a.games+(a.games===1 ? ' game' : ' games')+' · '+credits(a.won)+' won' : 'No games yet'].filter(Boolean).join(' · ');
   credit.className = 'credit';
   credit.textContent = credits(a.credit);
   text.append(name,info);
@@ -2790,6 +2810,243 @@ $('openAccounts').onclick = () => {
   loadAccounts();
   loadCashier();
 };
+
+// Your account: its name, and the devices that share it
+let linkStage = 'choose', linkCode = '', linkEnds = 0, linkDevices = 0, linkBusy = false;
+const linkErrors = {404:'This code is wrong or too old. Show a new one on the other device.',409:'Both accounts together are more than 1’000’000 credits.',
+  429:'Too many wrong codes. Wait 30 seconds.',503:'The casino isn’t available on this fireplace.'};
+function showStage(stage) {
+  linkStage = stage;
+  for (const e of $('linkPanel').children) e.classList.toggle('on',e.dataset.stage===stage);
+  drawAccount();
+}
+function drawAccount() {
+  if (!$('accountDialog').open || !slot) return;
+  const me = slot.me, devices = me?.devices || 1, share = slot.admins;
+  $('linkInfo').textContent = devices>1 ? devices+' devices play as “'+me.name+'”. You can add more.' :
+    (share?.shared ? 'All devices that are logged in as admin already share this account. ' : '')+'Link a phone and a tablet, or two friends. The credits of both are added together.';
+  $('unlink').hidden = devices<2;
+  if (linkStage==='show') {
+    const left = Math.ceil((linkEnds-performance.now())/1000);
+    if (devices>linkDevices) { $('linkDone').textContent = 'Linked! Both devices now play as “'+me.name+'”.'; showStage('done'); return; }
+    if (left<=0) makeCode();
+    else $('qrTime').textContent = 'Good for '+Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
+  }
+  $('adminShare').hidden = !share;
+  if (!share) return;
+  $('shareAdmin').setAttribute('aria-checked',!!share.shared);
+  $('shareInfo').textContent = !share.shared ? 'This device has an account of its own.' :
+    share.own ? 'This device also has “'+share.own.name+'” with '+credits(share.own.credit)+'. It comes back when you log out as admin.' : 'All devices of the admins have the same credits.';
+  $('absorb').hidden = !share.shared || !share.own;
+  if (share.own) $('absorb').textContent = 'Move '+credits(share.own.credit)+' into the admin account';
+}
+function openAccount(stage='choose') {
+  $('accountError').textContent = $('codeValue').value = '';
+  $('nameValue').value = slot?.me?.name || '';
+  $('nameForm').hidden = !slot?.me?.name;
+  if (!$('accountDialog').open) $('accountDialog').showModal();
+  showStage(stage);
+}
+async function redrawAccount() {
+  await refresh();
+  if ($('accountDialog').open) openAccount();
+}
+$('openAccount').onclick = () => openAccount();
+$('closeAccount').onclick = () => $('accountDialog').close();
+$('accountDialog').onclose = () => { linkStage = 'choose'; };
+for (const b of $('linkPanel').querySelectorAll('[data-back]')) b.onclick = () => { $('accountError').textContent = ''; showStage('choose'); };
+$('nameForm').onsubmit = async event => {
+  event.preventDefault();
+  await slotCommand({action:'name',name:$('nameValue').value.trim()},{400:'Enter up to 20 characters.',409:'Somebody else has this name.'},'accountError');
+};
+async function makeCode() {
+  if (linkBusy) return;
+  linkBusy = true;
+  try {
+    const offer = await request('slot',{action:'offer'},linkErrors);
+    linkDevices = slot?.me?.devices || 1;
+    linkEnds = performance.now()+offer.seconds*1000;
+    drawQr($('qr'),offer.url);
+    $('qrDigits').textContent = offer.code.slice(0,4)+' '+offer.code.slice(4);
+    if (linkStage==='choose' && $('accountDialog').open) showStage('show');
+  } catch (e) { linkEnds = performance.now()+5000; $('accountError').textContent = e.message; }
+  finally { linkBusy = false; }
+}
+$('showCode').onclick = () => { $('accountError').textContent = ''; makeCode(); };
+$('scanCode').onclick = () => { $('accountError').textContent = ''; showStage('scan'); };
+// Asks before two accounts become one.
+async function askLink(code) {
+  $('accountError').textContent = '';
+  try {
+    const {name} = await request('slot',{action:'inspect',code},{...linkErrors,409:'This device already uses that account.'});
+    linkCode = code;
+    const own = slot?.me?.credit || 0;
+    $('linkTitle').textContent = 'Play as “'+name+'”?';
+    $('linkText').textContent = (own ? 'Your '+credits(own)+' move into that account. ' : '')+'Both devices then have the same credits and the same seat. You can separate them later, but the credits stay with “'+name+'”.';
+    showStage('ask');
+  } catch (e) { $('accountError').textContent = e.message; }
+}
+$('codeForm').onsubmit = event => {
+  event.preventDefault();
+  askLink($('codeValue').value.replace(/\D/g,''));
+};
+$('linkGo').onclick = async () => {
+  $('linkGo').disabled = true;
+  if (await slotCommand({action:'link',code:linkCode},linkErrors,'accountError')) {
+    await refresh();
+    $('linkDone').textContent = 'Linked! Both devices now play as “'+(slot?.me?.name || '')+'”.';
+    $('nameValue').value = slot?.me?.name || '';
+    showStage('done');
+  }
+  $('linkGo').disabled = false;
+};
+$('unlink').onclick = () => confirmAction('Separate this device?','This device starts over with a new, empty account. '+credits(slot?.me?.credit || 0)+' stay with the other device.','Separate',
+  async () => { if (await slotCommand({action:'unlink'},{409:'This account is only on this device.'},'accountError')) await redrawAccount(); });
+$('shareAdmin').onclick = async () => {
+  if (await slotCommand({action:'separate',on:Number($('shareAdmin').getAttribute('aria-checked')==='true')},{403:'Log in as admin first.'},'accountError')) await redrawAccount();
+};
+$('absorb').onclick = async () => {
+  if (await slotCommand({action:'absorb'},{...linkErrors,404:'This account is gone already.'},'accountError')) await redrawAccount();
+};
+// Browsers only allow live camera pictures with HTTPS, but they can always take a photo.
+let decoder = null;
+function loadDecoder() {
+  decoder ??= new Promise((done,fail) => {
+    const script = document.createElement('script');
+    script.src = '/jsqr.js';
+    script.onload = () => done(window.jsQR);
+    script.onerror = () => { decoder = null; fail(Error('Can’t reach the fire. Check your connection and try again.')); };
+    document.head.append(script);
+  });
+  return decoder;
+}
+async function readPhoto(file) {
+  const read = await loadDecoder(), photo = await createImageBitmap(file).catch(() => { throw Error('Can’t open this picture.'); });
+  const canvas = document.createElement('canvas'), context = canvas.getContext('2d',{willReadFrequently:true}), longest = Math.max(photo.width,photo.height);
+  for (const size of [900,500,1500,2200]) {
+    const scale = Math.min(1,size/longest);
+    canvas.width = Math.max(1,Math.round(photo.width*scale));
+    canvas.height = Math.max(1,Math.round(photo.height*scale));
+    context.drawImage(photo,0,0,canvas.width,canvas.height);
+    const found = read(context.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height);
+    if (found?.data) return found.data;
+    if (scale===1) break;
+  }
+  throw Error('No QR code found. Get closer, hold still, or type the eight digits.');
+}
+$('scanFile').onchange = async () => {
+  const file = $('scanFile').files[0], label = $('scanPhoto').firstElementChild;
+  if (!file) return;
+  $('accountError').textContent = '';
+  label.textContent = 'Reading…';
+  try {
+    const code = (await readPhoto(file)).match(/#(\d{8})$/)?.[1];
+    if (!code) throw Error('This QR code is for something else.');
+    await askLink(code);
+  } catch (e) { $('accountError').textContent = e.message; }
+  label.textContent = 'Take a photo';
+  $('scanFile').value = '';
+};
+// The camera app has opened the address in the code. This browser may still have to pair first.
+let arrived = '';
+function takeArrival() {
+  const code = location.hash.match(/^#(\d{8})$/)?.[1];
+  if (!code) return;
+  arrived = code;
+  history.replaceState(null,'',location.pathname);
+}
+function useArrival() {
+  if (!arrived || !connection || !slot?.me) return;
+  const code = arrived;
+  arrived = '';
+  openAccount('scan');
+  askLink(code);
+}
+takeArrival();
+addEventListener('hashchange',() => { takeArrival(); useArrival(); });
+setInterval(() => { useArrival(); if (linkStage==='show') drawAccount(); },500);
+
+// A QR code of version 3 with error correction M. It holds 42 bytes, enough for every address here.
+function qrModules(text) {
+  const size = 29, room = 44, checks = 26, bytes = [...new TextEncoder().encode(text)];
+  if (bytes.length>42) throw Error('This address is too long for a QR code.');
+  // The mode, the length and the text are four bits off the bytes. Then padding
+  const nibbles = [4,bytes.length>>4,bytes.length&15,...bytes.flatMap(b => [b>>4,b&15]),0], data = [];
+  for (let i=0; i<nibbles.length; i+=2) data.push(nibbles[i]<<4|nibbles[i+1]);
+  for (let i=0; data.length<room; ++i) data.push(i%2 ? 0x11 : 0xec);
+  // Reed-Solomon
+  const times = (a,b) => { let z = 0; for (let i=7; i>=0; --i) z = z<<1^(z>>7)*0x11d^(b>>i&1)*a; return z; };
+  const divisor = Array(checks).fill(0);
+  divisor[checks-1] = 1;
+  for (let i=0, root=1; i<checks; ++i, root=times(root,2))
+    for (let j=0; j<checks; ++j) divisor[j] = times(divisor[j],root)^(divisor[j+1] || 0);
+  const rest = Array(checks).fill(0);
+  for (const b of data) {
+    const factor = b^rest.shift();
+    rest.push(0);
+    divisor.forEach((d,i) => { rest[i] ^= times(d,factor); });
+  }
+  const all = [...data,...rest], grid = Array.from({length:size},() => Array(size).fill(false)), fixed = grid.map(row => row.map(() => false));
+  const set = (x,y,dark) => { if (x>=0 && y>=0 && x<size && y<size) { grid[y][x] = !!dark; fixed[y][x] = true; } };
+  for (let i=0; i<size; ++i) { set(6,i,i%2===0); set(i,6,i%2===0); }
+  const square = (cx,cy,reach,light) => {
+    for (let dy=-reach; dy<=reach; ++dy) for (let dx=-reach; dx<=reach; ++dx) set(cx+dx,cy+dy,!light.includes(Math.max(Math.abs(dx),Math.abs(dy))));
+  };
+  square(3,3,4,[2,4]); square(size-4,3,4,[2,4]); square(3,size-4,4,[2,4]);
+  square(22,22,2,[1]);
+  const format = mask => {
+    let left = mask;
+    for (let i=0; i<10; ++i) left = left<<1^(left>>9)*0x537;
+    const bits = (mask<<10|left)^0x5412, bit = i => bits>>i&1;
+    for (let i=0; i<6; ++i) set(8,i,bit(i));
+    set(8,7,bit(6)); set(8,8,bit(7)); set(7,8,bit(8));
+    for (let i=9; i<15; ++i) set(14-i,8,bit(i));
+    for (let i=0; i<8; ++i) set(size-1-i,8,bit(i));
+    for (let i=8; i<15; ++i) set(8,size-15+i,bit(i));
+    set(8,size-8,true);
+  };
+  format(0);
+  let i = 0;
+  for (let right=size-1; right>0; right-=2) {
+    if (right===6) right = 5;
+    for (let step=0; step<size; ++step) for (const x of [right,right-1]) {
+      const y = (right+1)&2 ? step : size-1-step;
+      if (!fixed[y][x] && i<all.length*8) { grid[y][x] = !!(all[i>>3]>>(7-(i&7))&1); ++i; }
+    }
+  }
+  // The mask that leaves the fewest long lines and blocks
+  const masks = [(x,y) => (x+y)%2,(x,y) => y%2,x => x%3,(x,y) => (x+y)%3,(x,y) => (Math.floor(x/3)+Math.floor(y/2))%2,(x,y) => x*y%2+x*y%3,(x,y) => (x*y%2+x*y%3)%2,(x,y) => ((x+y)%2+x*y%3)%2];
+  const flip = mask => { for (let y=0; y<size; ++y) for (let x=0; x<size; ++x) if (!fixed[y][x] && !masks[mask](x,y)) grid[y][x] = !grid[y][x]; };
+  const ugly = () => {
+    let sum = 0;
+    for (const at of [(a,b) => grid[a][b],(a,b) => grid[b][a]]) for (let a=0; a<size; ++a) for (let b=1, run=1; b<size; ++b) {
+      run = at(a,b)===at(a,b-1) ? run+1 : 1;
+      if (run>=5) sum += run===5 ? 3 : 1;
+    }
+    for (let y=1; y<size; ++y) for (let x=1; x<size; ++x) if (grid[y][x]===grid[y-1][x] && grid[y][x]===grid[y][x-1] && grid[y][x]===grid[y-1][x-1]) sum += 3;
+    return sum;
+  };
+  let best = 0, least = Infinity;
+  for (let mask=0; mask<8; ++mask) {
+    format(mask);
+    flip(mask);
+    const now = ugly();
+    if (now<least) { least = now; best = mask; }
+    flip(mask);
+  }
+  format(best);
+  flip(best);
+  return grid;
+}
+function drawQr(target,text) {
+  const grid = qrModules(text), svg = document.createElementNS('http://www.w3.org/2000/svg','svg'), path = document.createElementNS('http://www.w3.org/2000/svg','path');
+  svg.setAttribute('viewBox','-4 -4 '+(grid.length+8)+' '+(grid.length+8));
+  svg.setAttribute('shape-rendering','crispEdges');
+  path.setAttribute('d',grid.flatMap((row,y) => row.map((dark,x) => dark ? 'M'+x+' '+y+'h1v1h-1z' : '')).join(''));
+  svg.append(path);
+  target.replaceChildren(svg);
+}
+
 // Cashing out: the credits become a code for another system.
 const cashErrors = {402:'You have no credits to cash out.',409:'Wait until the game is over.',412:'Cashing out is turned off.',
   422:'The other system said no. Your credits are back.',429:'Somebody else is cashing out. Try again in a moment.',
@@ -2914,7 +3171,7 @@ $('closeMoney').onclick = () => $('moneyDialog').close();
 const forAccount = data => { const target = moneyTarget(); return target ? {...data,account:target.id} : data; };
 async function addMoney(amount) {
   const done = await slotCommand(forAccount({action:'credit',amount}),{400:'Enter 100 to 100’000 credits, in steps of 100.',404:'This account is gone.',
-    409:slot?.personal && !moneyTarget() ? 'Nobody is playing.' : 'More than 1’000’000 credits don’t fit.'},'moneyError');
+    409:slot?.personal && !moneyTarget() ? 'Exactly one player has to be there.' : 'More than 1’000’000 credits don’t fit.'},'moneyError');
   if (slot?.personal) await loadAccounts('moneyError');
   return done;
 }

@@ -306,7 +306,7 @@ struct Remote::Impl {
 
     // Call with lock held. Browser pairings survive app restarts. Existing
     // API clients can still use their short-lived Authorization header.
-    // The key belongs to this browser alone. It finds its purse of play money.
+    // The key belongs to this browser alone. With it, the slot machine finds the account.
     struct Identity { int owner=0; std::string pairing, key; };
     Identity authenticate(const Request& req,Response& res,Clock::time_point now) {
         if (req.has_header("Authorization")) {
@@ -353,6 +353,8 @@ struct Remote::Impl {
             }
             adminFailures=0;
             res.status=enter(true) ? 204 : 500;
+            // All admins share one account, until a browser is told not to.
+            if (slot) slot->separate(who.key,false);
         } else if (action=="logout") {
             res.status=enter(false) ? 204 : 500;
         } else if (action=="activate") {
@@ -454,7 +456,7 @@ struct Remote::Impl {
     }
 
     // Only a paired viewer may receive a message list or see their own text.
-    void status(Response& res,int viewer=0,bool admin=false,const std::string& key={}) {
+    void status(Response& res,int viewer=0,bool admin=false,const std::string& browser={}) {
         std::ostringstream out;
         const auto& burn=display.burn;
         out<<"{\"heat\":"<<display.heat<<",\"speed\":"<<display.speed
@@ -488,7 +490,7 @@ struct Remote::Impl {
         }
         if (music) out<<",\"music\":"<<music->status();
         if (video) out<<",\"video\":"<<video->status();
-        if (slot) out<<",\"slot\":"<<slot->status(key);
+        if (slot) out<<",\"slot\":"<<slot->status(slot->account(browser,admin),admin ? browser : std::string{});
         if (!program.path.empty()) {
             auto now=fingerprint(program.path);
             out<<",\"app\":{\"version\":\""<<program.version<<"\",\"launch\":\""<<launch
@@ -640,8 +642,9 @@ struct Remote::Impl {
         res.status=204;
     }
 
-    // `leaving` is the key of a browser that has signed out.
-    void api(const Request& req,Response& res,std::string& leaving) {
+    // What the slot machine has to do afterwards. It may wait for the disk, so the lock must be free again.
+    struct Later { std::string leaving, last; };    // A browser that has signed out, and the last admin
+    void api(const Request& req,Response& res,Later& later) {
         std::lock_guard<std::mutex> guard(lock);
         auto now=Clock::now();
         expire(now);
@@ -696,6 +699,7 @@ struct Remote::Impl {
         if (!owner) { res.status=401; return; }
         if (req.path=="/api/admin") {
             administer(req,res,who,now);
+            if (res.status==204 && req.get_param_value("action")=="deactivate") later.last=who.key;
             return;
         } else if (req.path=="/api/button") {
             if (!trusted(req,who)) { res.status=403; return; }
@@ -712,7 +716,7 @@ struct Remote::Impl {
             else {
                 if (!pairings.revoke(pairing)) { res.status=500; return; }
                 pairedOwners.erase(pairing);
-                leaving=pairing;
+                later.leaving=pairing;
                 setPairingCookie(res,{});
             }
         } else if (req.path=="/api/settings") {
@@ -773,7 +777,7 @@ struct Remote::Impl {
             messages.items.clear();
         } else if (req.path=="/api/state" || req.path=="/api/messages") {
             bool list=req.path=="/api/messages";
-            status(res,list ? owner : 0,list && isAdmin(req,who),list ? who.key : std::string{});
+            status(res,list ? owner : 0,list && admins.active() && isAdmin(req,who),list ? who.key : std::string{});
             return;
         } else { res.status=404; return; }
         res.status=204;
@@ -800,7 +804,7 @@ struct Remote::Impl {
     void media(const Request& req,Response& res) {
         auto action=req.get_param_value("action");
         bool available, chief, guards;
-        std::string key;
+        std::string key, browser;
         {
             std::lock_guard<std::mutex> guard(lock);
             auto now=Clock::now();
@@ -813,10 +817,11 @@ struct Remote::Impl {
             // Only for a real admin. Without a PIN there are none.
             chief=admins.active() && isAdmin(req,who);
             bool reserved=req.path=="/api/accounts" || (req.path=="/api/slot" &&
-                (action=="trigger" || action=="personal" || action=="remove" || action=="refund" || req.has_param("account"))) ||
+                (action=="trigger" || action=="personal" || action=="separate" || action=="absorb" || action=="remove" || action=="refund" || req.has_param("account"))) ||
                 req.path=="/api/cashier";
             if (reserved && !chief) { res.status=403; return; }
-            key=who.key;
+            browser=who.key;
+            key=slot ? slot->account(browser,chief) : browser;
             available=display.audioAvailable;
             guards=admins.active();
         }
@@ -849,7 +854,8 @@ struct Remote::Impl {
         }
         if (req.path=="/api/slot") {
             if (action=="cash") cashOut(res,key,guards);
-            else gamble(req,res,action,key,chief);
+            else if (action=="link" || action=="inspect" || action=="offer" || action=="unlink") join(req,res,action,key);
+            else gamble(req,res,action,key,chief ? browser : std::string{});
             return;
         }
         if (!library) { res.status=503; return; }
@@ -945,10 +951,28 @@ struct Remote::Impl {
         json(res,"{\"code\":"+jsonString(v.code)+",\"amount\":"+std::to_string(v.amount)+",\"date\":"+jsonString(v.date)+"}");
     }
 
-    void gamble(const Request& req,Response& res,const std::string& action,const std::string& who,bool chief) {
+    // Two browsers become one player. The address goes into a QR code, and phones open it.
+    void join(const Request& req,Response& res,const std::string& action,const std::string& who) {
+        if (!slot) { res.status=503; return; }
+        auto code=req.get_param_value("code");
+        if (action=="offer") {
+            auto base=req.local_addr=="127.0.0.1" ? url : "http://"+req.local_addr+":"+std::to_string(req.local_port);
+            code=slot->offer(who);
+            json(res,"{\"code\":\""+code+"\",\"url\":"+jsonString(base+"/#"+code)+",\"seconds\":"+std::to_string(int(SlotMachine::linkSeconds))+"}");
+        } else if (action=="inspect") {
+            std::string name;
+            res.status=slot->inspect(who,code,name);
+            if (res.status!=204) return;
+            res.status=200;
+            json(res,"{\"name\":"+jsonString(name)+"}");
+        } else res.status=action=="link" ? slot->link(who,code) : slot->unlink(who);
+    }
+
+    // `chief` is the browser's own key if it belongs to an admin.
+    void gamble(const Request& req,Response& res,const std::string& action,const std::string& who,const std::string& chief) {
         if (!slot) { res.status=503; return; }
         // Phones ask often while a game runs, so this is much smaller than the whole state.
-        if (req.method=="GET") { json(res,slot->status(who)); return; }
+        if (req.method=="GET") { json(res,slot->status(who,chief)); return; }
         // Money and seats
         if (action=="open") {
             auto machine=req.get_param_value("machine");
@@ -960,14 +984,14 @@ struct Remote::Impl {
             return;
         }
         if (action=="close") {
-            if (!chief && !slot->mayClose(who)) { res.status=423; return; }
+            if (chief.empty() && !slot->mayClose(who)) { res.status=423; return; }
             slot->close();
             res.status=204;
             return;
         }
         int account=req.has_param("account") ? number(req,"account",1,std::numeric_limits<int>::max()) : 0;
         if (account<0) { res.status=400; return; }
-        if (action=="leave") { res.status=slot->leave(who,chief); return; }
+        if (action=="leave") { res.status=slot->leave(who,!chief.empty()); return; }
         if (action=="payout") { res.status=slot->payOut(who); return; }
         if (action=="payin") { res.status=slot->payIn(who); return; }
         if (action=="name") { res.status=slot->rename(who,req.get_param_value("name")); return; }
@@ -979,6 +1003,13 @@ struct Remote::Impl {
             res.status=turn ? slot->settle(slot->waiting(account),false) : 429;
             return;
         }
+        if (action=="absorb") { res.status=slot->absorb(chief); return; }
+        if (action=="separate") {
+            int on=number(req,"on",0,1);
+            if (on>=0) slot->separate(chief,on==1);
+            res.status=on<0 ? 400 : 204;
+            return;
+        }
         if (action=="personal") {
             int on=number(req,"on",0,1);
             res.status=on<0 ? 400 : slot->personalise(on==1,who);
@@ -986,9 +1017,7 @@ struct Remote::Impl {
         }
         if (action=="trigger") {
             if (video && video->active()) { res.status=409; return; }
-            // The prize needs an owner.
-            if (slot->vacant() && req.get_param_value("event")!="stop") slot->play(SlotMachine::Machine::Slot,who);
-            res.status=slot->trigger(req.get_param_value("event"));
+            res.status=slot->trigger(req.get_param_value("event"),who);
             if (res.status==204 && screen && screen->asleep()) screen->power(true);
             return;
         }
@@ -1000,13 +1029,13 @@ struct Remote::Impl {
             if (picks<0 || stake<0) { res.status=400; return; }
             res.status=action=="spin" ? slot->spin(unsigned(picks),stake) : slot->select(unsigned(picks),stake);
         } else if (action=="bet") {
-            res.status=slot->bet(roulette::find(req.get_param_value("spot")),number(req,"amount",0,SlotMachine::tableLimit));
+            res.status=slot->bet(roulette::find(req.get_param_value("spot")),number(req,"amount",0,SlotMachine::tableLimit),who);
         } else if (action=="wipe") {
-            res.status=slot->wipe();
+            res.status=slot->wipe(who);
         } else if (action=="again") {
-            res.status=slot->again();
+            res.status=slot->again(who);
         } else if (action=="roll") {
-            res.status=slot->roll();
+            res.status=slot->roll(who);
         } else if (action=="hold") {
             int on=number(req,"on",0,1);
             res.status=on<0 ? 400 : slot->hold(number(req,"reel",0,2),on==1);
@@ -1180,13 +1209,14 @@ struct Remote::Impl {
         file("/",assets+"index.html","text/html; charset=utf-8");
         file("/remote.css",assets+"remote.css","text/css");
         file("/remote.js",assets+"remote.js","text/javascript");
+        file("/jsqr.js",assets+"jsqr.js","text/javascript");
         file("/slot.png",assets+"slot.png","image/png");
         file("/preview.png",assets+(std::ifstream(assets+"preview.png")?"":"../docs/")+"preview.png","image/png");
         auto handle=[this](const Request& req,Response& res) {
-            std::string leaving;
-            api(req,res,leaving);
-            // This may wait for the disk, so the display lock must be free again.
-            if (slot && !leaving.empty()) slot->leave(leaving);
+            Later later;
+            api(req,res,later);
+            if (slot && !later.leaving.empty()) slot->forget(later.leaving);
+            if (slot && !later.last.empty()) slot->dissolve(later.last);
         };
         server.Get("/api/state",handle);
         server.Get("/api/messages",handle);

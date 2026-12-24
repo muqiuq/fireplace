@@ -122,7 +122,7 @@ clean:
 ASSETS := assets/fire.frag assets/lettering.frag assets/embers.png assets/wood.png assets/slot.png assets/chicken.wav \
           assets/king-1.mp3 assets/king-2.mp3 assets/king-3.mp3 assets/king-4.mp3 \
           assets/eternal-1.mp3 assets/eternal-2.mp3 assets/eternal-3.mp3 assets/eternal-4.mp3 \
-          assets/index.html assets/remote.css assets/remote.js docs/preview.png
+          assets/index.html assets/remote.css assets/remote.js assets/jsqr.js docs/preview.png
 SPACE := $(addprefix assets/space/,alps.jpg alps-wide.jpg europe.jpg earth.jpg earth-maps.jpg moon.jpg milkyway.jpg galaxy.jpg galaxies.jpg CREDITS.txt)
 ifeq ($(shell uname -s),Darwin)
 APP := build/Fireplace.app/Contents
@@ -139,6 +139,7 @@ app: $(PROGRAM) build/Fireplace.icns
 	install -m644 LICENSE $(APP)/Resources/LICENSE
 	install -m644 src/vendor/httplib.LICENSE $(APP)/Resources/httplib.LICENSE
 	install -m644 src/vendor/noto-emoji.LICENSE $(APP)/Resources/noto-emoji.LICENSE
+	install -m644 src/vendor/jsqr.LICENSE $(APP)/Resources/jsqr.LICENSE
 	sh macos/bundle.sh build/Fireplace.app
 
 build/Fireplace.icns: macos/icon.png
@@ -160,7 +161,7 @@ package: $(PROGRAM)
 	cp macos/icon.png build/fireplace/macos/
 	cp docs/artwork.md docs/features.md docs/development.md docs/preview.png \
 	   docs/remote.png docs/remote-mobile.png docs/screen.png docs/messages.png docs/crackle.m4a build/fireplace/docs/
-	cp VERSION README.md LICENSE $(POWER_XML) $(POINTER_XML) src/vendor/httplib.LICENSE src/vendor/noto-emoji.LICENSE build/fireplace/
+	cp VERSION README.md LICENSE $(POWER_XML) $(POINTER_XML) src/vendor/httplib.LICENSE src/vendor/noto-emoji.LICENSE src/vendor/jsqr.LICENSE build/fireplace/
 	tar -C build -czf build/fireplace-linux-$(shell uname -m).tar.gz fireplace
 
 DEBROOT := build/deb
@@ -176,6 +177,7 @@ deb: $(PROGRAM)
 	install -Dm644 LICENSE $(DEBROOT)/usr/share/doc/fireplace/copyright
 	install -Dm644 src/vendor/httplib.LICENSE $(DEBROOT)/usr/share/doc/fireplace/httplib.LICENSE
 	install -Dm644 src/vendor/noto-emoji.LICENSE $(DEBROOT)/usr/share/doc/fireplace/noto-emoji.LICENSE
+	install -Dm644 src/vendor/jsqr.LICENSE $(DEBROOT)/usr/share/doc/fireplace/jsqr.LICENSE
 	install -Dm644 linux/fireplace.desktop $(DEBROOT)/usr/share/applications/fireplace.desktop
 	install -Dm644 macos/icon.png $(DEBROOT)/usr/share/pixmaps/fireplace.png
 	dpkg-deb --root-owner-group --build $(DEBROOT) build/fireplace-$(ARCH).deb

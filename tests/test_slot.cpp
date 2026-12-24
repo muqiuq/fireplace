@@ -683,8 +683,8 @@ void purses(const fs::path& dir) {
         check(m.payOut(ann)==409 && m.payIn(ben)==409 && m.credit(100)==409,"nobody plays");
         m.open();
         check(m.view()->personal && m.view()->player.empty() && m.view()->message=="Who plays? Tap PLAY on your phone" && m.spin(lemon,1)==402 &&
-              m.allowed(ann)==423 && m.vacant(),"an empty seat");
-        check(m.play(Machine::Slot,ann)==204 && m.view()->player=="Henrietta" && m.view()->credit==1000 && mine(m,ann)==1000 && !m.vacant(),"Ann plays with her account");
+              m.allowed(ann)==423 && has(m,"\"player\":null"),"an empty seat");
+        check(m.play(Machine::Slot,ann)==204 && m.view()->player=="Henrietta" && m.view()->credit==1000 && mine(m,ann)==1000,"Ann plays with her account");
         check(m.allowed(ann)==204 && m.allowed(ben)==423 && m.play(Machine::Slot,ben)==423 && m.leave(ben)==423 && !m.mayClose(ben) && m.mayClose(ann),"one at a time");
         b.numbers={(1-m.view()->light+20)%20,feather,egg,pan,feather,egg,pan};
         check(m.spin(lemon,1)==204 && m.leave(ann)==409 && m.allowed(ben,true)==423,"a game");
@@ -693,12 +693,12 @@ void purses(const fs::path& dir) {
         b.wait(29);
         check(m.play(Machine::Roulette,ben)==423,"still her seat");
         b.wait(1.1);
-        check(m.mayClose(ben) && m.play(Machine::Roulette,ben)==204 && m.view()->player=="Nugget" && m.view()->credit==ben0 && mine(m,ann)==1150 &&
-              m.view()->machine==Machine::Roulette && !m.view()->played,"Ben is next");
+        check(m.mayClose(ben) && m.play(Machine::Slot,ben)==204 && m.view()->player=="Nugget" && m.view()->credit==ben0 && mine(m,ann)==1150 &&
+              !m.view()->played,"Ben is next");
         check(m.credit(100)==204 && mine(m,ben)==ben0+100 && m.credit(200,1)==204 && m.credit(200,99)==404 && m.credit(200,-1)==400,"credits for somebody");
         auto list=m.accounts(ann);
-        check(list.find(R"("name":"Henrietta","credit":1350,"games":1,"played":100,"won":250,"playing":0,"me":1)")!=std::string::npos,"the overview");
-        check(list.find(R"("name":"Nugget","credit":)"+std::to_string(ben0+100)+R"(,"games":0,"played":0,"won":0,"playing":1,"me":0)")!=std::string::npos,"who plays");
+        check(list.find(R"("name":"Henrietta","credit":1350,"games":1,"played":100,"won":250,"playing":0,"me":1,"devices":1,"admin":0)")!=std::string::npos,"the overview");
+        check(list.find(R"("name":"Nugget","credit":)"+std::to_string(ben0+100)+R"(,"games":0,"played":0,"won":0,"playing":1,"me":0,"devices":1,"admin":0)")!=std::string::npos,"who plays");
         check(m.rename(ben,"Ben 🐔")==204 && m.view()->player=="Ben 🐔" && m.rename(ann,"Ben 🐔")==409 && m.rename(ann,"")==400 && m.rename(ann,"a\tb")==400 &&
               m.rename(ann,"123456789012345678901")==400 && m.rename(ann,"Ann \"%\"")==204 && m.accounts().find(R"("Ann \"%\"")")!=std::string::npos,"names");
         check(m.remove(2)==409 && m.remove(77)==404,"not who plays");
@@ -717,7 +717,7 @@ void purses(const fs::path& dir) {
         b.wait(301);
         check(!m.active() && mine(m,ben)==ben0 && has(m,"\"player\":null"),"after five minutes, too");
         m.play(Machine::Slot,ben);
-        check(m.leave(ben)==204 && m.active() && m.vacant() && mine(m,ben)==ben0 && m.leave(ben)==409,"done");
+        check(m.leave(ben)==204 && m.active() && has(m,"\"player\":null") && mine(m,ben)==ben0 && m.leave(ben)==409,"done");
         m.play(Machine::Slot,ann);
         check(m.leave(ben,true)==204 && m.play(Machine::Slot,ann)==204 && m.personalise(false,ann)==204 && has(m,"\"credit\":0,") && mine(m,ann)==1350 && m.payIn(ann)==204 &&
               has(m,"\"credit\":1350,"),"back to one machine for all");
@@ -745,12 +745,12 @@ void purses(const fs::path& dir) {
         check(m.settle("1000/99",true)==204 && m.settle("1000/99",true)==404 && m.settle("1000/99",false)==404 && mine(m,ann)==0 &&
               m.vouchers(ann).find("1000/99")!=std::string::npos && m.vouchers(ben).find("1000/99")==std::string::npos,"paid once");
         // Whoever sits at the machine cashes out what is in it.
-        check(m.personalise(true,ann)==204 && m.play(Machine::Roulette,ann)==204 && m.bet(17,100)==204 && m.roll()==204 && m.cash(ann,100,sign,"now",v)==409,"not while the ball rolls");
+        check(m.personalise(true,ann)==204 && m.play(Machine::Roulette,ann)==204 && m.bet(17,100,ann)==204 && m.roll(ann)==204 && m.cash(ann,100,sign,"now",v)==409,"not while the ball rolls");
         b.wait(60);
         int left=mine(m,ann);
-        check(m.bet(17,100)==204 && m.cash(ann,100,sign,"now",v)==204 && v.amount==left && v.code==std::to_string(left)+"/0" && m.view()->credit==0 && m.view()->total==0,"from the seat");
-        check(m.settle(v.code,false)==204 && m.view()->credit==left && m.credit(100)==204,"back to the seat");
-        check(m.bet(17,100)==204 && m.cash(ben,100,sign,"now",v)==402 && m.view()->total==100,"somebody else leaves the table alone");
+        check(m.bet(17,100,ann)==204 && m.cash(ann,100,sign,"now",v)==204 && v.amount==left && v.code==std::to_string(left)+"/0" && mine(m,ann)==0 && m.view()->total==0,"from the table");
+        check(m.settle(v.code,false)==204 && mine(m,ann)==left && m.credit(100)==204 && mine(m,ann)==left+100,"back to the table");
+        check(m.bet(17,100,ann)==204 && m.cash(ben,100,sign,"now",v)==402 && m.view()->total==100,"somebody else leaves the table alone");
         m.close();
         chmod(dir.c_str(),0500);
         check(m.cash(ann,100,sign,"now",v)==500 && mine(m,ann)==left+100,"no code without the disk");
@@ -763,6 +763,199 @@ void purses(const fs::path& dir) {
     std::set<std::string> names;
     for (const auto& p:many.all) names.insert(p.name);
     check(many.all.size()==Purses::plenty && many.find("rich") && names.size()==many.all.size() && many.find("guest299")->id==301,"room for guests");
+}
+
+// Everybody has their own chips on one table, and one ball rolls for all.
+void friends(const fs::path& dir) {
+    using Machine=Slot::Machine;
+    namespace rl=roulette;
+    auto file=dir/"friends.tsv";
+    Bench b;
+    const std::string ann(64,'a'), ben(64,'b'), eve(64,'c');
+    auto sees=[](Slot& m,const std::string& who,const std::string& text) { return m.status(who).find(text)!=std::string::npos; };
+    auto credit=[&](Slot& m,const std::string& who,int amount) { return sees(m,who,",\"credit\":"+std::to_string(amount)+",\"seated\""); };
+    std::string before;
+    auto now=[&] { std::ifstream in(file); return std::string((std::istreambuf_iterator<char>(in)),{}); };
+    {
+        Slot m(file,b.options());
+        m.personalise(true,ann);
+        for (auto& who:{ann,ben,eve}) m.status(who);
+        for (int id:{1,2,3}) m.credit(1000,id);
+        check(m.play(Machine::Slot,ann)==204 && m.play(Machine::Roulette,ben)==423,"the reels belong to Ann");
+        check(m.play(Machine::Roulette,ann)==204 && m.play(Machine::Roulette,ben)==204 && m.play(Machine::Roulette,eve)==204 && credit(m,ann,1000),"the table to everybody");
+        check(m.view()->guests.size()==3 && m.view()->guests[1].name=="Nugget" && m.view()->guests[1].color==1 && m.view()->message=="Place your bets on your phones!","three guests");
+        check(m.bet(17,100)==409 && m.bet(17,300,ann)==204 && m.bet(17,200,ben)==204 && m.bet(rl::Red,1000,ben)==402 && m.bet(rl::Red,500,ben)==204,"everybody pays for their own chips");
+        check(m.view()->total==1000 && m.view()->bets[17]==500 && sees(m,ann,R"("bets":{"17":300},"total":300)") && sees(m,ben,R"("bets":{"17":200,"red":500},"total":700)") &&
+              sees(m,eve,R"("bets":{},"total":0)") && sees(m,eve,R"("spots":["17","red"])"),"and sees all of them");
+        check(m.play(Machine::Slot,ann)==423 && !m.mayClose(ann) && sees(m,ann,"\"free\":0"),"nobody ends the game of the others");
+        // Ann is ready, the others are not yet.
+        check(m.roll(eve)==400 && m.roll(ann)==204 && m.view()->phase==Phase::Idle && m.view()->closing==15 && sees(m,ann,"You’re in. Waiting for the others") &&
+              sees(m,ben,"\"message\":\"Last bets!\"") && sees(m,ben,"\"closing\":15000"),"last bets");
+        b.wait(5);
+        check(m.bet(rl::Dozen1,100,ben)==204 && m.view()->closing==10 && m.view()->message=="Last bets! 10","still time");
+        b.wait(9.9);
+        check(m.view()->phase==Phase::Idle,"almost");
+        b.numbers={17};
+        b.wait(.2);
+        check(m.view()->phase==Phase::Roll && b.numbers.empty() && credit(m,ann,700) && credit(m,ben,200) && credit(m,eve,1000) && m.view()->guests.size()==3,"it rolls without waiting for Eve");
+        check(m.bet(5,100,eve)==409 && m.leave(ann)==409 && m.leave(eve)==204 && m.remove(2)==409 && m.reset(2)==409 && has(m,"\"pocket\":null") && !has(m,"payout\":10"),"nothing changes now");
+        Voucher v;
+        check(m.cash(ben,100,[](int,int){ return std::string("x"); },"now",v)==409,"no cashing out now");
+        for (int i=0; i<200 && now().find("\t10800\n")==std::string::npos; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        before=now();
+        b.wait(9);
+        check(credit(m,ann,700+300*36) && credit(m,ben,200+200*36) && m.view()->message=="17 BLACK! 2 winners!" && sees(m,ann,"17 BLACK! You win 10’800 C!") &&
+              sees(m,ben,"17 BLACK! You win 7’200 C!") && sees(m,eve,"\"message\":\"17 BLACK\"") && sees(m,ben,R"("result":{"pocket":"17","payout":7200})"),"everybody wins their own");
+        auto list=m.accounts();
+        check(list.find(R"("name":"Henrietta","credit":11500,"games":1,"played":300,"won":10800)")!=std::string::npos &&
+              list.find(R"("name":"Nugget","credit":7400,"games":1,"played":800,"won":7200)")!=std::string::npos &&
+              has(m,R"("games":1,"played":1100,"won":18000)"),"the books");
+        // Both are ready: no waiting.
+        check(m.again(ann)==204 && m.again(ben)==204 && m.roll(ben)==204 && m.view()->closing==15,"the same bets");
+        b.numbers={0};
+        check(m.roll(ann)==204 && m.view()->phase==Phase::Roll && b.numbers.empty(),"all are ready");
+        b.wait(9.1);
+        check(m.view()->message=="0 GREEN. The house thanks you" && credit(m,ann,11200),"the house wins");
+        // Somebody changes their mind, or leaves.
+        m.bet(1,100,ann);
+        m.bet(2,100,ben);
+        m.roll(ann);
+        check(m.bet(3,100,ann)==204 && !m.view()->guests[0].ready && m.view()->closing==15 && m.wipe(ann)==204 && m.wipe(ben)==204 && m.view()->closing<0,"no chips, no hurry");
+        m.bet(1,100,ann);
+        m.bet(2,100,ben);
+        m.roll(ann);
+        check(m.leave(ben)==204 && m.view()->phase==Phase::Roll && m.view()->guests.size()==1,"the last one who thought about it has left");
+        b.wait(9.1);
+        // Without a phone, the croupier asks.
+        m.bet(1,100,ann);
+        b.wait(2);
+        check(m.button(1)==409 && m.button(0)==204 && m.view()->closing==15 && m.button(0)==204 && m.view()->closing==15,"the button asks for the last bets");
+        b.wait(15);
+        check(m.view()->phase==Phase::Roll && m.trigger("race",eve)==204 && m.view()->machine==Machine::Slot && m.view()->player=="Sir Pecks" && !m.view()->guests.size(),"debug mode ends it");
+        m.trigger("stop");
+        m.leave(eve);
+        // Who is alone decides alone, and gets what arrives without a name.
+        m.play(Machine::Roulette,ann);
+        int left=m.view()->guests[0].credit;
+        check(m.credit(500)==204 && credit(m,ann,left+500) && m.bet(1,100,ann)==204 && m.roll(ann)==204 && m.view()->phase==Phase::Roll,"alone");
+        b.wait(9.1);
+        m.play(Machine::Roulette,ben);
+        check(m.credit(500)==409,"for whom?");
+        b.wait(31);
+        check(m.mayClose(ann) && m.play(Machine::Slot,ann)==204 && m.view()->player=="Henrietta","the others have gone");
+        m.leave(ann);
+        // Eight colors, and those who have left make room.
+        for (int i=0; i<Slot::guestLimit; ++i) check(m.play(Machine::Roulette,"guest"+std::to_string(i))==204,"a place");
+        std::set<int> colors;
+        const auto guests=m.view()->guests;
+        for (const auto& guest:guests) colors.insert(guest.color);
+        check(colors.size()==size_t(Slot::guestLimit) && *colors.rbegin()==Slot::guestLimit-1 && m.play(Machine::Roulette,ann)==422 && m.bet(1,100,ann)==422,"the table is full");
+        b.wait(31);
+        check(m.play(Machine::Roulette,ann)==204 && m.view()->guests.size()==size_t(Slot::guestLimit) && m.view()->guests.back().name=="Henrietta" && m.view()->guests.back().color==guests[0].color,"room again");
+        chmod(dir.c_str(),0500);
+        m.bet(1,100,ann);
+        left=m.view()->guests.back().credit;
+        check(m.roll(ann)==500 && m.view()->phase==Phase::Idle && credit(m,ann,left) && m.view()->total==100,"no game without the disk");
+        chmod(dir.c_str(),0700);
+        check(m.roll(ann)==204,"and with it");
+        m.close();
+    }
+    {
+        // The power goes out while the ball rolls. The prizes are safe.
+        std::ofstream(file)<<before;
+        Slot m(file,b.options());
+        check(credit(m,ann,11500) && credit(m,ben,7400) && credit(m,eve,1000) && m.accounts().find("\"won\":10800")!=std::string::npos,"a power cut");
+    }
+}
+
+// Two browsers with one account
+void links(const fs::path& dir) {
+    using Machine=Slot::Machine;
+    auto file=dir/"links.tsv";
+    Bench b;
+    const std::string phone(64,'a'), tablet(64,'b'), other(64,'c'), laptop(64,'d');
+    auto sees=[](Slot& m,const std::string& who,const std::string& text) { return m.status(who).find(text)!=std::string::npos; };
+    auto credit=[&](Slot& m,const std::string& who,int amount) { return sees(m,who,",\"credit\":"+std::to_string(amount)+",\"seated\""); };
+    auto accounts=[](Slot& m) { auto text=m.accounts(); int n=0; for (size_t at=0; (at=text.find("\"id\":",at))!=std::string::npos; ++at) ++n; return n; };
+    auto id=[](Slot& m,const std::string& who) { auto text=m.status(who); return std::stoi(text.substr(text.find("\"me\":{\"id\":")+11)); };
+    std::string name;
+    {
+        // An old file: one browser for each account
+        std::ofstream(file)<<"fireplace-slot\t2\n0\t0\t0\t0\t1\t1\t0\t0\t0\t0\t0\t-1\t-1\npurses\t1\t0\npurse\t1\t"<<phone<<"\tAnn\t1000\t3\t300\t150\npurse\t2\t"
+            <<tablet<<"\tTablet\t500\t1\t100\t0\nserial\t7\nvoucher\t0\t"<<phone<<"\tPAID\t100\ttoday\nvoucher\t1\t"<<tablet<<"\tOPEN\t200\ttoday\n";
+        Slot m(file,b.options());
+        check(credit(m,phone,1000) && credit(m,tablet,500) && sees(m,tablet,"\"waiting\":200") && m.vouchers(phone).find("PAID")!=std::string::npos && m.waiting(2)=="OPEN","files of 1.1.26");
+        b.numbers={1,2,3,4,5,6,7,8};
+        auto code=m.offer(phone);
+        check(code=="12345678" && m.inspect(tablet,code,name)==204 && name=="Ann" && m.inspect(phone,code,name)==409 && m.inspect(tablet,"87654321",name)==404 && m.link(tablet,"")==404,"a code");
+        check(m.link(tablet,code)==204 && credit(m,phone,1500) && credit(m,tablet,1500) && sees(m,tablet,"\"name\":\"Ann\"") && sees(m,phone,"\"devices\":2") && accounts(m)==1 &&
+              m.accounts().find(R"("games":4,"played":400,"won":150)")!=std::string::npos,"one account");
+        check(m.link(other,code)==404 && sees(m,phone,"\"waiting\":200") && m.settle("OPEN",false)==204 && credit(m,tablet,1700),"it works once, and codes move along");
+        // Both may play, and it is the same player.
+        check(m.play(Machine::Slot,phone)==204 && m.allowed(tablet)==204 && m.play(Machine::Slot,tablet)==204 && m.play(Machine::Slot,other)==423,"one player");
+        // Fused while somebody sits at the machine
+        m.credit(300,id(m,other));
+        check(m.link(other,m.offer(phone))==204 && credit(m,other,2000) && m.view()->credit==2000 && m.allowed(other)==204 && sees(m,other,"\"devices\":3"),"during a visit");
+        m.credit(400,id(m,laptop));
+        check(m.link(phone,m.offer(laptop))==204 && m.view()->credit==2400 && m.allowed(laptop)==204 && sees(m,phone,"\"devices\":4"),"the other way round");
+        check(m.unlink(laptop)==204 && credit(m,laptop,0) && credit(m,phone,2400) && m.unlink(laptop)==409 && m.unlink("")==409,"start over");
+        // Old codes, too many guesses and full accounts
+        code=m.offer(phone);
+        b.wait(Slot::linkSeconds+1);
+        check(m.link(laptop,code)==404,"too old");
+        code=m.offer(phone);
+        for (int i=0; i<10; ++i) m.link(laptop,"99999999");
+        check(m.link(laptop,code)==429 && m.inspect(laptop,code,name)==429,"too many guesses");
+        b.wait(31);
+        for (int i=0; i<10; ++i) m.credit(100000,id(m,laptop));
+        check(m.link(laptop,code)==409 && sees(m,phone,"\"devices\":3"),"too much money");
+        m.forget(tablet);
+        check(sees(m,phone,"\"devices\":2") && credit(m,phone,2400),"signing out");
+    }
+    {
+        Slot m(file,b.options());
+        check(credit(m,phone,2400) && credit(m,other,2400) && sees(m,phone,"\"devices\":2") && credit(m,tablet,0),"links survive a restart");
+        // Linked at the table, while the ball rolls
+        m.play(Machine::Roulette,phone);
+        m.credit(100,id(m,tablet));
+        m.play(Machine::Roulette,tablet);
+        m.bet(5,100,phone);
+        m.bet(5,100,tablet);
+        m.roll(phone);
+        b.numbers={5};
+        m.roll(tablet);
+        check(m.link(tablet,m.offer(phone))==204 && m.view()->guests.size()==1,"one guest less");
+        b.wait(9.1);
+        check(m.view()->payout==7200 && credit(m,tablet,2300+7200),"both prizes");
+    }
+    // All admins share an account.
+    auto shared=dir/"shared.tsv";
+    {
+        Slot m(shared,b.options());
+        m.personalise(true,phone);
+        for (auto& who:{phone,tablet,laptop,other}) m.status(who);
+        m.credit(1000,1);
+        m.credit(500,2);
+        check(m.account(phone,false)==phone && m.account(phone,true)==Purses::admin && m.account(tablet,true)==Purses::admin && m.account(laptop,true)==Purses::admin && credit(m,Purses::admin,1000),
+              "the first admin brings the account");
+        check(accounts(m)==3 && m.status(Purses::admin,tablet).find(R"("admins":{"shared":1,"own":{"name":"Nugget","credit":500})")!=std::string::npos &&
+              m.status(Purses::admin,laptop).find("\"own\":null")!=std::string::npos && !sees(m,tablet,"\"admins\""),"money of their own waits");
+        check(credit(m,phone,0) && credit(m,tablet,500),"after the logout");
+        m.separate(tablet,true);
+        check(m.account(tablet,true)==tablet && m.account(phone,true)==Purses::admin && m.status(tablet,tablet).find(R"("admins":{"shared":0,"own":null})")!=std::string::npos,"unless told otherwise");
+    }
+    {
+        Slot m(shared,b.options());
+        check(m.account(tablet,true)==tablet && m.account(laptop,true)==Purses::admin && credit(m,Purses::admin,1000),"after a restart, too");
+        m.separate(tablet,false);
+        check(m.absorb(tablet)==204 && m.absorb(tablet)==404 && credit(m,Purses::admin,1500) && credit(m,tablet,0),"all in one");
+        // A guest joins the admins without being one.
+        check(m.link(other,m.offer(Purses::admin))==204 && credit(m,other,1500) && m.unlink(other)==204,"a guest");
+        m.credit(200,id(m,laptop));
+        m.dissolve(laptop);
+        check(credit(m,laptop,1700) && m.accounts().find("\"admin\":1")==std::string::npos,"the last admin keeps it");
+        m.dissolve(phone);
+    }
 }
 
 // Nobody can make money by paying in and out at the same time.
@@ -781,6 +974,12 @@ void rush(const fs::path& dir) {
             if (who=="4") m.personalise(k%2,who);
             if (who=="3") m.play(k%2 ? Slot::Machine::Slot : Slot::Machine::Roulette,who);
             if (who=="2") m.leave(who,true);
+            if (who=="1") {
+                m.bet(roulette::Red,100,who);
+                m.link(who,m.offer("0"));
+                m.unlink(who);
+                m.absorb(m.account("0",true));
+            }
         }
     });
     for (auto& p:people) p.join();
@@ -1871,6 +2070,8 @@ int main(int argc,char**) {
         slaughter();
         table();
         purses(dir);
+        friends(dir);
+        links(dir);
         rush(dir);
         interrupted();
         fry();

@@ -20,6 +20,9 @@ choir and the overrun. The measured payback is 91.9% perfect, 84.8% typical and 
 In 1.1.26: a triumph of about 20 seconds for the golden egg, from the Alps to the end of the universe, to one of four songs. Chances
 and prizes are unchanged.
 
+In 1.1.27: several people play roulette at the same time, each with their own account, chips and color. Two devices can share an account
+with a QR code, and all admins share one by default. Chances and prizes are unchanged.
+
 Still open: party mode, your own recorded shouts, and the bandage, wool jumper, costumes, hen visits and
 "union" sign from section 5. What differed from the idea in 1.1.20:
 

@@ -571,7 +571,7 @@ dialog.wide { width:min(760px,96vw) }
 #slotPanel fieldset { margin-top:16px }
 #purse { min-height:40px; flex-wrap:wrap; gap:8px 10px; margin-bottom:12px; font-variant-numeric:tabular-nums }
 #purseText { min-width:0; overflow-wrap:anywhere; line-height:1.25 }
-#purseButtons { display:flex; flex:none; gap:8px }
+#purseButtons { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-left:auto }
 #slotMachines { display:grid; grid-template-columns:1fr 1fr; gap:9px }
 #slotMachines button { height:50px; border-radius:12px; background:linear-gradient(120deg,#ffbd7c,#ff9b50); color:#321b0e; font-weight:650 }
 #slotMachines.open { margin-bottom:12px }
@@ -609,6 +609,15 @@ dialog.wide { width:min(760px,96vw) }
 #slotStage>* { grid-area:1/1; min-width:0; visibility:hidden }
 #slotStage>.on { visibility:visible }
 #slot.roulette #slotStage { height:462px }
+#slot.roulette.shared #slotStage { height:496px }
+#slot:not(.shared) #tableGuests { display:none }
+#tableGuests { display:flex; gap:6px; height:26px; margin-bottom:8px; overflow-x:auto; scrollbar-width:none; font-size:14px; line-height:26px; white-space:nowrap }
+#tableGuests span { display:flex; flex:none; align-items:center; gap:6px; padding:0 9px 0 6px; border-radius:13px; background:#241a15; color:#cbb7a9; font-variant-numeric:tabular-nums }
+#tableGuests .me { color:#fff; box-shadow:inset 0 0 0 1px #6b5648 }
+#tableGuests i { width:14px; height:14px; border:2px solid #fff; border-radius:50% }
+.g0 { --chip:#2673f2 } .g1 { --chip:#f2733a } .g2 { --chip:#8c40d9 } .g3 { --chip:#edb814 }
+.g4 { --chip:#1aadb8 } .g5 { --chip:#f266b3 } .g6 { --chip:#80808c } .g7 { --chip:#80bf26 }
+#tableGuests i,#tableSpots u { background:var(--chip) }
 #tableBet { align-self:start }
 #slot:not(.roulette) #tableBet { display:none } /* Its height would stretch the stage */
 #tableChips { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)) minmax(0,1.5fr); align-items:center; gap:7px; margin-bottom:10px }
@@ -629,6 +638,9 @@ dialog.wide { width:min(760px,96vw) }
 #tableSpots button:active { filter:brightness(1.5) }
 #tableSpots b { position:absolute; right:-1px; bottom:-3px; min-width:25px; padding:2px 5px; border-radius:12px; background:var(--gold); color:#2b1609; font-size:12px; line-height:1.3; text-align:center }
 #tableSpots b:empty { display:none }
+#slot.shared #tableSpots b { background:var(--chip); color:#fff; border:1px solid #fff; padding:1px 4px; text-shadow:0 0 2px #0009 }
+#tableSpots em { position:absolute; left:3px; top:3px; display:flex; gap:2px }
+#tableSpots u { width:9px; height:9px; border:1px solid #fff; border-radius:50% }
 #slotMain { flex-direction:column; gap:0; height:104px; margin-top:16px; border-radius:24px; font-size:25px; touch-action:manipulation; user-select:none; -webkit-user-select:none }
 #slotMain b { font-weight:700 }
 #slotMain small { font-size:15px; font-weight:500 }
@@ -698,9 +710,26 @@ dialog.wide { width:min(760px,96vw) }
 #cashList:not(:empty) { margin-top:18px }
 #cashList li>div { flex:1; min-width:0 }
 #cashList strong { flex:1 0 100%; font-size:clamp(14px,4.8vw,21px); white-space:nowrap; font-variant-numeric:tabular-nums; user-select:text; -webkit-user-select:text }
-#nameDialog { width:min(400px,94vw) }
-#nameForm label { display:block; margin:12px 0 7px }
-#nameValue { width:100%; min-height:46px; padding:10px 12px }
+#accountDialog { width:min(440px,94vw) }
+#nameForm label,#codeForm label { display:block; margin:14px 0 7px }
+#nameForm .row,#codeForm .row { gap:9px }
+#nameValue,#codeValue { flex:1; min-width:0; min-height:46px; padding:10px 12px }
+#nameForm button,#codeForm button { width:auto; height:46px; padding:0 18px }
+#codeValue { font-size:20px; letter-spacing:.08em; font-variant-numeric:tabular-nums }
+#linkPanel,#adminShare { margin-top:20px; padding-top:18px; border-top:1px solid var(--line) }
+#linkPanel>div { display:none }
+#linkPanel>.on { display:grid; gap:10px }
+#linkChoice { display:grid; grid-template-columns:1fr 1fr; gap:9px; margin-top:4px }
+#linkChoice button,#linkPanel [data-back],#absorb { min-height:48px; padding:0 8px; font-size:16px }
+#qr { width:min(260px,100%); margin:6px auto 0 }
+#qr svg { display:block; width:100%; border-radius:12px; background:#fff }
+#qrDigits { text-align:center; font-size:27px; font-weight:650; letter-spacing:.08em; font-variant-numeric:tabular-nums }
+#qrTime { text-align:center }
+#scanPhoto { display:grid; place-content:center; height:52px; margin-top:4px; border-radius:14px; cursor:pointer; font-weight:650; background:linear-gradient(120deg,#ffbd7c,#ff9b50); color:#321b0e }
+#scanPhoto:focus-within { outline:3px solid var(--gold); outline-offset:3px }
+#adminShare { display:grid; gap:10px }
+#adminShare[hidden] { display:none }
+#shareAdmin { text-align:left }
 #debugEvents fieldset { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:16px }
 #debugEvents button { min-height:46px; padding:6px 8px; font-size:15px; line-height:1.2 }
 #debugStop { width:100%; margin-top:18px }

@@ -203,13 +203,13 @@ void checkCash(Remote& remote,const httplib::Headers& host,const httplib::Header
     int serial=std::stoi(text.substr(8,1)+text.substr(10,3));
     check(text.size()==24 && text==Cashier::code(1100,serial,key),"signed with the key");
     check(has(guest,"/api/vouchers",text) && !has(host,"/api/vouchers",text) && status(httplib::Headers{},"/api/vouchers")->status==401 &&
-          has(guest,"/api/slot",R"("credit":0,"seated":0,"waiting":0})") && call(guest,"slot","action=cash")->status==402,"only this browser sees its code");
+          has(guest,"/api/slot",R"("credit":0,"seated":0,"waiting":0,)") && call(guest,"slot","action=cash")->status==402,"only this browser sees its code");
     // Refused: the credits come back, and nobody sees the code.
     auto fill=[&] { call(host,"slot","action=credit&amount=500"); call(guest,"slot","action=payout"); };
     fill();
     for (auto [status,body]:{std::pair{200,"no"},{200,R"({"status":"ERROR"})"},{201,"OK"},{302,"OK"},{403,"OK"}}) {
         code=status; answer=body;
-        check(call(guest,"slot","action=cash")->status==422 && has(guest,"/api/slot",R"("credit":500,"seated":0,"waiting":0})"),"refused");
+        check(call(guest,"slot","action=cash")->status==422 && has(guest,"/api/slot",R"("credit":500,"seated":0,"waiting":0,)"),"refused");
     }
     check(seen.size()==6 && !has(guest,"/api/vouchers",seen.back().code) && seen[1].code!=seen[2].code,"a new code each time");
     // GET, with a parameter of its own
@@ -219,10 +219,10 @@ void checkCash(Remote& remote,const httplib::Headers& host,const httplib::Header
     // The server fails: nobody knows whether it has the code, so it stays the same one.
     fill();
     code=500;
-    check(call(guest,"slot","action=cash")->status==504 && has(guest,"/api/slot",R"("credit":0,"seated":0,"waiting":500})") && has(guest,"/api/vouchers","\"code\":null"),"no answer");
+    check(call(guest,"slot","action=cash")->status==504 && has(guest,"/api/slot",R"("credit":0,"seated":0,"waiting":500,)") && has(guest,"/api/vouchers","\"code\":null"),"no answer");
     auto lost=seen.back();
     code=400;
-    check(call(guest,"slot","action=cash")->status==504 && has(guest,"/api/slot",R"("waiting":500})"),"only an OK or an admin ends it");
+    check(call(guest,"slot","action=cash")->status==504 && has(guest,"/api/slot",R"("waiting":500,)"),"only an OK or an admin ends it");
     code=200; answer="OK";
     delay=300;
     int busy=0;
@@ -230,7 +230,7 @@ void checkCash(Remote& remote,const httplib::Headers& host,const httplib::Header
     int first=call(guest,"slot","action=cash")->status;
     second.join();
     delay=0;
-    check(first==200 && busy==429 && seen.back().code==lost.code && seen.back().date==lost.date && has(guest,"/api/slot",R"("credit":0,"seated":0,"waiting":0})"),"the same code again");
+    check(first==200 && busy==429 && seen.back().code==lost.code && seen.back().date==lost.date && has(guest,"/api/slot",R"("credit":0,"seated":0,"waiting":0,)"),"the same code again");
     // An admin gives it back.
     fill();
     code=503;
@@ -239,10 +239,10 @@ void checkCash(Remote& remote,const httplib::Headers& host,const httplib::Header
     auto account="&account="+text2.substr(at,text2.find(',',at)-at);
     check(call(guest,"slot","action=cash")->status==504 && has(host,"/api/accounts","\"waiting\":500}") && call(host,"slot","action=remove"+account)->status==409 &&
           call(guest,"slot","action=refund"+account)->status==403 && call(host,"slot","action=refund"+account)->status==204 &&
-          call(host,"slot","action=refund"+account)->status==404 && has(guest,"/api/slot",R"("credit":500,"seated":0,"waiting":0})"),"give it back");
+          call(host,"slot","action=refund"+account)->status==404 && has(guest,"/api/slot",R"("credit":500,"seated":0,"waiting":0,)"),"give it back");
     // Nobody is there: the code was never sent.
     check(call(host,"cashier","action=save&method=GET&url=http://127.0.0.1:1/")->status==204 && call(guest,"slot","action=cash")->status==502 &&
-          has(guest,"/api/slot",R"("credit":500,"seated":0,"waiting":0})"),"unreachable");
+          has(guest,"/api/slot",R"("credit":500,"seated":0,"waiting":0,)"),"unreachable");
     check(call(host,"cashier","action=off")->status==204 && call(guest,"slot","action=cash")->status==412,"turn off");
 }
 
@@ -303,7 +303,7 @@ void checkAdmins(const std::string& home) {
         httplib::Client client(remote->address());
         check(url.size()>10 && client.Get(url)->status==204 && slot.status().find("\"credit\":1230,")!=std::string::npos,"the URL needs no PIN");
     }
-    // Everybody has an account, and one plays at a time.
+    // Everybody has an account. One plays at the slot machine at a time, and several at the table.
     auto status=[&](const httplib::Headers& who,const char* path="/api/slot") {
         httplib::Client client(remote->address());
         return client.Get(path,who);
@@ -331,17 +331,47 @@ void checkAdmins(const std::string& home) {
     }
     check(call(guest,"slot","action=leave")->status==204 && has(guest,R"("credit":1500,"seated":0,)") &&
           call(host,"slot","action=open&machine=roulette")->status==204 && call(guest,"slot","action=close")->status==423 &&
-          call(guest,"slot","action=leave")->status==423 && call(host,"slot","action=leave")->status==204,"the next one plays");
+          call(guest,"slot","action=leave")->status==409 && call(host,"slot","action=leave")->status==204,"the next one plays");
     check(call(guest,"slot","action=open")->status==204 && call(host,"slot","action=leave")->status==204 && has(guest,R"("player":null)"),"an admin frees the seat");
     {
         // Signing out frees the seat, and the money stays.
         auto visitor=pair();
         auto theirs="&account="+number(visitor);
-        check(call(host,"slot","action=credit&amount=300"+theirs)->status==204 && call(visitor,"slot","action=open")->status==204 && !slot.vacant() &&
-              call(host,"slot","action=remove"+theirs)->status==409 && call(visitor,"logout","")->status==204 && slot.vacant() &&
+        check(call(host,"slot","action=credit&amount=300"+theirs)->status==204 && call(visitor,"slot","action=open")->status==204 && slot.status().find("\"player\":null")==std::string::npos &&
+              call(host,"slot","action=remove"+theirs)->status==409 && call(visitor,"logout","")->status==204 && slot.status().find("\"player\":null")!=std::string::npos &&
               status(host,"/api/accounts")->body.find(R"("credit":300,)")!=std::string::npos,"signing out leaves the seat");
         check(call(guest,"slot","action=remove"+theirs)->status==403 && call(host,"slot","action=remove"+theirs)->status==204 &&
               status(host,"/api/accounts")->body.find(R"("credit":300,)")==std::string::npos,"remove an account");
+    }
+    {
+        // Both play roulette, and each sees their own chips.
+        check(call(guest,"slot","action=open&machine=roulette")->status==204 && call(host,"slot","action=open&machine=roulette")->status==204 &&
+              call(guest,"slot","action=bet&spot=17&amount=200")->status==204 && call(host,"slot","action=bet&spot=red&amount=300")->status==204 &&
+              has(guest,R"("bets":{"17":200},"total":200)") && has(host,R"("bets":{"red":300},"total":300)") && slot.view()->total==500,"one table");
+        check(call(guest,"slot","action=roll")->status==204 && has(guest,R"("phase":"idle")") && call(guest,"slot","action=open&machine=slot")->status==423 &&
+              call(host,"slot","action=roll")->status==204 && has(guest,R"("phase":"roll")") && has(guest,R"("credit":1300,"seated":1,)"),"one ball");
+        slot.close();
+        call(host,"slot","action=reset"+account);
+        call(host,"slot","action=credit&amount=1500"+account);
+    }
+    {
+        // Two browsers become one player. A third one is an admin, too.
+        auto tablet=pair(), laptop=pair();
+        auto offer=call(guest,"slot","action=offer")->body;
+        auto code=offer.substr(9,8);
+        check(offer.find("\"url\":\""+remote->address()+"/#"+code+"\"")!=std::string::npos && offer.find("\"seconds\":180")!=std::string::npos,"an address for the QR code");
+        check(call(tablet,"slot","action=inspect&code="+code)->status==200 && call(guest,"slot","action=inspect&code="+code)->status==409 &&
+              call({{"X-Fireplace","1"}},"slot","action=link&code="+code)->status==401 && call(tablet,"slot","action=link&code=1")->status==404 &&
+              call(tablet,"slot","action=link&code="+code)->status==204 && has(tablet,R"("credit":1500,)") && has(tablet,R"("devices":2})"),"link");
+        check(call(tablet,"logout","")->status==204 && has(guest,R"("devices":1})") && has(guest,R"("credit":1500,)"),"signing out leaves the money");
+        auto money=[&](const httplib::Headers& who) { auto text=status(who)->body; return text.substr(text.find("\"credit\":",text.find("\"me\":")),18); };
+        check(call(laptop,"slot","action=separate&on=1")->status==403 && call(laptop,"slot","action=absorb")->status==403 &&
+              call(host,"slot","action=credit&amount=400&account="+number(laptop))->status==204 && call(laptop,"admin","action=login&pin=0427")->status==204 &&
+              number(laptop)==number(host) && money(laptop)==money(host) && has(laptop,R"("credit":400}})"),"admins share an account");
+        check(call(laptop,"slot","action=separate&on=1")->status==204 && has(laptop,R"("credit":400,"seated")") && call(laptop,"slot","action=separate&on=2")->status==400 &&
+              call(laptop,"slot","action=separate&on=0")->status==204 && call(laptop,"slot","action=absorb")->status==204 && money(laptop)==money(host) &&
+              call(laptop,"slot","action=absorb")->status==404,"by default");
+        check(call(laptop,"admin","action=logout")->status==204 && has(laptop,R"("credit":0,"seated")") && call(laptop,"logout","")->status==204,"a former admin has an empty account");
     }
     start(remote);
     check(has(guest,R"("credit":1500,"seated":0,)"),"accounts belong to the paired browser");

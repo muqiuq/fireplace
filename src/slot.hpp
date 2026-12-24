@@ -92,6 +92,11 @@ public:
     static constexpr double rollSeconds=9, ballStops=8.3;
     static constexpr int tableLimit=20000, pastLimit=12;
     static constexpr double seatSeconds=30;         // Then somebody else may play
+    // With personal accounts, everybody has their own chips on the same table. The ball rolls when
+    // all of them are ready, and this long after the first one at the latest.
+    static constexpr int guestLimit=8;
+    static constexpr double lastBetsSeconds=15;
+    static constexpr double linkSeconds=180;        // A code that links two browsers is good for this long
     // The zone's distance in metres and its prize in tenths of the bet.
     struct Landing { double until; int tenths; };
     static constexpr Landing zones[]={{30,0},{50,3},{68,5},{80,8},{90,13},{96,0},{104,20},{1e9,0}};
@@ -134,6 +139,14 @@ public:
         Gait gait=Gait::Runs;
         double x=0;                                 // The block is at 0. Only up to date in the view
         double hit=-1;                              // When the cleaver came down on her, or -1
+    };
+    struct Guest {                                  // Somebody at the roulette table
+        std::string name;
+        int id=0, color=0;                          // Of the account, and 0 to guestLimit-1 for the chips
+        int credit=0, total=0, lastTotal=0;
+        int staked=0, payout=0;                     // In the last game
+        bool ready=false;
+        roulette::Bets bets{};
     };
     struct View {
         Machine machine=Machine::Slot;
@@ -211,6 +224,8 @@ public:
         double ball=0, ballOut=-1;                  // Its angle on the wheel, and 1 is the rim, 0 the pocket
         std::array<int,pastLimit> past{};           // The newest first
         int pasts=0;
+        std::vector<Guest> guests;                  // With personal accounts. Their bets add up to `bets`
+        double closing=-1;                          // Seconds until the last bets are over, or -1
         // Money
         bool personal=false;                        // Everybody has their own account
         std::string player;                         // Whose turn it is then, or empty
@@ -242,12 +257,12 @@ public:
     // These return HTTP status codes.
     // Opens one of the machines, or changes to it. With personal accounts, `who` takes the seat.
     int play(Machine machine,const std::string& who={});
-    // The seat goes to whoever comes first. 423 while somebody else has it.
+    // The seat at the slot machine goes to whoever comes first. 423 while somebody else has it.
+    // The roulette table has room for several. 422 when it is full.
     int leave(const std::string& who,bool force=false);
     // 204 if this browser may do something in the game. Cheering is for everybody.
     int allowed(const std::string& who,bool cheering=false);
     bool mayClose(const std::string& who);
-    bool vacant();
     // Without personal accounts, the credit moves between the machine and a browser's own purse.
     int payOut(const std::string& who);
     int payIn(const std::string& who);
@@ -255,6 +270,25 @@ public:
     // For admins. Money in the machine goes to `who` when personal accounts begin.
     int personalise(bool on,const std::string& who);
     int remove(int account);
+
+    // Whose purse a browser uses: its own, or the one of the admins. They share one unless a
+    // browser was told to keep its own. This is the `who` of all other methods.
+    std::string account(const std::string& browser,bool admin);
+    void separate(const std::string& browser,bool on);
+    // Moves the browser's own purse into the one of the admins.
+    int absorb(const std::string& browser);
+    // There are no admins any more. Their purse goes to the browser that has decided so.
+    void dissolve(const std::string& browser);
+    // A browser has signed out. Money stays.
+    void forget(const std::string& browser);
+    // Two browsers become one player: one shows a code, and the other one brings it.
+    std::string offer(const std::string& who);
+    // Whom the code belongs to. 404 for a wrong or old one, 409 if it is the same account
+    // and 429 after too many wrong ones.
+    int inspect(const std::string& who,const std::string& code,std::string& name);
+    int link(const std::string& who,const std::string& code);
+    // This browser starts over with an empty account.
+    int unlink(const std::string& who);
     // Takes everything this browser owns out of the game, for a code that `sign` makes from
     // the amount and a running number below `serials`. The disk has it before this returns.
     // While an older code still waits for its answer, that one comes back instead, with 200.
@@ -266,13 +300,14 @@ public:
     std::string vouchers(const std::string& who);
     std::string accounts(const std::string& who={});
     // Roulette. An amount of 0 takes all chips off this spot.
-    int bet(int spot,int amount);
-    int wipe();
-    int again();
-    int roll();
+    int bet(int spot,int amount,const std::string& who={});
+    int wipe(const std::string& who={});
+    int again(const std::string& who={});
+    // This player is ready. Without a name, the croupier asks for the last bets.
+    int roll(const std::string& who={});
     int select(unsigned picks,int stake);
     int spin(unsigned picks,int stake);
-    // Account 0 is the machine, or the player who sits at it.
+    // Account 0 is the machine, or the only player who is there.
     int credit(int amount,int account=0);
     int reset(int account=0);
     int hold(int reel,bool on);
@@ -285,7 +320,7 @@ public:
     int hop();                                      // Also lets a hen or the cleaver go
     // For trying things out: starts an event, or "stop". It opens the machine and ends what is
     // running. These games cost nothing, pay as usual and stay out of the statistics.
-    int trigger(const std::string& event);
+    int trigger(const std::string& event,const std::string& who={});
     // The keyboard. Digits pick fruits, hold reels, choose or aim. Main does what the phase asks for.
     enum class Key { Main, Left, Right, Up, Down };
     int digit(int index);
@@ -298,8 +333,8 @@ public:
     void mix(float* stereo,int frames);
     // For the audio callback: other music should wait, and has faded out.
     bool alone() const;
-    // With what only this browser should know about its money.
-    std::string status(const std::string& who={});
+    // With what only this player should know about their money. `browser` is for admins.
+    std::string status(const std::string& who={},const std::string& browser={});
 
     // "lemon,bell" as a bit mask, or -1.
     static int parse(const std::string& names);

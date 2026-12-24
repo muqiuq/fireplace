@@ -155,12 +155,23 @@ disk. Phones ask `GET /api/slot` for a short status, which never contains result
 
 `src/roulette.hpp` holds the rules of the second machine. It is a phase of the same `SlotMachine`, which owns the money.
 
-`src/purses.cpp` keeps one purse for each paired browser, found by the digest of its pairing, which never leaves the server. The
-purses are lines of `slot.tsv`, so a payment between the machine and a purse is one atomic write. While somebody plays with
+With personal accounts, every player has a `Seat` with their own chips. `SlotMachine::roll()` marks a player as ready. When all are, it
+saves the bets and the prizes first and then starts the ball. When the time for the last bets is over, the render loop starts the ball,
+and the background thread saves at the same moment, long before anybody can see the result. The prizes wait as
+`Purse::pending`, so a power cut can't take them away.
+
+`src/purses.cpp` keeps a purse for each player, found by the digests of the pairings of their browsers, which never leave the server. The
+purses are lines of `slot.tsv`, so a payment between the machine and a purse is one atomic write. While somebody plays the slot machine with
 a personal account, their credits are in the machine, and `Purses::player` says whose they are. Everything that moves money
 holds `saving` and then `lock`.
-The routes are `POST /api/slot` with `open`, `leave`, `payout`, `payin`, `name`, `bet`, `wipe`, `again` and `roll`, for admins also
-`personal`, `remove` and an `account` for `credit` and `reset`, and `GET /api/accounts`. HTTP 423 means that somebody else has the seat.
+
+`SlotMachine::account()` decides which purse a browser uses. All admins use the key `admin` instead of their own, unless
+`separate()` says otherwise. `offer()` makes a code of eight digits, and `link()` fuses the two accounts. The routes are `offer`, `inspect`, `link`
+and `unlink`, for admins also `separate` and `absorb`, on `POST /api/slot`. The page draws the QR code itself (`qrModules()` in
+`assets/remote.js`, always version 3 with error correction M) and reads photos with `assets/jsqr.js`, which it only loads when needed.
+
+The other routes are `POST /api/slot` with `open`, `leave`, `payout`, `payin`, `name`, `bet`, `wipe`, `again` and `roll`, for admins also
+`personal`, `remove` and an `account` for `credit` and `reset`, and `GET /api/accounts`. HTTP 423 means that somebody else has the seat, and 422 that all places at the table are taken.
 
 `src/cashier.cpp` makes the codes for cashing out and sends them with curl. `SlotMachine::cash()` first saves the voucher and the debit
 together, then `Remote` sends the code without holding a lock, and `settle()` ends it. A voucher that is still open
@@ -193,6 +204,8 @@ Alps, and doubles prepare everything that needs more precision. A thread reads t
 still pushes, and `Renderer` forgets them after the game. On a computer with a limited render width, half of them are
 smaller, and the sky gets coarser in two steps if a picture takes longer than 42 ms. JPEG files are read by Sean
 Barrett's stb_image 2.34, included with its license in `src/vendor/stb_image.h`.
+The page reads QR codes with Cosmo Wolfe's jsQR 1.4.0, unchanged in `assets/jsqr.js`, under the Apache License 2.0 in
+`src/vendor/jsqr.LICENSE`.
 
 `tests/test_slot.cpp` plays whole evenings through the machine with four kinds of players and
 checks the payback. Run it after changing any prize or probability. `build/release/test_slot payback` runs only this part and
