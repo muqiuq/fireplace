@@ -572,6 +572,14 @@ dialog.wide { width:min(760px,96vw) }
 #purse { min-height:40px; flex-wrap:wrap; gap:8px 10px; margin-bottom:12px; font-variant-numeric:tabular-nums }
 #purseText { min-width:0; overflow-wrap:anywhere; line-height:1.25 }
 #purseButtons { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-left:auto }
+#slotMoney[hidden]+#slotChips { flex-direction:row }
+#backLink { display:flex; align-items:center; text-decoration:none; font-weight:550 }
+#slotMode { margin:12px 0; line-height:1.5 }
+/* A player of the game master only sees the casino. */
+.player #controls { display:block; max-width:560px; margin:auto }
+.player #controls>:not(#media),.player #media>:not(#slot),.player #slotPanel .slider,.player #openMoney,.player #slotMachines,.player footer { display:none!important }
+#visitOver { width:min(432px,100%); margin:clamp(0px,5vh,60px) auto 0; text-align:center }
+#overLink { display:flex; align-items:center; justify-content:center; text-decoration:none }
 #slotMachines { display:grid; grid-template-columns:1fr 1fr; gap:9px }
 #slotMachines button { height:50px; border-radius:12px; background:linear-gradient(120deg,#ffbd7c,#ff9b50); color:#321b0e; font-weight:650 }
 #slotMachines.open { margin-bottom:12px }
@@ -697,6 +705,12 @@ dialog.wide { width:min(760px,96vw) }
 #accountList strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 #accountList .credit { color:var(--gold); font-variant-numeric:tabular-nums; white-space:nowrap }
 #accountList .actions { display:flex; gap:6px }
+#controller { margin:14px 0 8px }
+#controllerAccess label { display:block; margin:12px 0 6px }
+#controllerAccess .row { gap:9px }
+#controllerAccess input { flex:1; min-width:0; min-height:42px; padding:8px 12px; font:14px ui-monospace,monospace }
+#controllerAccess .actionsRow { margin-top:10px }
+#confirm p.long { max-width:none; max-height:50vh; overflow:auto; white-space:pre-line }
 #cashier { margin-top:10px; padding-top:16px; border-top:1px solid var(--line) }
 #cashierForm { margin-top:12px }
 #cashierForm label { display:block; margin:14px 0 6px }
@@ -742,6 +756,7 @@ dialog.wide { width:min(760px,96vw) }
 #moneyAdd { width:auto; height:46px; padding:0 24px }
 #moneyStats:not(:empty) { margin-top:18px }
 #moneyStats + .row { margin-top:14px }
+#tableChips .chip.long { font-size:11px; letter-spacing:-.4px }
 @media(max-width:930px) { #slot { padding-inline:18px } }
 @media(max-width:365px) {
   #tableChips .chip:not(.off) { border-width:4px; font-size:11px }

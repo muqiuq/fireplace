@@ -694,7 +694,8 @@ bool run(Options& options,const std::filesystem::path& program) {
                 else if (!video || !video->control("toggle")) remote.togglePause();
                 break;
             case SDLK_s:
-                if (playing) slot->close();
+                // A player of the game master is not interrupted. Admins can do that on their phones.
+                if (playing) { if (!slot->occupied()) slot->close(); }
                 else if (slot && !(video && video->active())) {
                     if (screen && screen->asleep()) screen->power(true);
                     slot->open();

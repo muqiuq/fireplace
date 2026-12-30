@@ -9,9 +9,11 @@
 #include "slot.hpp"
 #include "cashier.hpp"
 #include "purses.hpp"
+#include "store.hpp"
 #include "text.hpp"
 #include "video.hpp"
 #include "video_library.hpp"
+#include "visits.hpp"
 #include "ytdlp.hpp"
 #include "vendor/httplib.h"
 
@@ -28,7 +30,9 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
+#include <deque>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -178,14 +182,90 @@ int number(const Request& req, const std::string& key, int low, int high) {
     return result;
 }
 
-std::string pairingCookie(const Request& req) {
-    const std::string prefix="fireplace_pairing=";
+// A whole amount of credits, or -1. Nobody can bet with less than nothing.
+int balance(const Request& req) {
+    auto v=req.get_param_value("balance");
+    long long result;
+    auto end=v.data()+v.size();
+    auto parsed=std::from_chars(v.data(),end,result);
+    if (parsed.ec!=std::errc{} || parsed.ptr!=end) return -1;
+    return int(std::clamp(result,0LL,2000000000LL));
+}
+
+// Always takes the same time for a wrong key. An empty key fits nothing.
+bool same(const std::string& key,const std::string& supplied) {
+    if (key.empty() || key.size()!=supplied.size()) return false;
+    unsigned mismatch=0;
+    for (size_t i=0; i<key.size(); ++i) mismatch|=unsigned(key[i]^supplied[i]);
+    return !mismatch;
+}
+
+// Three workers are enough for a few phones. In the controller mode, up to eight players ask often,
+// one request of the game master always waits here, and a bet has only three seconds. Then there
+// are more, as soon as they are needed.
+class Workers : public httplib::TaskQueue {
+public:
+    explicit Workers(std::function<bool()> crowded) : crowded(std::move(crowded)) {
+        for (size_t i=0; i<few; ++i) threads.emplace_back([this]{ work(); });
+    }
+    bool enqueue(std::function<void()> job) override {
+        const size_t most=crowded() ? many : few;
+        std::lock_guard<std::mutex> guard(lock);
+        if (jobs.size()>=queue) return false;
+        jobs.push_back(std::move(job));
+        if (jobs.size()>idle && threads.size()<most) threads.emplace_back([this]{ work(); });
+        wake.notify_one();
+        return true;
+    }
+    void shutdown() override {
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            ending=true;
+        }
+        wake.notify_all();
+        for (auto& t:threads) t.join();
+    }
+private:
+    static constexpr size_t few=3, many=24, queue=12;
+    void work() {
+        std::unique_lock<std::mutex> guard(lock);
+        for (;;) {
+            ++idle;
+            wake.wait(guard,[this]{ return !jobs.empty() || ending; });
+            --idle;
+            if (jobs.empty()) return;
+            auto job=std::move(jobs.front());
+            jobs.pop_front();
+            guard.unlock();
+            job();
+            job=nullptr;
+            guard.lock();
+        }
+    }
+    std::function<bool()> crowded;
+    std::mutex lock;
+    std::condition_variable wake;
+    std::deque<std::function<void()>> jobs;
+    std::vector<std::thread> threads;
+    size_t idle=0;
+    bool ending=false;
+};
+
+std::string readCookie(const Request& req,const std::string& name) {
+    const std::string prefix=name+"=";
     std::istringstream cookies(req.get_header_value("Cookie"));
     std::string item;
     while (std::getline(cookies>>std::ws,item,';')) {
         if (item.compare(0,prefix.size(),prefix)==0) return item.substr(prefix.size());
     }
     return {};
+}
+
+std::string pairingCookie(const Request& req) { return readCookie(req,"fireplace_pairing"); }
+
+// A player of the game master. It ends with the visit, and the browser sends it nowhere else.
+void setPlayCookie(Response& res,const std::string& secret) {
+    res.set_header("Set-Cookie","fireplace_play="+secret+"; Path=/api/play; HttpOnly; SameSite=Strict"+(secret.empty() ? "; Max-Age=0" : ""));
 }
 
 void setPairingCookie(Response& res,const std::string& secret) {
@@ -272,6 +352,9 @@ struct Remote::Impl {
     Admins admins;
     Cashier cashier;
     std::mutex cashing;                             // One code at a time is on its way
+    std::mutex stage;                               // A video and a player never start together
+    std::atomic<int> waiting{0};                    // Requests of the game master that wait for news
+    std::atomic<bool> ending{false};
     std::filesystem::path home;
     std::map<std::string,int> pairedOwners;
     std::string url;
@@ -282,6 +365,7 @@ struct Remote::Impl {
 
     ~Impl() {
         cashier.stop();
+        ending=true;
         if (worker.joinable()) {
             server.stop();
             worker.join();
@@ -414,12 +498,15 @@ struct Remote::Impl {
         return true;
     }
 
+    // The address that this client has used itself
+    std::string origin(const Request& req) const {
+        return req.local_addr=="127.0.0.1" ? url : "http://"+req.local_addr+":"+std::to_string(req.local_port);
+    }
+
     void manageButton(const Request& req,Response& res) {
         auto action=req.get_param_value("action");
         auto buttonUrl=[&](const std::string& control,const std::string& key) {
-            auto base=req.local_addr=="127.0.0.1" ? url :
-                "http://"+req.local_addr+":"+std::to_string(req.local_port);
-            return base+"/button/"+control+"/"+key+suggestedLevel(control);
+            return origin(req)+"/button/"+control+"/"+key+suggestedLevel(control);
         };
         if (action=="list" || action=="export") {
             // Listing never exposes credentials. Export only creates URLs on
@@ -576,9 +663,7 @@ struct Remote::Impl {
         std::unique_lock<std::mutex> guard(lock);
         auto key=buttonToken(buttonFile(home,control));
         if (key.empty()) { res.status=403; return; }
-        unsigned mismatch=0;
-        for (size_t i=0;i<key.size();++i) mismatch|=key[i]^supplied[i];
-        if (mismatch) { res.status=403; return; }
+        if (!same(key,supplied)) { res.status=403; return; }
         if (!supported(control)) { res.status=503; return; }
         if (suggestedLevel(control).empty() && !suffix.empty()) { res.status=400; return; }
         expire(Clock::now());
@@ -788,7 +873,9 @@ struct Remote::Impl {
             std::lock_guard<std::mutex> guard(lock);
             auto now=Clock::now();
             expire(now);
-            if (!authenticate(req,res,now).owner) { res.status=401; return; }
+            auto who=authenticate(req,res,now);
+            if (!who.owner) { res.status=401; return; }
+            if (slot && slot->occupied() && !(admins.active() && isAdmin(req,who))) { res.status=423; return; }
             if (program.path.empty()) { res.status=503; return; }
         }
         // Keep the running fire if the installed program is missing or broken.
@@ -818,12 +905,22 @@ struct Remote::Impl {
             chief=admins.active() && isAdmin(req,who);
             bool reserved=req.path=="/api/accounts" || (req.path=="/api/slot" &&
                 (action=="trigger" || action=="personal" || action=="separate" || action=="absorb" || action=="remove" || action=="refund" || req.has_param("account"))) ||
-                req.path=="/api/cashier";
+                req.path=="/api/cashier" || req.path=="/api/controller";
             if (reserved && !chief) { res.status=403; return; }
             browser=who.key;
             key=slot ? slot->account(browser,chief) : browser;
             available=display.audioAvailable;
             guards=admins.active();
+        }
+        if (req.path=="/api/controller") {
+            regulate(req,res,action);
+            return;
+        }
+        if (slot && slot->controlled()) {
+            // Nothing here has money of its own. Phones that are only paired watch and cheer.
+            bool off=req.path=="/api/accounts" || req.path=="/api/vouchers" || req.path=="/api/cashier" ||
+                (req.path=="/api/slot" && req.method=="POST" && action!="push" && action!="close");
+            if (off) { res.status=409; return; }
         }
         if (req.path=="/api/cashier") {
             collect(req,res,action);
@@ -844,7 +941,7 @@ struct Remote::Impl {
             return;
         }
         if (req.path=="/api/videos" || req.path=="/api/video") {
-            movies(req,res,action);
+            movies(req,res,action,chief);
             return;
         }
         if (req.path=="/api/accounts") {
@@ -901,11 +998,147 @@ struct Remote::Impl {
         }
     }
 
-    void movies(const Request& req,Response& res,const std::string& action) {
+    // The switch of the controller mode, for admins. Only they ever see its token.
+    std::filesystem::path controllerFile() const { return home.empty() ? home : home/"controller.token"; }
+    void regulate(const Request& req,Response& res,const std::string& action) {
+        if (!slot) { res.status=503; return; }
+        if (req.method=="GET") {
+            auto key=slot->controlled() ? buttonToken(controllerFile(),true) : std::string{};
+            json(res,"{\"url\":"+jsonString(origin(req))+",\"token\":"+jsonString(key)+","+slot->books().substr(1));
+            return;
+        }
+        std::lock_guard<std::mutex> turn(stage);
+        bool on=slot->controlled();
+        if (action=="on") {
+            // A token of an earlier time never works again.
+            if (on) { res.status=204; return; }
+            if (buttonToken(controllerFile(),true,true).empty()) { res.status=500; return; }
+            res.status=slot->control(true);
+            if (res.status!=204) unlink(controllerFile().c_str());
+        } else if (action=="off") {
+            res.status=release(req);
+        } else if (action=="token") {
+            res.status=!on ? 409 : buttonToken(controllerFile(),true,true).empty() ? 500 : 204;
+        } else res.status=400;
+    }
+    // Ends the mode. `lose` are the games that the admin gives up.
+    int release(const Request& req) {
+        int result=slot->control(false,store::split(req.get_param_value("lose"),','));
+        if (result==204 && !home.empty()) unlink(controllerFile().c_str());
+        return result;
+    }
+    // Without a PIN there are no admins, and only they can look after the mode.
+    bool dismantle(const Request& req,Response& res) {
+        if (!slot || !slot->controlled() || req.path!="/api/admin" || req.get_param_value("action")!="deactivate") return true;
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            auto who=authenticate(req,res,Clock::now());
+            if (!who.owner || !trusted(req,who)) { res.status=who.owner ? 403 : 401; return false; }
+        }
+        std::lock_guard<std::mutex> turn(stage);
+        res.status=release(req);
+        return res.status==204;
+    }
+
+    // The game master. Everything it may do is behind its token: /v1/<token>/…
+    void master(const Request& req,Response& res) {
+        auto part=store::split(req.path,'/');       // "", "v1", token, what, id, action
+        if (part.size()<3 || !slot || !slot->controlled() || !same(buttonToken(controllerFile()),part[2])) { res.status=403; return; }
+        slot->hear();
+        const bool post=req.method=="POST";
+        if (!post && req.method!="GET") { res.status=404; return; }
+        const size_t depth=part.size();
+        if (!post && depth==4 && part[3]=="casino") { report(req,res); return; }
+        if (!post || depth<5) { res.status=404; return; }
+        const auto &what=part[3], &id=part[4], &action=part.back();
+        int credit=balance(req);
+        if (what=="visit" && depth==5) res.status=seat(req,id,credit);
+        else if (what=="visit" && depth==6 && action=="link") {
+            auto code=visits::secret(32);
+            res.status=slot->invite(id,code);
+            if (res.status!=200) return;
+            json(res,"{\"url\":"+jsonString(origin(req)+"/#play="+code)+"}");
+            return;
+        } else if (what=="visit" && depth==6 && action=="end") res.status=slot->depart(id,req.get_param_value("now")=="1");
+        else if (what!="game" || depth!=6 || (action!="accept" && action!="refuse" && action!="settled")) res.status=404;
+        else if (credit<0) res.status=400;
+        else if (action=="accept") res.status=slot->accept(id,credit);
+        else if (action=="settled") res.status=slot->settled(id,credit);
+        else {
+            auto reason=req.get_param_value("reason");
+            res.status=reason=="balance" || reason=="closed" ? slot->refuse(id,reason,credit) : 400;
+        }
+        if (res.status==200) json(res,"{}");
+    }
+    int seat(const Request& req,const std::string& id,int credit) {
+        SlotMachine::Arrival a;
+        a.id=id;
+        a.name=req.get_param_value("name");
+        a.back=req.get_param_value("back");
+        a.balance=credit;
+        a.unit.price=number(req,"price",1,1000000000);
+        a.unit.symbol=req.get_param_value("symbol");
+        auto machine=req.get_param_value("game"), position=req.get_param_value("position");
+        a.machine=machine=="roulette" ? SlotMachine::Machine::Roulette : SlotMachine::Machine::Slot;
+        a.unit.before=position=="before";
+        if (!visits::uuid(id) || !visibleLength(a.name,40) || credit<0 || a.unit.price<0 || !visits::address(a.back) ||
+            (machine!="slot" && machine!="roulette") || (position!="before" && position!="after") ||
+            !req.has_param("symbol") || (!a.unit.symbol.empty() && !visibleLength(a.unit.symbol,20))) return 400;
+        std::lock_guard<std::mutex> turn(stage);
+        // A video keeps its place.
+        if (video && video->active()) return 409;
+        int result=slot->arrive(a);
+        if (result==200 && screen && screen->asleep()) screen->power(true);
+        return result;
+    }
+    // Waits up to two seconds for a change. It holds no lock meanwhile, and only a few may wait.
+    void report(const Request& req,Response& res) {
+        const auto until=Clock::now()+2s;
+        const auto after=req.get_param_value("after");
+        struct Turn {
+            std::atomic<int>& all;
+            const int mine=++all;
+            ~Turn() { --all; }
+        } turn{waiting};
+        const bool waits=!after.empty() && turn.mine<=4;
+        for (;;) {
+            auto seen=slot->pulse();
+            auto state=slot->report(video && video->active(),program.version);
+            auto left=std::chrono::duration_cast<std::chrono::milliseconds>(until-Clock::now());
+            if (!waits || after!=std::to_string(state.change) || left<=0ms || ending) { json(res,state.json); return; }
+            slot->await(seen,std::min(left,100ms));   // Some changes only come with the time
+        }
+    }
+
+    // The phone of a player whom the game master has sent. Its cookie only works here, and
+    // only for the moves in the casino.
+    void playing(const Request& req,Response& res) {
+        if (!slot) { res.status=503; return; }
+        auto action=req.get_param_value("action");
+        if (req.method=="POST" && action=="enter") {
+            auto secret=randomSecret(false);
+            bool in=slot->enter(req.get_param_value("code"),sha256(secret));
+            if (in) setPlayCookie(res,secret);
+            res.status=in ? 204 : 410;
+            return;
+        }
+        auto secret=readCookie(req,"fireplace_play");
+        auto who=secret.empty() ? std::string{} : slot->visitor(sha256(secret));
+        if (who.empty()) {
+            if (!secret.empty()) setPlayCookie(res,{});
+            res.status=401;
+        } else if (req.method=="GET") json(res,slot->status(who));
+        else if (action=="leave") res.status=slot->depart(who,false)==200 ? 204 : 401;
+        else moves(req,res,action,who);
+    }
+
+    void movies(const Request& req,Response& res,const std::string& action,bool chief) {
         if (!videos || !video) { res.status=503; return; }
         if (req.method=="GET") { json(res,videos->json()); return; }
         int id=number(req,"id",1,std::numeric_limits<int>::max());
         if (action=="play") {
+            std::lock_guard<std::mutex> turn(stage);
+            if (!chief && slot && slot->occupied()) { res.status=423; return; }
             res.status=video->play(id);
             if (res.status==204 && slot) slot->close();
             if (res.status==204 && screen && screen->asleep()) screen->power(true);
@@ -956,9 +1189,8 @@ struct Remote::Impl {
         if (!slot) { res.status=503; return; }
         auto code=req.get_param_value("code");
         if (action=="offer") {
-            auto base=req.local_addr=="127.0.0.1" ? url : "http://"+req.local_addr+":"+std::to_string(req.local_port);
             code=slot->offer(who);
-            json(res,"{\"code\":\""+code+"\",\"url\":"+jsonString(base+"/#"+code)+",\"seconds\":"+std::to_string(int(SlotMachine::linkSeconds))+"}");
+            json(res,"{\"code\":\""+code+"\",\"url\":"+jsonString(origin(req)+"/#"+code)+",\"seconds\":"+std::to_string(int(SlotMachine::linkSeconds))+"}");
         } else if (action=="inspect") {
             std::string name;
             res.status=slot->inspect(who,code,name);
@@ -1021,13 +1253,17 @@ struct Remote::Impl {
             if (res.status==204 && screen && screen->asleep()) screen->power(true);
             return;
         }
-        // The game itself belongs to the player.
+        moves(req,res,action,who);
+    }
+
+    // The game itself belongs to the player.
+    void moves(const Request& req,Response& res,const std::string& action,const std::string& who) {
         if (int may=slot->allowed(who,action=="push"); may!=204) { res.status=may; return; }
         if (action=="select" || action=="spin") {
             int picks=SlotMachine::parse(req.get_param_value("fruits"));
             int stake=number(req,"stake",1,5);
             if (picks<0 || stake<0) { res.status=400; return; }
-            res.status=action=="spin" ? slot->spin(unsigned(picks),stake) : slot->select(unsigned(picks),stake);
+            res.status=action=="spin" ? slot->spin(unsigned(picks),stake,who) : slot->select(unsigned(picks),stake);
         } else if (action=="bet") {
             res.status=slot->bet(roulette::find(req.get_param_value("spot")),number(req,"amount",0,SlotMachine::tableLimit),who);
         } else if (action=="wipe") {
@@ -1158,7 +1394,7 @@ struct Remote::Impl {
     }
 
     void serve(const std::string& assets, int port, bool loopback) {
-        server.new_task_queue=[] {return new httplib::ThreadPool(3,12);};
+        server.new_task_queue=[this] {return new Workers([this]{ return slot && slot->controlled(); });};
         server.set_payload_max_length(Library::uploadLimit);
         server.set_read_timeout(3,0);
         server.set_write_timeout(3,0);
@@ -1190,7 +1426,7 @@ struct Remote::Impl {
             if (!localNetwork(req.remote_addr) ||
                 (host!=req.local_addr+suffix && host!="localhost"+suffix) ||
                 (!origin.empty() && origin!="http://"+host) ||
-                (req.method=="POST" && req.path.find("/button/")!=0 &&
+                (req.method=="POST" && req.path.find("/button/")!=0 && req.path.find("/v1/")!=0 &&
                  (req.get_header_value("X-Fireplace")!="1" ||
                  req.target!=req.path || (upload ? type!="audio/mpeg" : type.find("application/x-www-form-urlencoded")!=0)))) {
                 res.status=403;
@@ -1213,6 +1449,7 @@ struct Remote::Impl {
         file("/slot.png",assets+"slot.png","image/png");
         file("/preview.png",assets+(std::ifstream(assets+"preview.png")?"":"../docs/")+"preview.png","image/png");
         auto handle=[this](const Request& req,Response& res) {
+            if (!dismantle(req,res)) return;
             Later later;
             api(req,res,later);
             if (slot && !later.leaving.empty()) slot->forget(later.leaving);
@@ -1223,12 +1460,18 @@ struct Remote::Impl {
         server.Post("/api/restart",[this](const Request& req,Response& res){restart(req,res);});
         server.Post("/api/(pin|login|logout|admin|settings|message|manage|clear|screen|button|add-log|chemicals)",handle);
         auto media=[this](const Request& req,Response& res){this->media(req,res);};
-        server.Get("/api/(library|download|videos|slot|accounts|vouchers|cashier|ytdlp|ytdlp/log)",media);
-        server.Post("/api/(library|playlist|music|video|slot|cashier|ytdlp)",media);
+        server.Get("/api/(library|download|videos|slot|accounts|vouchers|cashier|controller|ytdlp|ytdlp/log)",media);
+        server.Post("/api/(library|playlist|music|video|slot|cashier|controller|ytdlp)",media);
         auto button=[this](const Request& req,Response& res){press(req,res);};
         const char* route="/button/([a-z0-9-]{1,24})/([a-f0-9]{64})(/[^/]{0,12})?";
         server.Get(route,button);
         server.Post(route,button);
+        auto master=[this](const Request& req,Response& res){this->master(req,res);};
+        server.Get("/v1/.*",master);
+        server.Post("/v1/.*",master);
+        auto play=[this](const Request& req,Response& res){playing(req,res);};
+        server.Get("/api/play",play);
+        server.Post("/api/play",play);
         server.Post("/api/upload",[this](const Request& req,Response& res,const httplib::ContentReader& read) {
             {
                 std::lock_guard<std::mutex> guard(lock);

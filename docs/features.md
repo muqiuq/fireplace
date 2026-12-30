@@ -4,7 +4,7 @@
 
 - **Fire** · [Controls](#fire-controls) · [Wood and burn time](#wood-and-burn-time) · [Flame colors](#flame-colors) · [HTTP endpoints](#http-endpoints) · [Home Assistant](#home-assistant) · [Keyboard shortcuts](#keyboard-controls)
 - **Audio** · [Fire sounds](#fire-sounds) · [Music](#music) · [Playlists](#playlists) · [yt-dlp downloads](#yt-dlp-downloads)
-- **Video and games** · [Videos](#videos) · [Casino](#slot-machine)
+- **Video and games** · [Videos](#videos) · [Casino](#slot-machine) · [Game master controller](#controller-mode)
 - **Messages** · [Effects](#message-effects) · [Timing](#message-timing) · [Queue and privacy](#message-queue)
 - **Remote and display** · [Pairing](#pairing) · [Admins](#admins) · [Raspberry Pi startup](#raspberry-pi-startup) · [Raspberry Pi screen](#raspberry-pi-screen) · [Network and privacy](#network-and-privacy)
 
@@ -108,6 +108,10 @@ that hammering it doesn't start the next spin.
 **Replace URL** invalidates the selected token and creates a new one. **Disable** revokes it without creating
 a replacement. Replacing or disabling the music volume URL affects every percentage using that token.
 Other actions keep their URLs. Tokens survive restarts and browser sign-out.
+
+While the casino plays with the [game master controller](#controller-mode), the URL for adding credits returns 409, and the main button and
+buttons 1 to 4 act for the player at the slot machine. The game master controller has an address of its own, `/v1/<token>/`, which you find in
+**Accounts**.
 
 Use only on a trusted local network. HTTP sends these tokens in clear text. Keep the URLs out of shared logs
 and messages. If the fireplace computer changes address or port, copy the updated URLs. External devices cannot
@@ -323,6 +327,7 @@ continue when you close the remote. Queued URLs resume after a restart.
 | Status | Meaning |
 | --- | --- |
 | Queued | Waiting for the downloads ahead of it |
+| Waits for YouTube until … | YouTube is blocking downloads for now. See [below](#youtube-blocks) |
 | Downloading | Shows progress and the time left |
 | Converting to MP3 | ffmpeg is creating the MP3 |
 | Added to your library | Tap play to listen |
@@ -339,6 +344,28 @@ The card lists ffmpeg, ffprobe and the JavaScript runtime it found. Install anyt
 update yt-dlp when downloads start to fail. **Change source** needs a new code from the fire. **Remove** deletes
 yt-dlp and forgets the address. Your music, videos and the download list stay. Fireplace keeps yt-dlp, the queue and the
 output of each download in `~/.fireplace/yt-dlp/`.
+
+<a id="youtube-blocks"></a>
+**When YouTube blocks downloads:** YouTube sometimes answers with *Sign in to confirm you’re not a bot*. This is about your internet connection, usually
+after many downloads, and not about the video. Fireplace leaves 5 to 10 seconds between two YouTube downloads to avoid it. If it happens anyway,
+all YouTube downloads wait, and Fireplace tries again after 15 minutes, 1 hour and 4 hours. Then they fail, and you can try again
+later. Downloads from other sites continue. **Try now** asks YouTube at once, but doing that often makes it worse.
+Install Deno if the card says that it is missing, and turn off a VPN.
+
+**YouTube cookies:** if it still happens often, Fireplace can log in to YouTube with cookies from your browser.
+
+1. Use a spare Google account. YouTube can block an account that is used with yt-dlp, for some time or forever.
+2. Open a private browser window and log in to YouTube. Then open `https://www.youtube.com/robots.txt` in the same tab.
+3. Export the cookies of `youtube.com` in the Netscape format, for example with a browser extension. The
+   [yt-dlp FAQ](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp) names some and warns about one that was malware.
+   Close the window without logging out. Otherwise the cookies stop working soon.
+4. Save the file as `~/.fireplace/yt-dlp/cookies.txt` on the fireplace computer. To copy it to a Pi, use `scp`.
+5. Tap **Check again**. The card then says whether the file contains a login.
+
+Fireplace uses the cookies only after YouTube has blocked a download without them, and then for six hours. It gives yt-dlp a copy with nothing but the
+lines for `youtube.com`, and makes your file readable only for you. When the cookies expire, the card tells you, and you
+export them again. **Whoever has this file can use the account.** That is why you can't upload it in the remote, which has no HTTPS. Delete
+the file to stop using it.
 
 Only download content you have the right to download.
 
@@ -585,6 +612,56 @@ don't use it. Prefer `https://` for the other system, because `http://` sends th
 off the admin PIN also deletes the URL and the key. They are saved in `~/.fireplace/cashier`, readable only for the user that
 runs Fireplace.
 
+<a id="controller-mode"></a>
+#### Playing with the game master controller
+
+Another program, the game master controller, can send the players and keep the money. Then only its players can play, and it books every bet
+and every win on their accounts there. Fireplace keeps no money of its own in this mode. You need an [admin PIN](#admins).
+
+1. Log in as admin, tap **Accounts** in **Casino** and turn on **Play with the game master controller**. This isn’t possible while somebody
+   plays.
+2. Copy the **Address** and the **Token** to the game master controller. Whoever knows the token can send players and settle games, so keep
+   it secret. **New token** replaces it, and the old one stops working.
+3. Players start on their own page in the game master controller. It opens the casino on their phone, without pairing.
+
+**Your own casino waits.** Its credits, accounts, codes, pot and egg basket stay untouched and are back as soon as you turn the mode off.
+In the mode, the pot and the basket start empty every time you turn it on, and all players share them. The mode survives a restart.
+
+**For players:**
+
+- One person plays at the slot machine, or up to eight at the roulette table. The first one decides which game runs. To change it,
+  everybody has to stop first.
+- The page shows the casino, the name, the balance, **I’m done** and a link back to the game master. A player can’t control
+  anything else: no fire, music, videos or messages. The link for a phone works once and for three minutes, but several phones can open
+  the same visit, each with its own link.
+- After a tap on **SPIN**, nothing turns until the bet is booked. If there is no answer within three seconds, the phone says **No connection to the
+  game master. Nothing was taken.**
+- At the roulette table, all bets are asked for together. If one is refused, these chips go back and the ball rolls for the others.
+- The next bet has to wait until the last game is booked.
+- A visit ends with **I’m done**, after 30 seconds without a tap if somebody else needs the place, and after five minutes without a tap in
+  any case, also when others play on. It also ends when the casino closes or Fireplace restarts. A game that is running always ends first.
+
+**What else is different:**
+
+- All amounts appear in the unit of the game master, such as **2 €** instead of 200 C. The screen shows bets and wins, but never how much
+  money somebody has.
+- Paired phones control fire, music and videos as before. In the casino they can only watch, cheer and cluck.
+- These are off: adding credits, also with the [URL](#external-button), setting to zero, paying in and out, renaming and removing accounts, linking
+  devices, cashing out, the shared account of the admins and the debug mode.
+- The keyboard and the button URLs act for the player at the slot machine.
+- While somebody plays, only an admin can start a video, close the casino or restart Fireplace. **S** on the keyboard doesn’t close it either.
+
+**If something goes wrong:** Fireplace saves a bet before the game starts and a win before it reports it. After a power cut, a
+running game counts with its prize or the average prize. The win waits until the game master has booked it, even for hours. If the disk
+can’t be written, no game starts.
+
+**Turning it off** asks for confirmation and ends all visits. If games are not settled yet, the question lists their bets and wins, because the
+game master will never hear about them. It is better to wait until they are booked. Turning off the admin PIN also turns off this mode
+and asks the same question.
+
+The mode is saved in `~/.fireplace/controller.tsv` and the token in `~/.fireplace/controller.token`, readable only for the user that runs
+Fireplace. The interface is described in [Building and debugging](development.md#controller-mode).
+
 #### Sound, closing and keyboard
 
 While the casino is open, the fire waits as it does for a video. Music continues and gets quieter during a game. It pauses
@@ -605,7 +682,8 @@ With a keyboard on the fireplace computer:
 | **1**–**5**, **←**, **→** | At the roulette table: 100 C on red, black, odd, even or 1 – 18, no bets, the same bets. With personal accounts, only **Space** works and asks for the last bets |
 | **S** | Return to the fire |
 
-The credits, the accounts, the pot and the egg basket are saved in `~/.fireplace/slot.tsv`.
+The credits, the accounts, the pot and the egg basket are saved in `~/.fireplace/slot.tsv`, and those of the
+[controller mode](#controller-mode) in a file of their own.
 
 ## Messages
 
@@ -680,6 +758,7 @@ From then on, only admins can
 
 - add credits in the casino or set them to zero,
 - see all [accounts](#accounts), turn personal accounts on or off and set up [cashing out](#cash-out),
+- let the casino play with the [game master controller](#controller-mode), and then start a video, close the casino or restart Fireplace while somebody plays,
 - use the [debug mode](#slot-machine) of the slot machine,
 - delete music,
 - see **HTTP endpoints** and change the PIN there.
@@ -758,7 +837,8 @@ loopback clients. Use the numeric address shown on the display or `http://localh
 If the preferred port is busy, the app chooses an available port and shows it in the address.
 
 **Use a trusted network.** HTTP traffic includes the PIN, pairing cookie, messages and MP3 transfers in clear text. Anyone on the
-local network can request a PIN on the display. Keep the port off the public internet.
+local network can request a PIN on the display. Keep the port off the public internet. The token of the
+[game master controller](#controller-mode) and the links for its players also travel in clear text.
 
 Fireplace connects to the internet only for [yt-dlp downloads](#yt-dlp-downloads): to GitHub when you install yt-dlp
 or check for updates, and to the sites in the URLs you queue. Until you confirm a yt-dlp address, the app makes no

@@ -31,6 +31,11 @@
       <div id="pairError" class="error" role="alert"></div>
     </div>
   </section>
+  <section id="visitOver" class="card inside" hidden>
+    <h1>Casino</h1>
+    <p id="visitText" role="status"></p>
+    <a class="primary" id="overLink" rel="noreferrer" hidden>My account</a>
+  </section>
   <div id="controls" hidden>
     <section class="card" id="fire">
       <div class="scene">
@@ -251,7 +256,7 @@
         </button>
       </div>
       <div class="row" id="slotAccount">
-        <div><span class="muted" id="slotCreditLabel">Credits</span> <strong id="slotCredit"></strong></div>
+        <div id="slotMoney"><span class="muted" id="slotCreditLabel">Credits</span> <strong id="slotCredit"></strong></div>
         <div id="slotChips"><span id="slotEggs" title="Every game adds an egg. A full basket starts the egg panic."></span><span id="slotPot" title="Lay the golden egg to win the pot"></span></div>
       </div>
       <div class="row" id="purse">
@@ -261,9 +266,11 @@
           <button type="button" class="outline" id="payOut">Pay out</button>
           <button type="button" class="outline" id="cashOut" hidden>Cash out</button>
           <button type="button" class="outline" id="openAccount" aria-haspopup="dialog">Account</button>
+          <a class="outline" id="backLink" rel="noreferrer" hidden>My account</a>
           <button type="button" class="outline" id="leaveSeat">I’m done</button>
         </div>
       </div>
+      <div class="muted" id="slotMode" hidden></div>
       <div id="slotMachines" role="group" aria-label="Play on the fireplace">
         <button type="button" data-machine="slot">Chicken slots</button>
         <button type="button" data-machine="roulette">Roulette</button>
@@ -361,6 +368,7 @@
         <span id="ytdlpError"></span>
         <span class="row wrap"><button id="retryInstall" class="small" hidden>Install again</button><button id="ytdlpTaskLog" class="small">Show output</button></span>
       </div>
+      <div id="youtubePause" class="problem" role="status" hidden></div>
       <ul id="tools" aria-label="Dependencies"></ul>
       <form id="queueForm" hidden>
         <label for="videoUrl" class="sr">URL to download as MP3</label>
@@ -712,6 +720,18 @@
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
     </button>
   </div>
+  <section id="controller">
+    <button class="row" type="button" role="switch" aria-checked="false" id="controllerSwitch"><span>Play with the game master controller</span><i aria-hidden="true"></i></button>
+    <div class="muted" id="controllerInfo"></div>
+    <div id="controllerAccess" hidden>
+      <label for="controllerUrl">Address</label>
+      <div class="row"><input id="controllerUrl" readonly spellcheck="false"><button type="button" class="outline" data-copy="controllerUrl">Copy</button></div>
+      <label for="controllerToken">Token</label>
+      <div class="row"><input id="controllerToken" readonly spellcheck="false"><button type="button" class="outline" data-copy="controllerToken">Copy</button></div>
+      <div class="row actionsRow"><span class="muted" id="controllerState"></span><button type="button" class="small" id="controllerNew">New token</button></div>
+    </div>
+    <div id="controllerError" class="error" role="alert"></div>
+  </section>
   <button class="row" type="button" role="switch" aria-checked="false" id="personal"><span>Everybody plays with their own account</span><i aria-hidden="true"></i></button>
   <div class="muted" id="personalInfo"></div>
   <div id="accountsError" class="error" role="alert"></div>

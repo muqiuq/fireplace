@@ -13,6 +13,8 @@ let slot = null, slotTimer = 0;
 // Without an admin PIN, everybody who is paired may do everything.
 let admin = {active:0,me:0}, cashier = 0;
 const trusted = () => !admin.active || !!admin.me;
+// The game master has sent this player. The page then only shows the casino, and asks elsewhere.
+let player = false, back = '';
 let yt = {revision:-1}, editingSource = false, codeDeadline = 0;
 // The library dialog shows a tab or one artist, album or playlist inside it.
 let view = {tab:'tracks',detail:null}, selecting = false, selection = new Set(), addingTo = null;
@@ -88,7 +90,7 @@ async function request(path, data, errors={}) {
     Object.assign(options,{method:'POST',body:data,signal:AbortSignal.timeout(300000)});
   } else if (data) Object.assign(options,{method:'POST',body:new URLSearchParams(data)});
   let response;
-  try { response = await fetch('/api/'+path,options); }
+  try { response = await fetch('/api/'+(player && path==='slot' ? 'play' : path),options); }
   catch { throw Error('Can’t reach the fire. Check your connection and try again.'); }
   if (errors[response.status] && response.status!==401) throw Error(errors[response.status]);
   const media = /^(library|playlist|ytdlp|music|video|slot)/.test(path);
@@ -105,11 +107,16 @@ async function request(path, data, errors={}) {
     throw Error('Can’t save startup settings. Check the Pi user’s autostart folder and permissions.');
   if (path==='settings' && response.status===409) throw Error('Add wood to light the fire.');
   if (response.status === 404 && !media) throw Error('That message has expired or was removed.');
+  if (response.status === 423) throw Error('Somebody is playing in the casino. Wait, or ask an admin.');
   if (response.status === 409 && !media) throw Error('All 32 message slots are in use. Remove a message first.');
   if (response.status === 429 && !media) throw Error('Too many attempts. Wait 30 seconds, then show a new PIN.');
   if (response.status === 410) {
     pinDeadline = Date.now();
     throw Error('This PIN has expired or been used. Show a new PIN.');
+  }
+  if (response.status === 401 && (player || path==='play')) {
+    if (player) endVisit();
+    throw Error('Your visit is over.');
   }
   if (response.status === 401) {
     if (path === 'login') throw Error('Incorrect PIN. Check the fireplace and try again.');
@@ -329,16 +336,24 @@ $('adminForm').onsubmit = async event => {
   if (await adminCommand({action:'activate',pin:$('newPin').value},'adminError',{403:'Only an admin can change the PIN.'})) setupAdmin(false);
   $('adminSave').disabled = false;
 };
-$('adminOff').onclick = () => {
-  if (window.confirm('Turn off the admin PIN? Everybody who is paired can then do everything, and the settings for cashing out are deleted.')) {
+$('adminOff').onclick = async () => {
+  const mode = !!slot?.controller;
+  let lost = [];
+  $('adminError').textContent = '';
+  if (mode) {
+    try { lost = (await loadController()).games; }
+    catch (e) { $('adminError').textContent = e.message; return; }
+  }
+  if (window.confirm('Turn off the admin PIN? Everybody who is paired can then do everything, and the settings for cashing out are deleted.'+
+      (mode ? ' The casino stops playing with the game master controller.' : '')+lostGames(lost))) {
     setupAdmin(false);
-    adminCommand({action:'deactivate'},'adminError',{403:'Only an admin can turn it off.'});
+    adminCommand({action:'deactivate',lose:lost.map(g => g.id).join()},'adminError',{403:'Only an admin can turn it off.',409:'Another game is not settled yet. Try again.'});
   }
 };
 
 let refreshing = false;
 async function refresh() {
-  if (!connection || pending || refreshing) return;
+  if (!connection || pending || refreshing || player) return;
   refreshing = true;
   const previous = version;
   try {
@@ -1612,6 +1627,7 @@ $('shuffleAll').onclick = () => playAll(detailSource,true);
 function confirmAction(title,body,label,action) {
   $('confirmTitle').textContent = title;
   $('confirmBody').textContent = body;
+  $('confirmBody').classList.toggle('long',body.includes('\n'));
   $('remove').textContent = label;
   $('remove').onclick = () => { $('confirm').close(); action(); };
   $('confirm').showModal();
@@ -1902,6 +1918,7 @@ async function loadYtdlp() {
       ytdlpAgain = false;
       const data = await request('ytdlp');
       if (session!==connection || !data) return;
+      data.again = Date.now()+data.pause*1000;
       renderYtdlp(data);
     } while (ytdlpAgain);
   } catch (e) { if (session===connection) $('ytdlpMessage').textContent = e.message; }
@@ -1943,12 +1960,22 @@ function renderYtdlp(s) {
   $('ytdlpError').textContent = s.error || '';
   $('ytdlpTaskLog').hidden = !s.hasLog;
   $('retryInstall').hidden = installed || !s.source;
+  renderPause(s);
   renderTools(s);
   $('queueForm').hidden = !installed;
   $('videoSource').disabled = $('videoQueue').disabled = !installed;
   $('videoHint').textContent = installed ? 'Saved in your video library. Only download content you have the right to download.' :
     'Install yt-dlp under “yt-dlp downloads” first.';
   renderJobs(s.jobs);
+}
+// YouTube blocks a computer that asks too often. Its downloads wait, and those of other sites don't.
+const pauseEnd = () => new Date(yt.again).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+function renderPause(s) {
+  const waiting = s.jobs.some(j=>j.waits);
+  $('youtubePause').hidden = !waiting;
+  $('youtubePause').textContent = !waiting ? '' : 'YouTube is blocking downloads for now. Next try at '+pauseEnd()+'.'+
+    (s.detected && !s.tools.runtime?.ok ? ' It also needs Deno, which is missing on the fireplace computer.' : '')+
+    (s.cookies.state==='none' ? ' If this happens often, you can add the cookies of a spare YouTube account at '+s.cookies.path+'.' : '');
 }
 function renderTools(s) {
   const t = s.tools;
@@ -1972,7 +1999,12 @@ function renderTools(s) {
   const js = t.runtime;
   if (js && js.ok) add('ok','JavaScript runtime',[js.name,js.version].filter(Boolean).join(' ')+' · '+js.path);
   else if (js) add('warn','JavaScript runtime',js.name+' '+js.version+' is too old. YouTube needs Deno 2.3 or Node 22 or later.');
-  else add('warn','JavaScript runtime','not found. YouTube and some other sites need Deno 2.3 or later (deno.com).');
+  else add('missing','Deno','required for YouTube and some other sites. '+
+    (s.platform==='yt-dlp_macos' ? 'Install it with “brew install deno”.' : 'Install version 2.3 or later from deno.com.'));
+  // Without the file there is nothing to say.
+  const cookies = {ok:'used only when YouTube blocks a download without them.',incomplete:'the file contains no YouTube login. Export it while you are logged in to YouTube.',
+                   expired:'expired. Export them again.',stale:'YouTube no longer accepts them. Export them again.',unreadable:'Fireplace can’t read '+s.cookies.path+'.'}[s.cookies.state];
+  if (cookies) add(s.cookies.state==='ok' ? 'ok' : 'warn','YouTube cookies',cookies);
   const again = document.createElement('li');
   const button = document.createElement('button');
   button.className = 'small';
@@ -1997,7 +2029,7 @@ function jobList(all,kind,target) {
   const movie = kind==='video', message = movie ? 'videoMessage' : 'ytdlpMessage';
   const list = all.filter(j=>(j.kind || 'audio')===kind).reverse();
   let position = 0;
-  const queuePositions = new Map(all.filter(j=>j.state==='queued').map(j=>[j.id,++position]));
+  const queuePositions = new Map(all.filter(j=>j.state==='queued' && !j.waits).map(j=>[j.id,++position]));
   target.replaceChildren(...list.map(j=>{
     const item = document.createElement('li');
     item.dataset.state = j.state;
@@ -2009,7 +2041,8 @@ function jobList(all,kind,target) {
     const line = document.createElement('span');
     line.className = 'muted sub';
     let detail = (movie && videoJobLabels[j.state]) || jobLabels[j.state] || j.state;
-    if (j.state==='queued') detail += ' · '+queuePositions.get(j.id)+' in line';
+    if (j.waits) detail = 'Waits for YouTube until '+pauseEnd();
+    else if (j.state==='queued') detail += ' · '+queuePositions.get(j.id)+' in line';
     if (j.state==='downloading' && j.total>0) {
       detail += ' · '+Math.floor(100*j.done/j.total)+'% of '+size(j.total)+(j.eta>0 ? ' · '+clock(j.eta)+' left' : '');
     }
@@ -2040,6 +2073,7 @@ function jobList(all,kind,target) {
       button('resume','Play on the fire',() => videoCommand({action:'play',id:j.track}));
     if (!movie && j.state==='added' && tracksById.has(j.track)) button('resume','Play',() => musicCommand('play',j.track));
     if (j.state!=='queued') button('output','Show output',() => showOutput(j.id,title.textContent));
+    if (j.waits) button('retry','Try now',() => ytCommand({action:'resume'},{},message));
     if (active) button('cancel','Cancel',() => ytCommand({action:'cancel',id:j.id},{409:'This download already finished.'},message));
     else {
       button('retry','Try again',() => ytCommand({action:'retry',id:j.id},{412:'Install yt-dlp first.'},message));
@@ -2243,7 +2277,7 @@ async function videoCommand(data) {
   try {
     await request('video',data,{404:'This video is no longer in the library.',409:'The video has already ended.',
       412:'Install ffmpeg on the fireplace computer to play videos.',500:'Fireplace can’t delete this file. Check the videos folder’s permissions.',
-      503:'Videos aren’t available on this fireplace.'});
+      423:'Somebody is playing in the casino. Only an admin can start a video now.',503:'Videos aren’t available on this fireplace.'});
     return true;
   } catch (e) { videoError(e.message); return false; }
   finally { --pending; refresh(); }
@@ -2258,7 +2292,17 @@ videoSeek = seekBar($('videoPosition'),$('videoElapsed'),async position => {
 },updateVideoElapsed);
 
 // The casino: this page is the control panel. The games run on the fireplace.
-const credits = amount => String(amount).replace(/\B(?=(\d{3})+$)/g,'’')+' C';
+const grouped = number => String(number).replace(/\B(?=(\d{3})+$)/g,'’');
+// With the game master, 100 credits cost `price` hundredths of its own unit.
+const priced = (amount,unit) => {
+  const cents = Math.floor(amount*unit.price/100), rest = cents%100;
+  return [Math.floor(cents/100),rest ? '.'+String(rest).padStart(2,'0') : ''];
+};
+function credits(amount,unit=slot?.unit) {
+  if (!unit?.price) return grouped(amount)+' C';
+  const [whole,rest] = priced(amount,unit), text = grouped(whole)+rest;
+  return !unit.symbol ? text : unit.position==='before' ? unit.symbol+' '+text : text+' '+unit.symbol;
+}
 // What the big button does in each phase. It never moves, only its words change.
 const slotActions = {
   fox:['shoo','SHOO!','Chase the fox away'], fry:['take','TAKE HIM OUT!','Before he burns'], push:['push','PUSH!','Everybody! Stay in the green'],
@@ -2273,13 +2317,14 @@ const laneTexts = {catch:['Run to the falling eggs!','Tap a number to run there'
   race:['Which hen wins?','Tap a number to bet'],buckets:['Where is Carmelo?','Tap a number to look'],choir:['Sing it back!','Tap a number to sing']};
 // With personal accounts, one browser plays the slot machine and the others watch. Everybody
 // may cheer. The roulette table has room for all.
-const seated = s => !s.personal || s.machine==='roulette' || !!s.me?.seated;
+const seated = s => s.controller ? !!s.visit : !s.personal || s.machine==='roulette' || !!s.me?.seated;
 const lastBets = s => s.closing ? Math.max(0,Math.ceil((s.closing-performance.now()+slotAt)/1000)) : 0;
 const cheering = s => ['overrun','winner','emperor'].includes(s.phase) || (s.phase==='race' && !s.picking);
 const seatFree = s => s.phase==='idle' && (!s.player || !s.seat);
 const choosesLane = s => !!s && seated(s) && (s.phase==='catch' || !!s.picking);
 // The last taps of one phase must not start something in the next one.
 const slotGuard = {idle:1200,fry:700,aim:700};
+const tooLow = () => slot.visit ? 'Your balance is too low' : trusted() ? 'Add credits to play' : 'Ask an admin for credits';
 let slotPhase = 'idle', slotReady = 0, slotReadyTimer = 0, shownPoints = 0;
 function drawMain() {
   const s = slot, main = $('slotMain');
@@ -2287,7 +2332,12 @@ function drawMain() {
   const count = s.fruits.length, cost = s.game*s.stake*count, wait = slotReady-performance.now();
   let action = slotActions[s.phase], label = 'Watch the fireplace!', hint = '';
   if ((s.phase==='fox' && s.shooed) || s.picking || (s.phase==='road' && s.step>5) || (s.phase==='tower' && s.stacked>5)) action = null;
-  if (!seated(s) && !cheering(s)) {
+  if (s.controller && !s.visit && !cheering(s)) {
+    action = null;
+    label = s.player ? s.player+' is playing' : s.machine==='roulette' && s.guests.length ? 'Watch the fireplace!' : 'Waiting for a player';
+  } else if (s.asking) { action = null; label = 'One moment…'; }
+  else if (s.visit?.unsettled && s.phase==='idle') { action = null; label = 'Your last game is being booked…'; }
+  else if (!seated(s) && !cheering(s)) {
     action = seatFree(s) ? ['sit'] : null;
     label = action ? 'PLAY' : s.player ? s.player+' is playing' : label;
     hint = action ? 'With your account' : s.phase==='idle' ? 'Your turn in '+s.seat+' s' : '';
@@ -2297,9 +2347,9 @@ function drawMain() {
     if (s.guests.some(g => g.me && g.ready)) label = others ? 'Waiting for the others' : 'Here we go!';
     else if (s.total) { label = others ? 'I’M READY' : 'SPIN'; action = ['roll']; hint = credits(s.total); }
     else if (s.lastTotal && s.lastTotal<=s.credit) { label = 'SAME BETS'; action = ['again']; hint = credits(s.lastTotal); }
-    else label = s.credit>=s.game ? 'Place your bets' : trusted() ? 'Add credits to play' : 'Ask an admin for credits';
+    else label = s.credit>=s.game ? 'Place your bets' : tooLow();
     if (s.closing) hint = 'The ball rolls in '+lastBets(s)+' s';
-  } else if (s.phase==='idle') label = !count ? 'Pick a fruit' : s.credit>=cost ? 'SPIN' : trusted() ? 'Add credits to play' : 'Ask an admin for credits';
+  } else if (s.phase==='idle') label = !count ? 'Pick a fruit' : s.credit>=cost ? 'SPIN' : tooLow();
   else if (choosesLane(s)) label = laneTexts[s.phase][1];
   else if (s.choosing) label = 'Tap a wheel to keep it';
   if (label==='SPIN' && !action) { action = ['spin']; hint = credits(cost); }
@@ -2325,8 +2375,8 @@ function drawShow() {
     small = s.pocket===null ? 'It’s not an egg' : pocketColor(s.pocket);
   } else if (s.phase==='idle') {
     picture = 'carmelo';
-    big = s.player || 'Who plays?';
-    small = s.player ? 'has the seat' : 'Tap PLAY to take the seat';
+    big = s.player || (s.controller && s.guests.length ? s.guests.length+(s.guests.length===1 ? ' player' : ' players') : 'Who plays?');
+    small = s.player ? 'has the seat' : !s.controller ? 'Tap PLAY to take the seat' : s.guests.length ? 'at the table' : 'Players come from the game master';
   } else if (s.phase==='winner') {
     big = 'YOU';
     small = 'Chicken King Champion Queen';
@@ -2336,7 +2386,7 @@ function drawShow() {
   } else if (s.phase==='prize' && s.party==='overrun') big = credits(s.prize);
   else if (s.phase==='overrun') {
     shownPoints = shownPoints>s.points ? s.points : Math.ceil(shownPoints+(s.points-shownPoints)*.3);
-    big = String(shownPoints).replace(/\B(?=(\d{3})+$)/g,'’');
+    big = grouped(shownPoints);
     small = 'points';
   } else if (s.phase==='wheel') {
     big = s.spins ? String(s.spins) : '3 – 12';
@@ -2375,21 +2425,34 @@ function updateSlot(s) {
     slotPhase = s.phase;
   }
   const mine = s.personal ? s.me?.credit ?? 0 : s.credit, idle = s.phase==='idle', roulette = s.machine==='roulette';
-  $('slotCreditLabel').textContent = s.personal ? 'Your credits' : 'Credits';
+  drawUnit();
+  // With the game master, the money is over there. Whoever is only paired can watch.
+  const mode = !!s.controller, visit = s.visit, watching = mode && !visit;
+  $('slotMoney').hidden = $('purse').hidden = watching;
+  $('slotMachines').hidden = mode;
+  $('slotMode').hidden = !watching;
+  $('slotMode').textContent = 'The casino plays with the game master. Players start on their own page there. You can watch and cheer.';
+  $('openMoney').hidden = mode || !trusted();
+  $('openDebug').hidden = mode || !admin.active || !admin.me;
+  $('slotCreditLabel').textContent = visit ? 'Your balance' : s.personal ? 'Your credits' : 'Credits';
   $('slotCredit').textContent = credits(mine);
   $('slotPot').textContent = 'Pot '+credits(s.pot);
   $('slotEggs').textContent = s.eggs+' / '+s.basket+' eggs';
   // Your own money: in your pocket without personal accounts, or all of it with them
   const purse = $('purseText'), pocket = s.me?.credit || 0;
   purse.textContent = !s.personal ? 'In your pocket: '+credits(pocket) : s.me?.name || '';
-  $('payIn').hidden = $('payOut').hidden = !!s.personal;
+  if (visit) purse.textContent = visit.name;
+  $('payIn').hidden = $('payOut').hidden = mode || !!s.personal;
+  $('openAccount').hidden = mode;
   $('payIn').disabled = !pocket;
   $('payOut').disabled = !s.credit || !idle;
-  $('cashOut').hidden = !cashier && !s.me?.waiting;
+  $('cashOut').hidden = mode || (!cashier && !s.me?.waiting);
   $('cashOut').disabled = !s.me?.waiting && (!pocket || (!!s.me?.seated && !idle));
   drawCash();
   $('leaveSeat').hidden = !s.personal || !s.me?.seated;
-  $('leaveSeat').disabled = !idle;
+  $('leaveSeat').disabled = visit ? !!visit.ending : !idle;
+  $('leaveSeat').textContent = visit?.ending ? 'Leaving after this game' : 'I’m done';
+  if (visit) follow(visit);
   const may = !!s.free;
   for (const b of $('slotMachines').children) {
     const on = !!s.open && b.dataset.machine===s.machine;
@@ -2400,6 +2463,7 @@ function updateSlot(s) {
   $('slot').classList.toggle('roulette',!!s.open && roulette);
   $('slot').classList.toggle('shared',!!s.personal);
   $('slotClose').disabled = !!s.open && !may && !admin.me;
+  $('slotClose').hidden = !!visit;
   $('slotPanel').hidden = !s.open;
   if ($('slotSay').textContent!==s.message) $('slotSay').textContent = s.message;
   $('slotSay').classList.toggle('won',['prize','treat','winner','emperor'].includes(s.phase) || !!s.result?.payout);
@@ -2433,7 +2497,7 @@ function updateSlot(s) {
     drawSling();
   } else sling.pulling = false;
   // Every step has a fixed time. Ask again right after it, and often enough to see the others play.
-  if (s.open) slotTimer = setTimeout(pollSlot,Math.min(busy ? 400 : 1000,(s.left || 1000)+40));
+  if (s.open) slotTimer = setTimeout(pollSlot,Math.min(s.asking ? 200 : busy ? 400 : 1000,(s.left || 1000)+40));
   drawMoney();
   drawAccount();
   $('moneyStats').textContent = s.games ? s.games+(s.games===1 ? ' game · ' : ' games · ')+credits(s.played)+' played · '+credits(s.won)+' won' : '';
@@ -2462,7 +2526,7 @@ async function slotCommand(data,errors={},target='slotMessage') {
   $(target).textContent = '';
   try {
     await request('slot',data,{402:trusted() ? 'Not enough credits. Add some to play.' : 'Not enough credits. Ask an admin for more.',403:'Only an admin can add credits.',423:'Somebody else is playing.',409:'The machine is busy or closed. Try again.',
-      500:'Fireplace can’t save the credit. Check the disk and permissions.',503:'The casino isn’t available on this fireplace.',...errors});
+      500:'Fireplace can’t save the credit. Check the disk and permissions.',503:'The casino isn’t available on this fireplace.',...errors,...(player ? visitErrors : {})});
     return true;
   } catch (e) { $(target).textContent = e.message; return false; }
   finally {
@@ -2497,11 +2561,75 @@ for (const b of $('slotMachines').children) b.onclick = () => {
 $('payIn').onclick = () => slotCommand({action:'payin'},{402:'Your pocket is empty, or the machine is full.'});
 $('payOut').onclick = () => slotCommand({action:'payout'},{402:'The machine is empty, or your pocket is full.',409:'Wait until the game is over.'});
 $('leaveSeat').onclick = () => slotCommand({action:'leave'},{409:'Wait until the game is over.'});
+
+// A player of the game master. A one-time code in the address opens the visit, and a cookie keeps it.
+const nothingTaken = {connection:'No connection to the game master. Nothing was taken.',balance:'Your balance is too low for this bet. Nothing was taken.',
+  closed:'The game master takes no bets at the moment. Nothing was taken.',unsettled:'Your last game is still being booked. Nothing was taken.',
+  disk:'Fireplace can’t save the game. Nothing was taken.'};
+const visitErrors = {402:'Your balance is too low.',425:nothingTaken.unsettled,500:nothingTaken.disk,504:nothingTaken.connection};
+let notice = -1;
+function follow(visit) {
+  // The address comes from another program, so only a web page is a way back.
+  back = /^https?:\/\//i.test(visit.back) ? visit.back : '';
+  for (const id of ['backLink','overLink']) {
+    $(id).hidden = !back;
+    if (back) $(id).href = back; else $(id).removeAttribute('href');
+  }
+  if (notice>=0 && visit.notice.id!==notice) $('slotMessage').textContent = nothingTaken[visit.notice.why] || 'Nothing was taken.';
+  notice = visit.notice.id;
+}
+function showPlayer(text) {
+  document.body.classList.add('player');
+  document.title = 'Casino';
+  for (const id of ['pair','online','controls']) $(id).hidden = true;
+  $('visitOver').hidden = !text;
+  $('visitText').textContent = text;
+}
+function endVisit(text='Your visit is over. Start again on your own page.') {
+  player = false;
+  connection = null;
+  notice = -1;
+  sessionStorage.removeItem('player');
+  clearTimeout(slotTimer);
+  slot = null;
+  showPlayer(text);
+}
+// False if this browser has no visit.
+async function startVisit(code='') {
+  if (code) try {
+    await request('play',{action:'enter',code});
+  } catch (e) {
+    // The same link may have been opened twice.
+    if (!await startVisit()) endVisit('This link has expired or was already used. Start again on your own page.');
+    return true;
+  }
+  try {
+    const state = await request('play');
+    player = true;
+    connection = {renewAt:Infinity};
+    admin = {active:1,me:0};
+    notice = -1;
+    sessionStorage.setItem('player','1');
+    ++version;
+    showPlayer('');
+    $('controls').hidden = false;
+    updateSlot(state);
+    return true;
+  } catch { return false; }
+}
+const visitCode = () => {
+  const code = location.hash.match(/^#play=([0-9a-f]{32})$/)?.[1];
+  if (code) history.replaceState(null,'',location.pathname);
+  return code;
+};
 // The roulette table. Every tap puts one chip on a field, and all phones see it.
 const redNumbers = [1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36];
 const pocketColor = n => n==='0' || n==='00' ? 'Green' : redNumbers.includes(Number(n)) ? 'Red' : 'Black';
 const chipValues = [100,500,1000,5000,0];
-const chipText = n => n<1000 ? String(n) : String(Math.floor(n/100)/10)+'k';
+const chipText = n => {
+  const [whole,rest] = slot?.unit?.price ? priced(n,slot.unit) : [n,''];
+  return whole<1000 ? whole+rest : Math.floor(whole/100)/10+'k';
+};
 let chip = 100;
 const spots = new Map();
 for (const value of chipValues) {
@@ -2514,6 +2642,21 @@ for (const value of chipValues) {
   b.title = b.getAttribute('aria-label');
   b.onclick = () => { chip = value; drawChips(); };
   $('tableChips').append(b);
+}
+let drawnUnit = '';
+function drawUnit() {
+  const unit = JSON.stringify(slot.unit || null);
+  if (unit===drawnUnit) return;
+  drawnUnit = unit;
+  shownGuests = '';
+  for (const b of $('slotStakes').children) b.textContent = credits(slot.game*b.dataset.stake);
+  [...$('tableChips').querySelectorAll('.chip')].forEach((b,i) => {
+    if (!chipValues[i]) return;
+    b.textContent = chipText(chipValues[i]);
+    b.classList.toggle('long',b.textContent.length>4);
+    b.title = 'Bet '+credits(chipValues[i]);
+    b.setAttribute('aria-label',b.title);
+  });
 }
 function drawChips() { [...$('tableChips').querySelectorAll('.chip')].forEach((b,i) => b.setAttribute('aria-checked',chipValues[i]===chip)); }
 drawChips();
@@ -2548,7 +2691,7 @@ function drawBets() {
       const e = document.createElement('span'), dot = document.createElement('i');
       e.className = 'g'+g.color+(g.me ? ' me' : '');
       e.setAttribute('role','listitem');
-      e.append(dot,(g.me ? 'You' : g.name)+(g.payout && slot.phase==='idle' && !g.total ? ' + '+credits(g.payout) : g.total ? ' '+credits(g.total) : '')+(g.ready ? ' ✓' : ''));
+      e.append(dot,(g.me ? 'You' : g.name)+(g.payout && slot.phase==='idle' && !g.total ? ' + '+credits(g.payout,g.unit) : g.total ? ' '+credits(g.total,g.unit) : '')+(g.ready ? ' ✓' : ''));
       return e;
     }));
     // The chips of the others are only dots.
@@ -2565,13 +2708,14 @@ function drawBets() {
   }
 }
 const bets = [];
+const chipTooBig = () => slot?.visit ? 'Your balance is too low for this chip.' : 'Not enough credits for this chip.';
 let betting = false;
 async function placeBet(spot) {
   if (!slot || slot.phase!=='idle') return;
   const amount = chip, all = {...slot.bets};
   $('slotMessage').textContent = '';
   if (!amount && !all[spot]) return;
-  if (amount && slot.total+amount>slot.credit) { $('slotMessage').textContent = 'Not enough credits for this chip.'; return; }
+  if (amount && slot.total+amount>slot.credit) { $('slotMessage').textContent = chipTooBig(); return; }
   if (amount && slot.total+amount>slot.tableLimit) { $('slotMessage').textContent = 'The table takes at most '+credits(slot.tableLimit)+' a game.'; return; }
   const total = slot.total+(amount || -all[spot]);
   if (amount) all[spot] = (all[spot] || 0)+amount;
@@ -2585,7 +2729,7 @@ async function placeBet(spot) {
   ++pending;
   // One after the other, in the order of the taps
   while (bets.length) {
-    try { await request('slot',bets.shift(),{...late,402:'Not enough credits for this chip.',422:tableFull,423:'Somebody else is playing.'}); }
+    try { await request('slot',bets.shift(),{...late,402:chipTooBig(),422:tableFull,423:'Somebody else is playing.'}); }
     catch (e) { $('slotMessage').textContent = e.message; bets.length = 0; }
   }
   betting = false;
@@ -2752,7 +2896,7 @@ function drawMoney() {
     slot?.personal ? (payee() ? 'For '+payee()+', who is playing' : 'Choose an account') : 'Credit: '+credits(slot.credit);
 }
 async function loadAccounts(target='accountsError') {
-  if (!admin.me) return;
+  if (!admin.me || slot?.controller) return;
   try {
     const state = await request('accounts',undefined,{403:'Log in as admin first.'});
     accounts = state.accounts;
@@ -2802,8 +2946,64 @@ function accountRow(a) {
   li.append(text,credit,tools);
   return li;
 }
+// The controller mode: another program sends the players and books their bets.
+let controllerBusy = false;
+const lostGames = games => !games.length ? '' : '\n\nThese games are not settled. The game master will never hear how they ended:\n'+
+  games.map(g => '• '+g.name+', '+(g.game==='roulette' ? 'roulette' : 'chicken slots')+': bet '+g.bet+', '+(g.win===null ? g.state==='running' ? 'still running' : 'not started' : 'win '+g.win)).join('\n');
+async function loadController() {
+  const state = await request('controller',undefined,{403:'Log in as admin first.'});
+  $('controllerSwitch').setAttribute('aria-checked',!!state.on);
+  $('controllerInfo').textContent = state.on ? 'Only players of the game master can play, and it books every bet and every win. The credits, accounts, pot and eggs of this casino wait until you turn this off.' :
+    'Another program sends the players and keeps their money. The credits, accounts, pot and eggs of this casino wait untouched until you turn this off again.';
+  $('controllerAccess').hidden = !state.on;
+  for (const [id,text] of [['controllerUrl',state.url],['controllerToken',state.token]]) if ($(id).value!==text) $(id).value = text;
+  $('controllerState').textContent = (state.connected ? 'Connected' : 'The game master isn’t asking')+(state.playing ? ' · '+state.playing+' playing' : '')+
+    (state.games.length ? ' · '+state.games.length+' not settled' : '');
+  for (const id of ['personal','personalInfo','accountList','cashier']) $(id).hidden = !!state.on;
+  return state;
+}
+async function controllerCommand(data,errors={}) {
+  if (controllerBusy) return;
+  controllerBusy = true;
+  ++pending;
+  ++version;
+  $('controllerError').textContent = '';
+  try {
+    await request('controller',data,{403:'Log in as admin first.',500:'Fireplace can’t save this. Check the disk and permissions.',503:'The casino isn’t available on this fireplace.',...errors});
+  } catch (e) { $('controllerError').textContent = e.message; }
+  finally { --pending; controllerBusy = false; }
+  await showController();
+  await refresh();
+  loadAccounts();
+  loadCashier();
+}
+async function showController() {
+  try { return await loadController(); }
+  catch (e) { $('controllerError').textContent = e.message; }
+}
+$('controllerSwitch').onclick = async () => {
+  $('controllerError').textContent = '';
+  const state = await showController();
+  if (!state) return;
+  if (!state.on) return controllerCommand({action:'on'},{409:'Somebody is playing. Wait until everybody is done.'});
+  confirmAction('Stop playing with the game master?','Everybody who plays now has to stop. The credits and accounts of this casino come back.'+lostGames(state.games),'Turn off',
+    () => controllerCommand({action:'off',lose:state.games.map(g => g.id).join()},{409:'Another game is not settled yet. Try again.'}));
+};
+$('controllerNew').onclick = () => confirmAction('Make a new token?','The game master can’t reach this casino until you enter the new token there. Running games end normally.','New token',
+  () => controllerCommand({action:'token'}));
+for (const b of $('controllerAccess').querySelectorAll('[data-copy]')) b.onclick = async () => {
+  const field = $(b.dataset.copy);
+  let copied = false;
+  field.select();
+  try { await navigator.clipboard.writeText(field.value); copied = true; }
+  catch { try { copied = document.execCommand('copy'); } catch {} }
+  b.textContent = copied ? 'Copied' : 'Selected';
+  setTimeout(() => { b.textContent = 'Copy'; },2000);
+};
+setInterval(() => { if ($('accountsDialog').open && slot?.controller && !controllerBusy) loadController().catch(() => {}); },3000);
 $('openAccounts').onclick = () => {
-  $('accountsError').textContent = '';
+  $('accountsError').textContent = $('controllerError').textContent = '';
+  showController();
   $('accountList').replaceChildren();
   setupCashier(false);
   $('accountsDialog').showModal();
@@ -2965,7 +3165,11 @@ function useArrival() {
   askLink(code);
 }
 takeArrival();
-addEventListener('hashchange',() => { takeArrival(); useArrival(); });
+addEventListener('hashchange',() => {
+  const code = visitCode();
+  if (code) { startVisit(code); return; }
+  takeArrival(); useArrival();
+});
 setInterval(() => { useArrival(); if (linkStage==='show') drawAccount(); },500);
 
 // A QR code of version 3 with error correction M. It holds 42 bytes, enough for every address here.
@@ -3117,6 +3321,7 @@ function setupCashier(open) {
   $('cashierKey').value = $('cashierError').textContent = '';
 }
 async function loadCashier() {
+  if (slot?.controller) return;
   try {
     const state = await request('cashier',undefined,{403:'Log in as admin first.'});
     cashierKnown = !!state.key;
@@ -3273,9 +3478,15 @@ $('copyOutput').onclick = async () => {
 setInterval(updateTimers,250);
 setInterval(refresh,1500);
 document.addEventListener('visibilitychange',()=>{
-  if (document.hidden) return;
+  if (document.hidden || player || !$('visitOver').hidden) return;
   // Another tab may have paired since the login page opened.
   if (!connection && !pinDeadline) connection = {renewAt:0};
   refresh();
 });
-refresh();
+(async () => {
+  const code = visitCode();
+  if ((code || sessionStorage.getItem('player')) && await startVisit(code)) return;
+  await refresh();
+  // The browser of a player who has opened the address again
+  if (!connection) await startVisit();
+})();

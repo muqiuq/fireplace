@@ -142,6 +142,10 @@ cpp-httplib 0.28.0, included under its MIT license in `src/vendor/`. The app ras
 and Pango/Cairo on Linux. Glyph coverage depends on installed fonts. The 40-character limit counts Unicode code
 points, so a combined emoji may take multiple places.
 
+`Ytdlp::Impl::learn()` reacts when YouTube blocks a download. The job goes back to the queue, `ready()` skips YouTube jobs until the pause is over, and
+the end of the pause is saved in the first line of `jobs.tsv`. `blockedBy()` knows the error messages of yt-dlp, so look there if they change.
+`youtubeCookies()` passes on only complete lines for YouTube, because yt-dlp prints broken ones, and every paired phone can read the output.
+
 Videos play through two `ffmpeg` child processes that `src/video.cpp` starts for each video and each seek: one sends
 pictures as YUV4MPEG, the other sound as 48 kHz samples. The samples taken by the audio callback drive the clock, and
 without a sound device a steady clock takes over. `Renderer::drawVideo` converts the pictures to RGB in a shader.
@@ -210,6 +214,79 @@ The page reads QR codes with Cosmo Wolfe's jsQR 1.4.0, unchanged in `assets/jsqr
 `tests/test_slot.cpp` plays whole evenings through the machine with four kinds of players and
 checks the payback. Run it after changing any prize or probability. `build/release/test_slot payback` runs only this part and
 prints what each kind of game pays back.
+
+<a id="controller-mode"></a>
+### Controller mode
+
+In this mode another program, the game master controller, sends the players and books the money. It always calls Fireplace, never the other way round.
+`src/visits.hpp` holds the records, `src/slot.cpp` the rules, `src/remote.cpp` the routes and `src/unit.hpp` the way amounts are
+written. Inside, everything still counts in credits.
+
+**State:** the mode is on as long as `controller.tsv` exists beside `slot.tsv`. A damaged file keeps the mode on, so local money never
+comes back by accident. `Impl::Aside` keeps the normal money in memory, and `slot.tsv` is only written for what was still open, such as a
+code for cashing out that waits for its answer. `controller.tsv` contains
+the pot, the basket, the unit and all games that have started and aren’t settled. It is written with `fsync` on the file and its
+folder. The token is in `controller.token` with access rights 0600.
+
+**A game** is a `Wager` and goes through these states:
+
+| State | Means | On the disk |
+| --- | --- | --- |
+| `asked` | SPIN was tapped, or the ball should roll. The game master has three seconds | No |
+| `accepted` | Its bet is booked. At the roulette table, others are still missing | No |
+| `running` | Saved, then started | Yes, with the prize for an interruption |
+| `finished` | Over, and the win is saved | Yes |
+| `void` | It never started: no answer in time, the seat was given up or the disk failed | No |
+
+- Nothing blocks. `askSpin()` and `askTable()` only create the wagers, also when the render loop finds that the time for the last bets is over.
+  The saver thread wakes up when all answers are there (`review()`), writes the file and then starts the game (`launch()`).
+- `Wager::win` holds the prize or the average prize until the game is over, which is what a restart would report. `told()` says `running` until the
+  end is on the disk, and no route shows the win before the screen does.
+- One wager covers everything a player stakes in one game, and its win everything the game has paid: reels, quick game, party game and pot.
+- Whoever moves money holds `saving` and then `lock`, as everywhere else.
+
+**The interface** has form data in the requests and JSON in the answers. All amounts are credits. Everything starts with `/v1/<token>`:
+
+| Request | Fields | What it does |
+| --- | --- | --- |
+| `GET /casino?after=<n>` | | Returns the state. If `change` is still `n`, it waits for the next change, for two seconds at most |
+| `POST /visit/<uuid>` | `game`, `name`, `balance`, `price`, `symbol`, `position`, `back` | Seats a player, or updates the name and the balance |
+| `POST /visit/<uuid>/link` | | Returns `{"url":"…"}`, a link for one phone |
+| `POST /visit/<uuid>/end` | `now` | Ends the visit after the running game, with `now=1` at once |
+| `POST /game/<id>/accept` | `balance` | The bet is booked |
+| `POST /game/<id>/refuse` | `reason` (`balance` or `closed`), `balance` | The bet is not booked |
+| `POST /game/<id>/settled` | `balance` | The win, or the return of a void game, is booked. Fireplace forgets the game |
+
+`price` is what 100 credits cost, in hundredths of the unit. `position` is `before` or `after`.
+
+| Status | Meaning |
+| --- | --- |
+| 400 | A field is missing or wrong |
+| 403 | Wrong token, or the mode is off |
+| 404 | Unknown visit or game. `settled` accepts an unknown game |
+| 409 | A video or the other game is running, or the game is in a state that doesn’t allow this, such as `accept` for a void game |
+| 422 | The table is full |
+| 423 | The slot machine is in use |
+| 500 | The disk can’t be written |
+
+```json
+{"version":"1.1.29","change":418,"open":true,"busy":null,"disk":true,"pot":1240,
+ "game":"roulette","phase":"idle","seats":{"slot":0,"roulette":5},
+ "visits":[{"id":"0197…","game":"roulette","idle":4}],
+ "games":[{"id":"9f3c…","visit":"0197…","game":"roulette","state":"finished","bet":200,"win":3600,"on":"red, 17","result":"17"}]}
+```
+
+`change` starts at a random number, so an old one never matches after a restart. If the game master hasn’t asked for five seconds, no bet can start.
+At most four requests wait at the same time and others are answered at once. `Workers` in `src/remote.cpp` gives the server more threads
+while the mode is on, so waiting requests don’t hold up the phones.
+The Makefile raises `CPPHTTPLIB_LISTEN_BACKLOG` from 5 to 64. Linux drops connections above this number, and they only come back a second later.
+
+**Phones of players** open `/#play=<code>`. The page removes the code from the address and exchanges it at `POST /api/play` for the cookie
+`fireplace_play`, which browsers only send to `/api/play`. That is the only route which knows the cookie: `GET` for the status, `POST` for the
+moves. All other routes still ask for the pairing. `GET` and `POST /api/controller` are the switch for admins, with the actions `on`, `off` and `token`.
+`off` needs the ids of all open games in `lose`, so nobody can lose one that the question didn’t show.
+
+`build/release/test_slot controller` runs only the tests of this mode, in about four seconds.
 
 ## Restart and pointer
 

@@ -368,7 +368,7 @@ struct Renderer::SlotScene {
         if (size<=0) return;
         p.glow(W/2,y,H*.5f,H*.06f,H*.16f,{.05f,.02f,.05f,.75f});
         if (v.potWon) p.bold("WITH THE WHOLE POT!",W/2,y-H*.105f,H*.06f,0,cream,W*.9f);
-        p.bold(Slot::credits(v.prize),W/2,y,H*.15f,0,yellow,W*.94f,size);
+        p.bold(v.unit.money(v.prize),W/2,y,H*.15f,0,yellow,W*.94f,size);
     }
 
     void board();
@@ -493,7 +493,7 @@ void Renderer::SlotScene::board() {
     p.art(Nest,bx-stage*.27f,potY+stage*.03f,stage*.21f);
     p.art(GoldenEgg,bx-stage*.27f,potY-stage*.035f,stage*.125f,.08f*std::sin(time*2));
     p.text("THE POT",bx-stage*.13f,potY-stage*.045f,stage*.055f,-1,muted);
-    p.text(Slot::credits(v.pot),bx-stage*.13f,potY+stage*.03f,stage*.09f,-1,yellow,stage*.6f);
+    p.text(v.unit.money(v.pot),bx-stage*.13f,potY+stage*.03f,stage*.09f,-1,yellow,stage*.6f);
 
     float reelW=stage*.285f, reelH=stage*.44f, reelY=by-stage*.02f, pitch=stage*.25f;
     bool triple=v.landed && v.three>=0 && v.party!=Party::Basket;
@@ -530,7 +530,7 @@ void Renderer::SlotScene::board() {
         constexpr const char* hints[]={"3 equal = party game","2 equal pay a little","? = quick game"};
         bool soon=v.phase==Phase::Show || v.phase==Phase::Ready;
         const char* text=v.phase==Phase::Ready ? "QUICK GAME!" : soon ? "GAME TIME!" : v.wild ? "Carmelo counts as anything" : hints[int(v.time/4)%3];
-        if (paired) p.bold("A PAIR!  +"+Slot::credits(v.reelWin),bx,y,stage*.075f,0,yellow,stage*.9f,pop(at-.15f));
+        if (paired) p.bold("A PAIR!  +"+v.unit.money(v.reelWin),bx,y,stage*.075f,0,yellow,stage*.9f,pop(at-.15f));
         else p.text(text,bx,y,stage*(soon ? .075f : .06f),0,soon ? yellow : muted,stage*.9f);
     } else if (v.choosing) {
         float part=float((Slot::holdUntil-v.elapsed)/(Slot::holdUntil-Slot::holdFrom));
@@ -552,8 +552,9 @@ void Renderer::SlotScene::board() {
     float left=tall ? W*.05f : column/2, right=tall ? W*.95f : W-left;
     int from=tall ? -1 : 0, to=tall ? 1 : 0;
     float room=tall ? W*.43f : column*.86f, y=tall ? H*.035f : H*.1f;
-    p.text(v.personal && !v.player.empty() ? v.player : "CREDIT",left,y,unit*.034f,from,muted,room);
-    p.text(Slot::credits(v.credit),left,y+unit*.075f,unit*.072f,from,gold,room);
+    // Nobody else has to know how much money a player of the game master has.
+    p.text(v.controlled ? "PLAYER" : v.personal && !v.player.empty() ? v.player : "CREDIT",left,y,unit*.034f,from,muted,room);
+    p.text(!v.controlled ? Slot::credits(v.credit) : v.player.empty() ? "–" : v.player,left,y+unit*.075f,unit*.072f,from,gold,room);
     int picked[2], n=0;
     for (int i=0; i<Slot::fruits && n<2; ++i) if (v.picks>>i&1) picked[n++]=Slot::Lemon+i;
     float slot=std::min(unit*(tall ? .1f : .14f),room*.42f), gap=slot*1.12f;
@@ -564,7 +565,7 @@ void Renderer::SlotScene::board() {
         p.box(fx+i*gap,fy,slot-4,slot-4,slot*.17f,i<n ? Paint{.25f,.16f,.1f,1} : Paint{.1f,.08f,.08f,1});
         if (i<n) p.art(picked[i],fx+i*gap,fy,slot*.85f);
     }
-    auto bet=v.cost ? Slot::credits(v.cost) : "–";
+    auto bet=v.cost ? v.unit.money(v.cost) : "–";
     if (tall) p.text("Bet "+bet,right,y+unit*.17f,unit*.045f,to,gold,room);
     else {
         p.text("BET",right,y+unit*.28f,unit*.034f,to,muted,room);
@@ -742,7 +743,7 @@ void Renderer::SlotScene::fry(bool overFire) {
     else {
         bubble(words,cx+size*.24f,panY-size*(heat>.7f ? .92f : .59f),H*.04f,1);
         float beat=1+.05f*heat*std::sin(time*(5+14*heat));
-        p.digits(Slot::credits(v.base*int(m*10+1e-4f)/10),W/2,H*.16f,H*.2f*(heat>.3f ? beat : 1),blend(yellow,{1,.25f,.12f,1},heat*1.1f));
+        p.digits(v.unit.money(v.base*int(m*10+1e-4f)/10),W/2,H*.16f,H*.2f*(heat>.3f ? beat : 1),blend(yellow,{1,.25f,.12f,1},heat*1.1f));
     }
     if (v.smoking && !done) {
         float beat=1+.07f*std::sin(time*15);
@@ -798,7 +799,7 @@ void Renderer::SlotScene::toss() {
         float until=float(Slot::zones[i].until), x=X((from+until)/2), w=(until-from)*scale*zoom;
         bool hit=landed>0 && zone==i;
         p.box(x,Y(ground)+z*.022f,w-3,z*.024f,z*.008f,fade(colors[i],hit ? 1 : .8f));
-        p.bold(Slot::grouped(v.base*Slot::zones[i].tenths/10),x,Y(ground)+z*.062f,H*.034f*(zoom>1.4f ? 1.6f : 1),0,hit ? yellow : cream);
+        p.bold(v.unit.number(v.base*Slot::zones[i].tenths/10),x,Y(ground)+z*.062f,H*.034f*(zoom>1.4f ? 1.6f : 1),0,hit ? yellow : cream);
         from=until;
     }
     auto stand=[&](int picture,float metres,float size,float bottom=1) {
@@ -893,7 +894,7 @@ void Renderer::SlotScene::toss() {
 
     if (!done) {
         p.bold("THROW "+std::to_string(now+1)+" OF 2",W*.03f,H*.06f,H*.05f,-1,cream);
-        if (now==1) p.bold("First: "+Slot::credits(v.base*Slot::zones[v.zone[0]].tenths/10),W*.03f,H*.12f,H*.036f,-1,yellow);
+        if (now==1) p.bold("First: "+v.unit.money(v.base*Slot::zones[v.zone[0]].tenths/10),W*.03f,H*.12f,H*.036f,-1,yellow);
         // The wind sock: a longer arrow for more wind.
         float wx=W*.86f, wy=H*.115f, reach=v.wind*H*.008f, head=v.wind<0 ? -1.f : 1.f;
         p.bold(v.wind ? "WIND  "+std::string(v.wind>0 ? "+" : "−")+std::to_string(std::abs(v.wind))+" m" : "NO WIND",wx,H*.055f,H*.042f,0,cream);
@@ -1467,7 +1468,7 @@ void Renderer::SlotScene::quick() {
         if (v.treatTenths>=3) confetti(at,40,false);
         if (float size=pop(at-(v.flat ? 1.1f : .35f)); size>0) {
             p.glow(W/2,H*.43f,H*.45f,H*.06f,H*.15f,{.05f,.02f,.05f,.75f});
-            p.bold("+ "+Slot::credits(v.treat),W/2,H*.43f,H*.12f,0,yellow,W*.94f,size);
+            p.bold("+ "+v.unit.money(v.treat),W/2,H*.43f,H*.12f,0,yellow,W*.94f,size);
         }
     }
     banner(H*.95f,treat ? yellow : cream,.045f);
@@ -2020,22 +2021,22 @@ void Renderer::SlotScene::table() {
     constexpr Paint colors[]={{.15f,.45f,.95f,1},{.95f,.45f,.2f,1},{.55f,.25f,.85f,1},{.93f,.72f,.08f,1},{.1f,.68f,.72f,1},{.95f,.4f,.7f,1},{.5f,.5f,.55f,1},{.5f,.75f,.15f,1}};
     static_assert(std::size(colors)==size_t(Slot::guestLimit));
     auto value=[](int amount) { return amount>=5000 ? Paint{.95f,.7f,.1f,1} : amount>=1000 ? Paint{.55f,.25f,.85f,1} : amount>=500 ? Paint{.15f,.45f,.95f,1} : Paint{.95f,.45f,.2f,1}; };
-    struct Chip { float x, y; int amount; Paint color; float size; };
+    struct Chip { float x, y; int amount; Paint color; float size; std::string words; };
     std::vector<Chip> chips;
     auto spot=[&](int n,float x,float y,float w,float h,Paint c,const std::string& words,float size) {
         cell(n,x,y,w,h,c,words,size);
         int amount=v.bets[size_t(n)];
         if (!amount) return;
         float at=w>1.2f*h ? x+w/2-chip*.58f : x;
-        if (v.guests.empty()) { chips.push_back({at,y,amount,value(amount),chip}); return; }
+        if (v.guests.empty()) { chips.push_back({at,y,amount,value(amount),chip,v.unit.chip(amount)}); return; }
         const int all=people(n);
         const bool wide=w>1.2f*h;
         float small=chip*(all>1 ? .8f : 1), far=spread(all,wide);
         int i=0;
         for (const auto& guest:v.guests) if (int own=guest.bets[size_t(n)]) {
             float part=all>1 ? float(i++)/float(all-1) : .5f;
-            if (wide) chips.push_back({at+(all>1 ? chip*.1f+far*(part-1) : 0),y,own,colors[guest.color],small});
-            else chips.push_back({x+chip*.16f*(all>1 ? 2*part-1 : 0),y+far*(part-.5f),own,colors[guest.color],small});
+            if (wide) chips.push_back({at+(all>1 ? chip*.1f+far*(part-1) : 0),y,own,colors[guest.color],small,guest.unit.chip(own)});
+            else chips.push_back({x+chip*.16f*(all>1 ? 2*part-1 : 0),y+far*(part-.5f),own,colors[guest.color],small,guest.unit.chip(own)});
         }
     };
     float num=std::min(H*.05f,cw*.62f);
@@ -2056,8 +2057,7 @@ void Renderer::SlotScene::table() {
         p.box(c.x,c.y,d,d,d/2,{1,1,1,1});
         p.box(c.x,c.y,d*.9f,d*.9f,d*.45f,c.color);
         p.box(c.x,c.y,d*.68f,d*.68f,d*.34f,{1,1,1,.92f});
-        auto words=c.amount<1000 ? std::to_string(c.amount) : std::to_string(c.amount/1000)+(c.amount%1000 ? "."+std::to_string(c.amount%1000/100) : "")+"k";
-        p.text(words,c.x,c.y,d*.34f,0,ink,d*.72f);
+        p.text(c.words,c.x,c.y,d*.34f,0,ink,d*.72f);
     }
 
     // What came before
@@ -2088,7 +2088,7 @@ void Renderer::SlotScene::table() {
                 p.line(x+d*.44f,y+d*.2f,x+d*.74f,y-d*.2f,d*.12f,{1,1,1,1});
             }
             p.text(guest.name,x+d*1.2f,y-H*.015f,H*.03f,-1,cream,width-d*1.35f);
-            p.text(won ? "+ "+Slot::credits(guest.payout) : guest.total ? Slot::credits(guest.total) : "–",x+d*1.2f,y+H*.018f,H*.03f,-1,won ? yellow : guest.total ? gold : muted,width-d*1.35f);
+            p.text(won ? "+ "+guest.unit.money(guest.payout) : guest.total ? guest.unit.money(guest.total) : "–",x+d*1.2f,y+H*.018f,H*.03f,-1,won ? yellow : guest.total ? gold : muted,width-d*1.35f);
         }
         if (!people) p.text("EVERYBODY CAN PLAY",W*.035f,line+H*.03f,H*.04f,-1,muted,left-W*.05f);
     } else {
@@ -2117,7 +2117,7 @@ void Renderer::SlotScene::table() {
         for (const auto& guest:v.guests) if (guest.payout) winners.push_back(&guest);
         if (winners.size()<2) {
             p.bold(winners.empty() ? "YOU WIN" : winners[0]->name+" WINS",x,y-H*.1f,H*.06f,0,cream,(right-left)*.9f,pop(at));
-            p.bold(Slot::credits(v.payout),x,y+H*.02f,H*.15f,0,yellow,(right-left)*.95f,pop(at-.15f));
+            p.bold((winners.empty() ? v.unit : winners[0]->unit).money(v.payout),x,y+H*.02f,H*.15f,0,yellow,(right-left)*.95f,pop(at-.15f));
         } else {
             // The luckiest four
             std::stable_sort(winners.begin(),winners.end(),[](auto* a,auto* b) { return a->payout>b->payout; });
@@ -2127,7 +2127,7 @@ void Renderer::SlotScene::table() {
                 float row=y-H*.02f+each*(i-(n-1)*.5f), show=pop(at-.12f*i);
                 p.box(left+(right-left)*.07f,row,size*.7f*show,size*.7f*show,size*.35f*show,colors[winners[size_t(i)]->color]);
                 p.bold(winners[size_t(i)]->name,left+(right-left)*.12f,row,size,-1,cream,(right-left)*.42f,show);
-                p.bold(Slot::credits(winners[size_t(i)]->payout),right-(right-left)*.05f,row,size,1,yellow,(right-left)*.36f,show);
+                p.bold(winners[size_t(i)]->unit.money(winners[size_t(i)]->payout),right-(right-left)*.05f,row,size,1,yellow,(right-left)*.36f,show);
             }
         }
     }
@@ -2357,7 +2357,7 @@ void Renderer::SlotScene::worth() {
     rays(W/2,H*.5f,.3f,{1,.8f,.3f,.1f*smooth(at*2)});
     p.glow(W/2,H*.5f,H*.5f,H*.1f,H*.4f,{1,.7f,.2f,.35f*smooth(at*2)});
     confetti(at,70,false);
-    treasure(Slot::credits(v.prize),W/2,H*.5f,H*.27f,slam(at-.1f),W*.92f);
+    treasure(v.unit.money(v.prize),W/2,H*.5f,H*.27f,slam(at-.1f),W*.92f);
 }
 
 // The player's new body: Carmelo in a cape, with a corn cob for a scepter. The crown falls
@@ -2566,7 +2566,7 @@ void Renderer::SlotScene::fortune() {
     p.box(W/2,H/2,W+4,H+4,0,{.03f,.01f,.05f,.35f+.65f*smooth(1-at*2)});
     confetti(at,120,true);
     if (v.potWon) p.bold("WITH THE WHOLE POT!",W/2,H*.74f,H*.07f,0,cream,W*.9f,slam(at-.7f));
-    treasure(Slot::credits(v.prize),W/2,H*.5f,H*.27f,slam(at-.1f),W*.92f);
+    treasure(v.unit.money(v.prize),W/2,H*.5f,H*.27f,slam(at-.1f),W*.92f);
 }
 
 void Renderer::drawSlot(const SlotMachine::View& v,int width,int height,int limit,const std::string& label,bool overFire) {

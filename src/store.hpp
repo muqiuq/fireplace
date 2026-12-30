@@ -6,6 +6,7 @@
 #include <charconv>
 #include <chrono>
 #include <cstdlib>
+#include <fcntl.h>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -66,16 +67,33 @@ inline std::vector<std::string> split(const std::string& text,char separator) {
     }
 }
 
-// Replace the file atomically so a crash never leaves a partial copy.
-inline bool write(const std::filesystem::path& path,const std::string& data) {
+// Wait until the disk itself has it.
+inline bool sync(int fd) {
+#ifdef F_FULLFSYNC
+    if (fcntl(fd,F_FULLFSYNC)==0) return true;      // On a Mac, fsync leaves it in the drive's own memory
+#endif
+    return fsync(fd)==0;
+}
+// The names in a folder need this too. Some file systems can't, and don't have to.
+inline bool syncFolder(const std::filesystem::path& folder) {
+    int fd=open(folder.empty() ? "." : folder.c_str(),O_RDONLY|O_CLOEXEC);
+    if (fd<0) return false;
+    bool ok=sync(fd) || errno==EINVAL || errno==ENOTSUP;
+    close(fd);
+    return ok;
+}
+
+// Replace the file atomically so a crash never leaves a partial copy. If it is durable, it
+// also survives a power cut from the moment this returns.
+inline bool write(const std::filesystem::path& path,const std::string& data,bool durable=false) {
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(),error);
     if (error) return false;
     auto tmp=path.string()+".XXXXXX";
     int fd=mkstemp(tmp.data());
     if (fd<0) return false;
-    bool ok=::write(fd,data.data(),data.size())==ssize_t(data.size());
-    if (close(fd)==0 && ok && rename(tmp.c_str(),path.c_str())==0) return true;
+    bool ok=::write(fd,data.data(),data.size())==ssize_t(data.size()) && (!durable || sync(fd));
+    if (close(fd)==0 && ok && rename(tmp.c_str(),path.c_str())==0) return !durable || syncFolder(path.parent_path());
     unlink(tmp.c_str());
     return false;
 }

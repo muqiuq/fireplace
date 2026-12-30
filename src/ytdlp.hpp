@@ -27,6 +27,10 @@ public:
         int videoHeight=1080, videoFps=60;
         unsigned long long minimumFreeVideo=2ull<<30, reserve=512ull<<20;
         std::chrono::seconds videoTimeout{3*3600};
+        // YouTube blocks computers that ask too often. Leave a random time between two downloads,
+        // and when it blocks one, wait longer after every further try. Then give up.
+        std::chrono::milliseconds spacing{5000}, spacingMore{5000};
+        std::vector<std::chrono::seconds> pauses{std::chrono::minutes(15),std::chrono::hours(1),std::chrono::hours(4)};
     };
     Ytdlp(std::filesystem::path folder,Library& library);
     Ytdlp(std::filesystem::path folder,Library& library,Options options);
@@ -36,6 +40,13 @@ public:
     static std::string asset();
     static bool validSource(const std::string& url);
     static bool validUrl(const std::string& url);
+    static bool youtube(const std::string& url);
+    // Only the YouTube lines of a cookies.txt, and whether they contain a login that is still valid.
+    struct Cookies {
+        std::string state="none";    // none, ok, incomplete, expired, stale or unreadable
+        std::string text;
+    };
+    static Cookies youtubeCookies(const std::string& file,long long now);
 
     bool setSource(const std::string& url);
     struct Reply { int status=204; std::string body; };

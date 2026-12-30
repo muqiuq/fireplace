@@ -61,6 +61,8 @@ Listen to the coals crackle, put on a song, or hide a message in the flames.
   [Link two devices](docs/features.md#link-devices) with a QR code to share one.
   [Cash out](docs/features.md#cash-out) sends a signed code to a system of your choice.
   Now and then, somebody turns off the light.
+- **[Play with the game master controller](docs/features.md#controller-mode).** Another program sends the players and books every bet and every win
+  on their accounts there. They need no pairing, and your own credits wait until you turn it off.
 - **Your timing, aim and thumbs count.** Pushing works best when the whole room helps.
 
 ### 💌 Secret messages

@@ -10,6 +10,8 @@
 #include <fcntl.h>
 #include <fstream>
 #include <iostream>
+#include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <sys/stat.h>
 #include <thread>
@@ -121,6 +123,27 @@ void checkProcess(const fs::path& dir) {
     waitFor([&]{ return !alive(helper); },"stop leftover helpers");
 }
 
+void checkYoutube() {
+    for (auto url:{"https://www.youtube.com/watch?v=x","http://YOUTUBE.com","https://youtu.be/x","https://music.youtube.com:443/a","https://www.youtube-nocookie.com/embed/x"})
+        check(Ytdlp::youtube(url),"YouTube addresses");
+    for (auto url:{"https://example.com/youtube.com","https://notyoutube.com/x","https://youtube.com.example.com/","https://youtube.com@example.com/","https://example.com?youtube.com",""})
+        check(!Ytdlp::youtube(url),"other addresses");
+    auto line=[](const char* host,const char* name,const char* until="0") {
+        return std::string(host)+"\tTRUE\t/\tTRUE\t"+until+"\t"+name+"\tvalue\n"; };
+    auto login=line("#HttpOnly_.youtube.com","LOGIN_INFO","2000"), key=line(".youtube.com","SAPISID","2000.5");
+    auto all=Ytdlp::youtubeCookies("# Netscape HTTP Cookie File\n\n"+login+key+line(".mybank.example","session")+line(".google.com","SID")+
+                                   ".youtube.com\tsecret broken line\n"+line("youtube.com.evil.example","x")+line(".youtube.com","PREF"),1000);
+    check(all.state=="ok","a login");
+    check(all.text=="# Netscape HTTP Cookie File\n"+line(".youtube.com","LOGIN_INFO","2000")+line(".youtube.com","SAPISID","2000")+line(".youtube.com","PREF"),
+          "only whole lines of YouTube");
+    auto windows=login+key;
+    for (size_t at=0; (at=windows.find('\n',at))!=std::string::npos; at+=2) windows.replace(at,1,"\r\n");
+    check(Ytdlp::youtubeCookies(windows,1000).state=="ok","Windows line ends");
+    check(Ytdlp::youtubeCookies(login+key,3000).state=="expired","expired cookies");
+    check(Ytdlp::youtubeCookies(line(".youtube.com","PREF"),1000).state=="incomplete" && Ytdlp::youtubeCookies(login,1000).state=="incomplete" &&
+          Ytdlp::youtubeCookies("",1000).state=="incomplete" && Ytdlp::youtubeCookies("[{\"domain\":\".youtube.com\"}]",1000).state=="incomplete","no login");
+}
+
 struct Fixture {
     fs::path dir, fake, tools, home, music;
     std::string script;
@@ -129,9 +152,10 @@ struct Fixture {
 std::string fakeYtdlp(const fs::path& tone) {
     return R"sh(#!/bin/sh
 if [ "$1" = "--version" ]; then echo "2099.01.01 (fake)"; exit 0; fi
-work=""; archive=""; url=""; name=audio.mp3
+work=""; archive=""; url=""; name=audio.mp3; cookies=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --cookies) cookies="$2"; shift 2;;
     --merge-output-format) name=video.mp4; shift 2;;
     -P) case "$2" in temp:*) ;; *) work="$2";; esac; shift 2;;
     --download-archive) archive="$2"; shift 2;;
@@ -143,6 +167,14 @@ echo "args $*" >/dev/null
 id=${url##*=}
 case "$id" in
   fail) echo "[generic] Extracting URL: $url"; echo "ERROR: [generic] Unsupported URL: $url" >&2; exit 1;;
+  tube*|embedded)
+    here="$work/../.."
+    echo "$id $([ -n "$cookies" ] && echo login) $(date +%s)" >> "$here/asked"
+    if [ -n "$cookies" ]; then cp "$cookies" "$here/seen"; echo changed >> "$cookies"; fi
+    if [ -n "$cookies" ] && [ -e "$here/refuse" ]; then
+      echo "WARNING: [youtube] The provided YouTube account cookies are no longer valid. They have likely been rotated." >&2; cookies=""; fi
+    if [ -e "$here/blocked" ] && { [ -z "$cookies" ] || [ -e "$here/hard" ]; }; then
+      echo "ERROR: [youtube] $id: Sign in to confirm you’re not a bot. This helps protect our community. Use --cookies" >&2; exit 1; fi;;
   empty) echo "[download] Nothing to do"; exit 0;;
   hang) sleep 30 & echo $! > "$work/../../helper"; echo "[download] waiting"; wait; exit 0;;
 esac
@@ -417,6 +449,150 @@ printf 'codec_type=video\nduration=61.6\nTAG:title=A Movie\nTAG:ARTIST=Some Chan
         check(contains(ytdlp.status(),"the disk is almost full"),"stop before the disk is full");
     }
 }
+// YouTube blocks computers that ask too often.
+void checkBlocks(const fs::path& dir) {
+    auto folder=dir/"yt-dlp", tools=dir/"tools";
+    fs::create_directories(tools);
+    for (auto part:{folder,folder/"bin"}) { fs::create_directories(part); chmod(part.c_str(),0700); }
+    write(folder/"bin/yt-dlp",fakeYtdlp(fs::absolute("tests/tone.mp3")),true);
+    write(folder/"release","tag\t2099.01.01\n");
+    for (auto name:{"ffmpeg","ffprobe"}) write(tools/name,"#!/bin/sh\n",true);
+    Library library(dir/"music",dir);
+    Ytdlp::Options options;
+    options.search={tools};
+    options.minimumFree=1;
+    options.timeout=60s;
+    options.spacing=options.spacingMore=0ms;
+    options.pauses={3600s,7200s,10800s};
+    std::unique_ptr<Ytdlp> ytdlp;
+    auto start=[&]{ ytdlp.reset(); ytdlp=std::make_unique<Ytdlp>(folder,library,options); };
+    auto queue=[&](const std::string& id,bool tube=true) {
+        check(ytdlp->command("queue","",(tube ? "https://www.youtube.com/watch?v=" : "https://example.com/watch?v=")+id).status==200,"queue"); };
+    auto job=[&](const std::string& id) {
+        auto all=ytdlp->status();
+        auto at=all.find("v="+id+"\"");
+        return at==std::string::npos ? std::string{} : all.substr(at,all.find('}',at)-at);
+    };
+    auto asked=[&](const std::string& id) {
+        std::istringstream lines(read(folder/"asked"));
+        std::vector<std::string> how;
+        for (std::string line; std::getline(lines,line);) if (line.rfind(id+" ",0)==0) how.push_back(contains(line,"login") ? "login" : "plain");
+        return how;
+    };
+    auto pause=[&] {
+        auto all=ytdlp->status();
+        return std::stoll(all.substr(all.find("\"pause\":")+8));
+    };
+    using How=std::vector<std::string>;
+    auto waits=[&](const std::string& id) { return contains(job(id),R"("state":"queued","error":"")") && contains(job(id),R"("waits":true)"); };
+    write(folder/"blocked","");
+    start();
+    queue("tube1");
+    queue("tube2");
+    waitFor([&]{ return waits("tube1"); },"a blocked download waits");
+    check(pause()>3590 && pause()<=3600 && waits("tube2") && asked("tube2").empty(),"all of YouTube waits an hour");
+    check(contains(*ytdlp->log(1),"not a bot") && contains(*ytdlp->log(1),"YouTube blocks downloads from this computer"),"the output says why");
+    queue("other",false);
+    waitFor([&]{ return contains(job("other"),R"("state":"added")"); },"other sites go on");
+
+    // The pause survives a restart, but a wrong clock can't make it endless.
+    start();
+    std::this_thread::sleep_for(200ms);
+    check(waits("tube1") && pause()>3500 && asked("tube1").size()==1,"a restart changes nothing");
+    ytdlp.reset();
+    auto saved=read(folder/"jobs.tsv");
+    auto line=saved.find('\n');
+    write(folder/"jobs.tsv","fireplace-ytdlp-jobs\t1\t4\t99999999999\t1"+saved.substr(line));
+    start();
+    check(pause()<=10800,"never longer than the longest pause");
+
+    // By hand, it asks at once. That doesn't use up a try.
+    check(ytdlp->command("resume","","").status==204,"try now");
+    waitFor([&]{ return asked("tube1").size()==2 && waits("tube1"); },"asked again");
+    check(pause()>3590 && pause()<=3600,"the same pause again");
+    check(ytdlp->command("cancel","2","").status==204 && contains(job("tube2"),"canceled"),"cancel while it waits");
+    fs::remove(folder/"blocked");
+    check(ytdlp->command("resume","","").status==204,"try again");
+    ytdlp->wait();
+    check(contains(job("tube1"),R"("state":"added")") && pause()==0,"it works again");
+
+    // It tries by itself, waits longer every time and then gives up on all of them.
+    write(folder/"blocked","");
+    options.pauses={1s,2s};
+    start();
+    queue("tube3");
+    queue("tube4");
+    ytdlp->wait();
+    check(asked("tube3").size()==3 && asked("tube4").empty(),"three tries, always with the same one");
+    for (auto id:{"tube3","tube4"}) check(contains(job(id),R"("state":"failed","error":"YouTube is still blocking downloads)"),"give up");
+    check(pause()==0,"and start from the beginning later");
+    // A page elsewhere with a video from YouTube
+    options.pauses={3600s};
+    start();
+    queue("embedded",false);
+    waitFor([&]{ return waits("embedded"); },"an embedded video waits too");
+    ytdlp->command("cancel","6","");
+
+    // Cookies help, but they are only used when YouTube has blocked a download.
+    auto cookie=[](const char* name) { return std::string(".youtube.com\tTRUE\t/\tTRUE\t0\t")+name+"\tmine\n"; };
+    auto file=cookie("LOGIN_INFO")+cookie("SAPISID")+".mybank.example\tTRUE\t/\tTRUE\t0\tsession\tprivate\n";
+    write(folder/"cookies.txt",cookie("PREF"));
+    chmod((folder/"cookies.txt").c_str(),0644);
+    ytdlp->detect();
+    check(contains(ytdlp->status(),R"("cookies":{"state":"incomplete")"),"cookies without a login");
+    struct stat info{};
+    check(stat((folder/"cookies.txt").c_str(),&info)==0 && (info.st_mode&0777)==0600,"nobody else can read them");
+    write(folder/"cookies.txt",file);
+    fs::remove(folder/"blocked");
+    ytdlp->command("resume","","");
+    queue("tube5");
+    ytdlp->wait();
+    check(contains(job("tube5"),R"("state":"added")") && asked("tube5")==How{"plain"} && contains(ytdlp->status(),R"("cookies":{"state":"ok")"),"no cookies without need");
+    write(folder/"blocked","");
+    queue("tube6");
+    queue("tube7");
+    ytdlp->wait();
+    check(contains(job("tube6"),R"("state":"added")") && asked("tube6")==How{"plain","login"},"with the cookies at the second try");
+    check(contains(job("tube7"),R"("state":"added")") && asked("tube7")==How{"login"},"and at once for the next ones");
+    check(read(folder/"cookies.txt")==file && contains(read(folder/"seen"),"LOGIN_INFO") && !contains(read(folder/"seen"),"mybank"),"yt-dlp gets a copy with YouTube only");
+    check(!contains(*ytdlp->log(8),"mine") && fs::is_empty(folder/"work"),"no trace of them");
+    // Blocked in spite of the login
+    write(folder/"hard","");
+    queue("tube8");
+    waitFor([&]{ return waits("tube8"); },"wait in spite of the cookies");
+    check(asked("tube8")==How{"login"},"one try is enough");
+    fs::remove(folder/"hard");
+    // YouTube has ended this login
+    write(folder/"refuse","");
+    ytdlp->command("resume","","");
+    waitFor([&]{ return asked("tube8").size()==2 && waits("tube8"); },"refused cookies");
+    check(contains(ytdlp->status(),R"("cookies":{"state":"stale")"),"say that they are old");
+    ytdlp->command("resume","","");
+    waitFor([&]{ return asked("tube8").size()==3 && waits("tube8"); },"without them");
+    check(asked("tube8").back()=="plain","never use them again");
+    fs::remove(folder/"refuse");
+    write(folder/"cookies.txt",file+cookie("NEW"));
+    ytdlp->command("resume","","");
+    ytdlp->wait();
+    check(contains(job("tube8"),R"("state":"added")") && asked("tube8").back()=="login","new cookies work at once");
+    fs::remove(folder/"cookies.txt");
+    fs::create_symlink(folder/"seen",folder/"cookies.txt");
+    ytdlp->detect();
+    check(contains(ytdlp->status(),R"("cookies":{"state":"unreadable")"),"no links");
+
+    // A little time between two of them, but not for other sites
+    fs::remove(folder/"blocked");
+    options.spacing=1500ms;
+    start();
+    queue("tube9");
+    queue("tube10");
+    queue("last",false);
+    waitFor([&]{ return contains(job("last"),R"("state":"added")"); },"others don't wait");
+    check(contains(job("tube10"),R"("state":"queued")") && contains(job("tube10"),R"("waits":false)"),"the next one waits a little");
+    auto begin=std::chrono::steady_clock::now();
+    ytdlp->wait();
+    check(contains(job("tube10"),R"("state":"added")") && std::chrono::steady_clock::now()-begin>500ms,"then it goes on");
+}
 } // namespace
 
 int main() {
@@ -430,7 +606,9 @@ int main() {
     try {
         checkValidation();
         checkProcess(dir);
+        checkYoutube();
         checkDownloads(fs::path(dir)/"downloads");
+        checkBlocks(fs::path(dir)/"blocks");
     } catch (const std::exception& e) {
         std::cerr<<"yt-dlp test failed: "<<e.what()<<'\n';
         return 1;

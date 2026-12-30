@@ -11,6 +11,7 @@
 
 #include "roulette.hpp"
 #include "triumph.hpp"
+#include "unit.hpp"
 
 // Carmelo's Chicken Casino: a slot machine with play money. A light runs around
 // a ring of 20 fields while three reels turn. Three of a kind start a party
@@ -145,6 +146,7 @@ public:
         int id=0, color=0;                          // Of the account, and 0 to guestLimit-1 for the chips
         int credit=0, total=0, lastTotal=0;
         int staked=0, payout=0;                     // In the last game
+        Unit unit;                                  // How their amounts are written
         bool ready=false;
         roulette::Bets bets{};
     };
@@ -229,6 +231,10 @@ public:
         // Money
         bool personal=false;                        // Everybody has their own account
         std::string player;                         // Whose turn it is then, or empty
+        bool controlled=false;                      // The game master sends the players. No balance is shown
+        bool asking=false;                          // It is booking the bets right now
+        Unit unit;                                  // For everything that belongs to nobody in particular
+        std::string sum() const;                    // Everything on the table, also with different units
         bool solo=false;                            // The music behind waits
         int payout=0;                               // Everything this game has paid so far
         int credit=0, pot=0;
@@ -306,7 +312,10 @@ public:
     // This player is ready. Without a name, the croupier asks for the last bets.
     int roll(const std::string& who={});
     int select(unsigned picks,int stake);
-    int spin(unsigned picks,int stake);
+    // With the game master, `who` is the visit. Without one, it is whoever sits at the machine. There,
+    // spin() and roll() only ask for the bets: 402 for a low balance, 425 while the last game is
+    // not settled and 504 without a connection.
+    int spin(unsigned picks,int stake,const std::string& who={});
     // Account 0 is the machine, or the only player who is there.
     int credit(int amount,int account=0);
     int reset(int account=0);
@@ -328,6 +337,40 @@ public:
     int button(int number);
     // False if the machine has no use for the key.
     bool press(Key key);
+
+    // The controller mode. Only players sent by the game master can play, and every bet and
+    // every win is booked there. Fireplace keeps no money: the normal credits wait in their own file.
+    static constexpr double bookingSeconds=3;       // For the game master to book a bet
+    static constexpr double silenceSeconds=5;       // Without a question from it, no bet can start
+    struct Arrival {
+        std::string id, name, back;
+        Machine machine=Machine::Slot;
+        int balance=0;
+        Unit unit;
+    };
+    bool controlled() const;
+    // In this mode: somebody has a place at one of the machines.
+    bool occupied();
+    // 409 while somebody plays, or while a game is not settled that is missing in `lost`.
+    int control(bool on,const std::vector<std::string>& lost={});
+    // The games that are not settled, for an admin.
+    std::string books();
+    // These answer the game master with the status codes of the agreement.
+    int arrive(const Arrival& player);
+    int depart(const std::string& visit,bool now);
+    int accept(const std::string& wager,int balance);
+    int refuse(const std::string& wager,const std::string& reason,int balance);
+    int settled(const std::string& wager,int balance);
+    void hear();                                    // It has asked for something
+    struct Report { long long change=0; std::string json; };
+    Report report(bool video,const std::string& version);
+    // Waits for the next news after `seen`, without holding a lock.
+    unsigned pulse() const;
+    void await(unsigned seen,std::chrono::milliseconds most);
+    // A phone exchanges a one-time code for its own key. Both end with the visit.
+    int invite(const std::string& visit,const std::string& code);
+    bool enter(const std::string& code,const std::string& key);
+    std::string visitor(const std::string& key);    // The visit, or empty
 
     void volume(int percent);
     void mix(float* stereo,int frames);

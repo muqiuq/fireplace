@@ -15,6 +15,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
@@ -483,6 +484,223 @@ void checkMedia(Remote& remote,Ytdlp& ytdlp,const std::string& tone,Get get,Post
           post("ytdlp","action=code")->status==429,"code cooldown");
 }
 
+// The controller mode over HTTP. The test plays the game master, and nothing leaves this computer.
+void checkController(const std::string& home) {
+    using namespace std::chrono_literals;
+    using Clock=std::chrono::steady_clock;
+    const char* type="application/x-www-form-urlencoded";
+    std::filesystem::create_directories(home+"/videos");
+    std::atomic<int> skipped{0};                            // Seconds
+    SlotMachine slot(home+"/slot.tsv",{[](int) { return 0; },[&]{ return Clock::now()+std::chrono::seconds(skipped); },{},{}});
+    VideoLibrary videos(home+"/videos",home+"/media");
+    VideoPlayer video(videos);
+    Remote remote("assets/",18082,1.f,true,nullptr,nullptr,home,nullptr,nullptr,nullptr,&videos,&video,&slot,Program{"/nonexistent/fireplace","1.2.3"});
+    auto call=[&](const httplib::Headers& who,const std::string& path,const std::string& form) {
+        httplib::Client client(remote.address());
+        return client.Post("/api/"+path,who,form,type)->status;
+    };
+    auto get=[&](const httplib::Headers& who,const std::string& path) {
+        httplib::Client client(remote.address());
+        return client.Get(path,who);
+    };
+    auto pair=[&] {
+        httplib::Headers headers={{"X-Fireplace","1"}};
+        call(headers,"pin","");
+        httplib::Client client(remote.address());
+        auto cookie=client.Post("/api/login",headers,"remember=1&pin="+remote.state().pin,type)->get_header_value("Set-Cookie");
+        headers.emplace("Cookie",cookie.substr(0,cookie.find(';')));
+        return headers;
+    };
+    auto host=pair(), guest=pair();
+    check(get(host,"/api/controller")->status==403 && call(host,"controller","action=on")==403,"only with an admin PIN");
+    check(call(host,"slot","action=credit&amount=3000")==204 && call(host,"admin","action=activate&pin=0427")==204,"an admin");
+    check(get({},"/api/controller")->status==401 && get(guest,"/api/controller")->status==403 && call(guest,"controller","action=on")==403 &&
+          call(host,"controller","action=token")==409 && call(host,"controller","action=dance")==400,"only for admins");
+    auto field=[](const std::string& text,const std::string& name) {
+        auto from=text.find("\""+name+"\":\"");
+        if (from==std::string::npos) return std::string{};
+        from+=name.size()+4;
+        return text.substr(from,text.find('"',from)-from);
+    };
+    check(field(get(host,"/api/controller")->body,"token").empty(),"no token before");
+    check(call(host,"slot","action=open")==204 && call(host,"slot","action=select&fruits=lemon&stake=1")==204 && call(host,"slot","action=spin&fruits=lemon&stake=1")==204 &&
+          call(host,"controller","action=on")==409 && !std::filesystem::exists(home+"/controller.token"),"not while somebody plays");
+    call(host,"slot","action=close");
+    auto before=slot.status();
+    check(call(host,"controller","action=on")==204 && call(host,"controller","action=on")==204,"on");
+    auto shown=get(host,"/api/controller")->body;
+    auto token=field(shown,"token");
+    struct stat info{};
+    check(token.size()==64 && field(shown,"url")==remote.address() && stat((home+"/controller.token").c_str(),&info)==0 && (info.st_mode&0777)==0600,"a private token");
+    check(get(host,"/api/messages")->body.find(token)==std::string::npos && get(guest,"/api/slot")->body.find(token)==std::string::npos,"nobody else sees it");
+
+    // The game master
+    auto master=[&](const std::string& path,const std::string& form="",const httplib::Headers& headers={}) {
+        httplib::Client client(remote.address());
+        return client.Post("/v1/"+token+path,headers,form,type);
+    };
+    auto state=[&](const std::string& query="") { return get({},"/v1/"+token+"/casino"+query)->body; };
+    auto wrong=token;
+    wrong.back()=wrong.back()=='a' ? 'b' : 'a';
+    check(state().rfind(R"({"version":"1.2.3","change":)",0)==0 && state().find(R"("open":false,"busy":null,"disk":true)")!=std::string::npos,"the state");
+    check(get({},"/v1/"+wrong+"/casino")->status==403 && get({},"/v1/"+token.substr(1)+"/casino")->status==403 && get({},"/v1//casino")->status==403 && get({},"/v1/")->status==403,"wrong tokens");
+    check(get({{"Origin","http://example.org"}},"/v1/"+token+"/casino")->status==403 && get({{"Host","example.org"}},"/v1/"+token+"/casino")->status==403 &&
+          master("/visit/x/end","now=1",{{"Origin","http://example.org"}})->status==403 && master("/visit/x/end",std::string(3000,'x'))->status==413,"the other checks stay");
+    check(get({},"/v1/"+token+"/visit/x")->status==404 && get({},"/v1/"+token+"/other")->status==404 && master("/casino")->status==404 && master("/game/x/other","balance=1")->status==404,"nothing else");
+    const std::string ann="0197aaaa-0000-7000-8000-000000000001", ben="0197aaaa-0000-7000-8000-000000000002";
+    const std::vector<std::pair<std::string,std::string>> fields={{"game","slot"},{"name","%3Cb%3EAnn+%26+%22Co%22"},{"balance","5000"},{"price","100"},{"symbol","C"},
+                                                                {"position","after"},{"back","http%3A%2F%2F192.168.1.2%2Fme"}};
+    auto form=[&](const std::string& other="",const std::string& value="",bool leave=false) {
+        std::string all;
+        for (const auto& [name,text]:fields) if (!(leave && name==other)) all+=(all.empty() ? "" : "&")+name+"="+(name==other ? value : text);
+        return all;
+    };
+    for (const auto& [name,text]:fields) check(master("/visit/"+ann,form(name,"",true))->status==400,("missing "+name).c_str());
+    for (auto [name,value]:{std::pair{"game","poker"},{"name",""},{"name","12345678901234567890123456789012345678901"},{"balance","1.5"},{"balance",""},{"price","0"},{"price","x"},
+                            {"position","left"},{"symbol","%0A"},{"back","javascript%3Aalert(1)"},{"back","ftp%3A%2F%2Fa%2F"},{"back",""}})
+        check(master("/visit/"+ann,form(name,value))->status==400,name);
+    check(master("/visit/abc",form())->status==400 && master("/visit/"+ann+"/link")->status==404 && master("/visit/"+ann+"/end")->status==404 && !slot.active(),"nobody is there");
+    check(master("/visit/"+ann,form())->status==200 && master("/visit/"+ann,form("symbol",""))->status==200 && slot.active(),"seated");
+    check(master("/visit/"+ben,form())->status==423 && master("/visit/"+ben,form("game","roulette"))->status==409,"in use");
+
+    // The link for the phone
+    auto link=[&] {
+        auto answer=master("/visit/"+ann+"/link");
+        auto url=field(answer->body,"url"), start=remote.address()+"/#play=";
+        check(answer->status==200 && url.rfind(start,0)==0 && url.size()==start.size()+32,"a link");
+        return url.substr(start.size());
+    };
+    auto enter=[&](const std::string& code,int wanted=204) {
+        httplib::Client client(remote.address());
+        auto answer=client.Post("/api/play",{{"X-Fireplace","1"}},"action=enter&code="+code,type);
+        check(answer->status==wanted,"exchange the code");
+        auto cookie=answer->get_header_value("Set-Cookie");
+        if (wanted!=204) { check(cookie.empty(),"no cookie"); return httplib::Headers{}; }
+        check(cookie.rfind("fireplace_play=",0)==0 && cookie.find("; Path=/api/play; HttpOnly; SameSite=Strict")!=std::string::npos,"its own cookie");
+        return httplib::Headers{{"X-Fireplace","1"},{"Cookie",cookie.substr(0,cookie.find(';'))}};
+    };
+    auto code=link();
+    auto player=enter(code), tablet=enter(link());
+    enter(code,410);
+    enter("",410);
+    code=link();
+    skipped+=181;
+    enter(code,410);
+    check(get(player,"/api/play")->status==200 && get(tablet,"/api/play")->status==200 && get({},"/api/play")->status==401 && get(guest,"/api/play")->status==401,"two phones of one visit");
+    auto seen=get(player,"/api/play")->body;
+    check(seen.find(R"("visit":{"name":"<b>Ann & \"Co\"","back":"http://192.168.1.2/me")")!=std::string::npos && seen.find(R"("credit":5000,"seated":1)")!=std::string::npos &&
+          seen.find(R"("unit":{"price":100,"symbol":"C","position":"after"})")!=std::string::npos,"the player's page");
+    check(get(guest,"/api/slot")->body.find("5000")==std::string::npos && get(guest,"/api/slot")->body.find("192.168.1.2")==std::string::npos,"others don't see the balance");
+
+    // The cookie opens nothing else
+    for (const char* path:{"state","messages","library","download?id=1","videos","slot","accounts","vouchers","cashier","controller","ytdlp","ytdlp/log?id=1"})
+        check(get(player,std::string("/api/")+path)->status==401,path);
+    for (auto [path,text]:{std::pair{"settings","name=power&value=0"},{"message","text=Hi&effect=flames&seconds=60&frequency=100"},{"manage","id=1&action=remove"},{"clear",""},{"screen","action=power&value=0"},
+                           {"button","action=export&create=1"},{"add-log",""},{"chemicals","action=add&chemical=copper&scoops=1"},{"restart",""},{"logout",""},{"admin","action=login&pin=0427"},
+                           {"library","action=rescan"},{"playlist","action=create&name=x"},{"music","action=play"},{"video","action=play&id=1"},{"slot","action=push&taps=1"},
+                           {"cashier","action=off"},{"controller","action=off"},{"ytdlp","action=install"}})
+        check(call(player,path,text)==401,path);
+    { httplib::Client client(remote.address()); check(client.Post("/api/upload",player,"test","audio/mpeg")->status==401,"upload"); }
+    for (const char* action:{"open","close","credit&amount=100","reset","payout","payin","name&name=Zoe","personal&on=0","separate&on=1","absorb","remove&account=1","refund&account=1",
+                             "trigger&event=fry","cash","offer","link&code=1","inspect&code=1","unlink","on","off","token","dance",""})
+        check(call(player,"play",std::string("action=")+action)==400,action);
+    check(call({{"Cookie",player.find("Cookie")->second}},"play","action=select&fruits=lemon&stake=1")==403,"the page's own header");
+    check(remote.state().burn.power && remote.state().burn.count()==4 && slot.active() && slot.controlled(),"nothing has happened");
+
+    // The game master waits for news, and nobody else has to wait for that
+    auto number=[&] { auto text=state(); auto from=text.find("\"change\":")+9; return text.substr(from,text.find(',',from)-from); };
+    auto now=number();
+    auto start=Clock::now();
+    check(now==number(),"nothing new");
+    state("?after="+now);
+    auto took=Clock::now()-start;
+    check(took>1900ms && took<3s,"two seconds at the most");
+    start=Clock::now();
+    state("?after=1");
+    check(Clock::now()-start<500ms,"at once if something is new");
+    std::vector<std::future<std::string>> polls;
+    for (int i=0; i<6; ++i) polls.push_back(std::async(std::launch::async,[&]{ return state("?after="+now); }));
+    std::this_thread::sleep_for(200ms);
+    start=Clock::now();
+    std::vector<std::future<int>> phones;
+    for (int i=0; i<10; ++i) phones.push_back(std::async(std::launch::async,[&]{ return get(player,"/api/play")->status; }));
+    for (auto& p:phones) check(p.get()==200,"phones");
+    check(Clock::now()-start<1s && remote.state().burn.power,"everybody else goes on");
+    check(call(player,"play","action=select&fruits=lemon&stake=2")==204 && call(player,"play","action=spin&fruits=lemon&stake=2")==204,"a bet");
+    int asked=0;
+    for (auto& p:polls) asked+=p.get().find("\"state\":\"asked\"")!=std::string::npos;
+    check(asked==4 && Clock::now()-start<1500ms,"the news arrive at once, and only four may wait");
+    auto text=state();
+    auto id=text.substr(text.find("\"games\":[{\"id\":\"")+16,32);
+    check(text.find(R"("game":"slot","state":"asked","bet":200,"win":null,"on":"lemon","result":null})")!=std::string::npos,"the bet");
+    check(call(player,"play","action=spin&fruits=lemon&stake=1")==409,"one bet at a time");
+    check(master("/game/"+id+"/accept")->status==400 && master("/game/"+std::string(32,'0')+"/accept","balance=1")->status==404 && master("/game/"+id+"/refuse","balance=1&reason=mood")->status==400,"answers have to be complete");
+    check(master("/game/"+id+"/accept","balance=4800")->status==200 && master("/game/"+id+"/accept","balance=4800")->status==200,"accepted");
+    text=state();
+    check(text.find("\"state\":\"running\"")!=std::string::npos && text.find("\"win\":null")!=std::string::npos && get(player,"/api/play")->body.find("\"result\":null")!=std::string::npos &&
+          get(guest,"/api/slot")->body.find("\"phase\":\"spin\"")!=std::string::npos,"it runs, and nobody knows how it ends");
+
+    // What others can't do while somebody plays
+    for (const char* action:{"open&machine=slot","open&machine=roulette","select&fruits=lemon&stake=1","spin&fruits=lemon&stake=1","bet&spot=17&amount=100","roll","hold&reel=0&on=1","take","shoo","move&lane=1","hop","leave",
+                             "payout","payin","name&name=Zoe","cash","offer","link&code=1","inspect&code=1","unlink"})
+        check(call(guest,"slot",std::string("action=")+action)==409,action);
+    for (const char* action:{"credit&amount=100","credit&amount=100&account=1","reset","reset&account=1","personal&on=1","personal&on=0","separate&on=1","absorb","remove&account=1","refund&account=1","trigger&event=fry","trigger&event=stop","name&name=Zoe","cash","open"})
+        check(call(host,"slot",std::string("action=")+action)==409,action);
+    check(get(host,"/api/accounts")->status==409 && get(host,"/api/cashier")->status==409 && call(host,"cashier","action=off")==409 && get(guest,"/api/vouchers")->status==409,"no money here");
+    check(call(guest,"slot","action=push&taps=1")==423 && call(guest,"slot","action=close")==423 && call(guest,"video","action=play&id=1")==423 && call(guest,"restart","")==423,"nobody interrupts a player");
+    check(call(host,"video","action=play&id=1")==404 && call(host,"restart","")==500,"except for an admin");
+    httplib::Client machine(remote.address());
+    auto button=[&](const char* name) {
+        auto url=field(machine.Post("/api/button",host,std::string("action=show&control=")+name,type)->body,"url");
+        return machine.Post(url.substr(url.find("/button/")))->status;
+    };
+    check(button("slot-credit")==409 && button("slot-1")==409,"the URL for credits is off");
+    check(call(host,"admin","action=deactivate")==409 && call(host,"controller","action=off")==409 && call(guest,"admin","action=deactivate")==403 &&
+          get(host,"/api/controller")->body.find("\"games\":[{\"id\":\""+id)!=std::string::npos && slot.controlled(),"a game is not settled");
+    skipped+=30;
+    waitFor([&]{ return state().find("\"state\":\"finished\"")!=std::string::npos; },"finished");
+    check(call(player,"play","action=spin&fruits=lemon&stake=1")==425 && master("/game/"+id+"/settled","balance=5000")->status==200 && master("/game/"+id+"/settled","balance=1")->status==200 &&
+          get(player,"/api/play")->body.find(R"("credit":5000,"seated":1)")!=std::string::npos,"settled");
+    check(button("slot-main")==204 && state().find("\"state\":\"asked\"")!=std::string::npos,"button URLs act for the player");
+    text=state();
+    id=text.substr(text.find("\"games\":[{\"id\":\"")+16,32);
+    check(master("/game/"+id+"/refuse","balance=100&reason=closed")->status==200 && get(player,"/api/play")->body.find("\"why\":\"closed\"")!=std::string::npos,"refused");
+    skipped+=6;
+    check(call(player,"play","action=spin&fruits=lemon&stake=1")==504,"no connection to the game master");
+    state();
+
+    // The end of a visit
+    check(master("/visit/"+ann+"/end","now=0")->status==200 && get(player,"/api/play")->status==401 && call(tablet,"play","action=select&fruits=lemon&stake=1")==401 &&
+          get(player,"/api/play")->get_header_value("Set-Cookie").find("Max-Age=0")!=std::string::npos,"the cookie ends with the visit");
+    check(master("/visit/"+ann,form())->status==200 && get(player,"/api/play")->status==401,"also if the player comes back");
+    player=enter(link());
+    check(call(player,"play","action=leave")==204 && get(player,"/api/play")->status==401 && state().find("\"visits\":[]")!=std::string::npos,"I'm done");
+    check(master("/visit/"+ben,form("game","roulette"))->status==200 && state().find("\"roulette\":7")!=std::string::npos,"roulette");
+    code=field(master("/visit/"+ben+"/link")->body,"url");
+    player=enter(code.substr(code.find('=')+1));
+    check(call(player,"play","action=bet&spot=red&amount=200")==204 && call(player,"play","action=bet&spot=17&amount=100")==204 && call(player,"play","action=wipe")==204 &&
+          call(player,"play","action=again")==400 && call(player,"play","action=bet&spot=17&amount=100")==204 && call(player,"play","action=roll")==204 &&
+          state().find("\"on\":\"17\"")!=std::string::npos && call(guest,"slot","action=bet&spot=17&amount=100")==409,"chips");
+    text=state();
+    id=text.substr(text.find("\"games\":[{\"id\":\"")+16,32);
+    check(master("/game/"+id+"/refuse","balance=100&reason=balance")->status==200 && state().find("\"games\":[]")!=std::string::npos,"refused at the table");
+
+    // Another token, and the way back
+    auto old=token;
+    check(call(host,"controller","action=token")==204,"a new token");
+    token=field(get(host,"/api/controller")->body,"token");
+    check(token.size()==64 && token!=old && get({},"/v1/"+old+"/casino")->status==403 && get({},"/v1/"+token+"/casino")->status==200,"the old one is gone");
+    check(master("/visit/"+ben+"/end","now=1")->status==200 && master("/visit/"+ann,form())->status==200,"the slot machine again");
+    slot.spin(1,1,ann);
+    text=state();
+    id=text.substr(text.find("\"games\":[{\"id\":\"")+16,32);
+    check(master("/game/"+id+"/accept","balance=4900")->status==200 && call(host,"admin","action=deactivate&lose=1")==409 && call(host,"admin","action=deactivate&lose="+id)==204,"an admin gives up a game");
+    check(!slot.controlled() && !std::filesystem::exists(home+"/controller.token") && !std::filesystem::exists(home+"/controller.tsv") && get({},"/v1/"+token+"/casino")->status==403 &&
+          master("/game/"+id+"/settled","balance=1")->status==403 && get(player,"/api/play")->status==401,"off");
+    auto credit=[](const std::string& s) { auto at=s.find("\"credit\":"); return s.substr(at,s.find(",\"stake\"",at)-at); };
+    check(credit(slot.status())==credit(before) && get(host,"/api/messages")->body.find(R"("admin":{"active":0)")!=std::string::npos,"the old credits are back");
+}
+
 void checkScreen(const std::string& file) {
     for (int m=0;m<1440;++m)
         check(ScreenSchedule::parse(ScreenSchedule::format(m))==m,"round trip local times");
@@ -591,6 +809,7 @@ int main(int argc, char**) {
     checkPairings(dir+"/home");
     checkCashier(dir+"/cashier");
     checkAdmins(dir+"/admins");
+    checkController(dir+"/controller");
     checkScreen(dir+"/schedule");
     bool monitor=true;
     ScreenPower screen(dir+"/screen.conf",[&](std::optional<bool> target){

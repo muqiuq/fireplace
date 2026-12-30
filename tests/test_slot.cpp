@@ -1,5 +1,6 @@
 #include "purses.hpp"
 #include "slot.hpp"
+#include "visits.hpp"
 
 #include <algorithm>
 #include <array>
@@ -11,7 +12,10 @@
 #include <functional>
 #include <future>
 #include <iostream>
+#include <memory>
+#include <mutex>
 #include <random>
+#include <regex>
 #include <set>
 #include <stdexcept>
 #include <thread>
@@ -2047,17 +2051,567 @@ void threads(const fs::path& dir) {
     audio.join();
     draw.join();
 }
+
+// The controller mode. The test plays the game master.
+struct Casino {
+    using Machine=Slot::Machine;
+    static constexpr const char* ann="11111111-1111-4111-8111-111111111111";
+    static constexpr const char* ben="22222222-2222-4222-8222-222222222222";
+    static constexpr const char* cleo="33333333-3333-4333-8333-333333333333";
+    struct Game { std::string id, visit, game, state, win, on, result; int bet=0; };
+    fs::path dir;
+    // The disk's thread also starts games, so this clock is shared.
+    std::mutex mutex;
+    std::deque<int> numbers;
+    Slot::Clock::time_point time{1h};
+    std::unique_ptr<Slot> m;
+
+    explicit Casino(fs::path folder,bool on=true) : dir(std::move(folder)) {
+        fs::create_directories(dir);
+        start();
+        if (on) check(m->control(true)==204 && m->controlled(),"controller mode on");
+        m->hear();
+    }
+    ~Casino() { chmod(dir.c_str(),0700); }
+    Slot::Options options() {
+        return {[this](int n) {
+            std::lock_guard<std::mutex> guard(mutex);
+            if (numbers.empty()) return 0;
+            int value=numbers.front();
+            numbers.pop_front();
+            return value%n;
+        },[this]{ std::lock_guard<std::mutex> guard(mutex); return time; },{},{}};
+    }
+    void start() { m.reset(); m=std::make_unique<Slot>(dir/"slot.tsv",options()); }
+    // What the disk has at this moment is all that is left.
+    std::unique_ptr<Casino> cut(const char* name) {
+        auto to=dir.parent_path()/(dir.filename().string()+"-"+name);
+        fs::create_directories(to);
+        // Only whole files: a temporary one may get its real name at this very moment.
+        for (const char* name:{"slot.tsv","controller.tsv"})
+            if (fs::exists(dir/name)) fs::copy_file(dir/name,to/name,fs::copy_options::overwrite_existing);
+        return std::make_unique<Casino>(to,false);
+    }
+    // The game master asks all the time.
+    void wait(double seconds,bool asks=true) {
+        {
+            std::lock_guard<std::mutex> guard(mutex);
+            time+=std::chrono::duration_cast<Slot::Clock::duration>(std::chrono::duration<double>(seconds));
+        }
+        if (asks) m->hear();
+        m->active();
+    }
+    int seat(const char* id,Machine machine=Machine::Slot,int balance=5000,const char* name="Ann",int price=100) {
+        Slot::Arrival a;
+        a.id=id;
+        a.name=name;
+        a.back="http://192.168.1.2/me";
+        a.machine=machine;
+        a.balance=balance;
+        a.unit={price,"C",false};
+        return m->arrive(a);
+    }
+    std::string json() { return m->report(false,"1").json; }
+    bool says(const std::string& text) { return json().find(text)!=std::string::npos; }
+    bool shows(const std::string& text,const char* who="") { return m->status(who).find(text)!=std::string::npos; }
+    std::vector<Game> games() {
+        static const std::regex row(R"re(\{"id":"([0-9a-f]{32})","visit":"([^"]*)","game":"(\w+)","state":"(\w+)","bet":(\d+),"win":(null|\d+),"on":"([^"]*)","result":(null|"[^"]*")\})re");
+        auto text=json();
+        std::vector<Game> all;
+        for (std::sregex_iterator i(text.begin(),text.end(),row), end; i!=end; ++i)
+            all.push_back({(*i)[1],(*i)[2],(*i)[3],(*i)[4],(*i)[6],(*i)[7],(*i)[8],std::stoi((*i)[5])});
+        return all;
+    }
+    Game only() {
+        auto all=games();
+        check(all.size()==1,"one game");
+        return all[0];
+    }
+    Game of(const char* visit) {
+        for (auto& g:games()) if (g.visit==visit) return g;
+        throw std::runtime_error("no game of this visit");
+    }
+    // Things that wait for the disk happen in the background.
+    template<class Done> void until(Done done,const char* what) {
+        for (int i=0; i<500; ++i) {
+            if (done()) return;
+            std::this_thread::sleep_for(10ms);
+        }
+        check(false,what);
+    }
+    void finished(const char* what) { until([&]{ auto all=games(); return !all.empty() && std::all_of(all.begin(),all.end(),[](const Game& g) { return g.state=="finished"; }); },what); }
+    // The light goes to a field, and the reels stop as told.
+    void light(int field,std::array<int,3> reels={feather,egg,pan},std::initializer_list<int> more={}) {
+        int now=m->view()->light;
+        std::lock_guard<std::mutex> guard(mutex);
+        numbers={((field-now)%20+20)%20,reels[0],reels[1],reels[2],feather,egg,pan};
+        numbers.insert(numbers.end(),more);
+    }
+    // A bet that is booked
+    std::string bet(unsigned picks=lemon,int stake=1) {
+        check(m->spin(picks,stake,ann)==204,"asks for the bet");
+        auto id=only().id;
+        check(m->accept(id,4000)==200 && only().state=="running","the light turns");
+        return id;
+    }
+};
+
+void booking(const fs::path& dir) {
+    using Machine=Slot::Machine;
+    Casino c(dir/"booking");
+    auto& m=*c.m;
+    check(c.says(R"("open":false,"busy":null,"disk":true,"pot":0,"game":null,"phase":"idle","seats":{"slot":1,"roulette":8},"visits":[],"games":[])"),"an empty casino");
+    check(c.seat(c.ann)==200 && m.active() && c.says(R"("seats":{"slot":0,"roulette":0},"visits":[{"id":"11111111-1111-4111-8111-111111111111","game":"slot","idle":0}])"),"seated");
+    check(c.seat(c.ben)==423 && c.seat(c.ben,Machine::Roulette)==409,"the machine is in use");
+    check(c.seat(c.ann,Machine::Slot,4321,"Anna")==200 && c.shows(R"("name":"Anna","credit":4321,"seated":1)",c.ann),"a known visit gets a new name and balance");
+    c.seat(c.ann);
+
+    // Accepted
+    check(m.spin(0,1,c.ann)==400 && m.spin(lemon,1,c.ben)==423 && m.spin(lemon,1,"phone")==423,"who and what");
+    check(m.spin(lemon|bell,2,c.ann)==204,"asks");
+    auto g=c.only();
+    check(g.visit==c.ann && g.game=="slot" && g.state=="asked" && g.bet==400 && g.win=="null" && g.on=="lemon, bell" && g.result=="null","the question");
+    c.wait(2.9);
+    check(m.view()->phase==Phase::Idle && m.view()->asking && !m.view()->played && c.only().state=="asked" && m.view()->message=="One moment…","nothing turns before the answer");
+    check(m.spin(lemon,1,c.ann)==409 && m.select(bell,1)==409,"one question at a time");
+    check(m.accept("00000000000000000000000000000000",5)==404,"an unknown game never starts");
+    c.light(1);                                             // Lemon
+    check(m.accept(g.id,4600)==200 && m.view()->phase==Phase::Spin && c.only().state=="running" && c.shows("\"credit\":4600,\"seated\"",c.ann),"accepted");
+    c.wait(1);
+    check(m.accept(g.id,1)==200 && c.shows("\"credit\":4600,\"seated\"",c.ann) && m.view()->serial==1 && m.view()->at>=1,"accepting twice changes nothing");
+    check(m.settled(g.id,0)==409 && m.refuse(g.id,"closed",0)==409 && c.only().state=="running","a running game can't be settled or refused");
+    c.wait(5.4);
+    check(c.only().win=="null" && c.only().state=="running" && !c.shows("lemon\",\"three",c.ann),"no result before the light stops");
+    c.wait(.2);
+    c.finished("the end is saved");
+    g=c.only();
+    check(g.win=="500" && g.result=="\"lemon\"" && c.shows("\"payout\":500",c.ann),"the whole win at once");
+    check(c.shows("\"credit\":4600,\"seated\"",c.ann),"Fireplace never pays by itself");
+    check(m.spin(lemon,1,c.ann)==425 && c.games().size()==1,"nothing new before the old game is settled");
+    check(m.settled(g.id,5100)==200 && c.games().empty() && c.shows("\"credit\":5100,\"seated\"",c.ann),"settled");
+    check(m.settled(g.id,1)==200 && c.shows("\"credit\":5100,\"seated\"",c.ann) && m.accept(g.id,1)==404,"settled twice");
+
+    // Refused
+    check(m.spin(lemon,1,c.ann)==204,"asks");
+    g=c.only();
+    check(m.refuse(g.id,"balance",30)==200 && c.games().empty() && !m.view()->asking && m.view()->phase==Phase::Idle &&
+          c.shows("\"why\":\"balance\"",c.ann) && c.shows("\"credit\":30,\"seated\"",c.ann),"refused");
+    check(m.accept(g.id,30)==404 && m.spin(lemon,1,c.ann)==402,"and now there is too little");
+    c.wait(6);
+    check(m.view()->message.find("balance")==std::string::npos && m.view()->message.find("credits")==std::string::npos &&
+          c.shows("Your balance is too low",c.ann) && !c.shows("too low"),"only the player learns that");
+    c.seat(c.ann);
+
+    // No answer
+    check(m.spin(lemon,1,c.ann)==204,"asks");
+    g=c.only();
+    c.wait(3.01);
+    check(c.only().state=="void" && !m.view()->asking && m.view()->phase==Phase::Idle && c.shows("\"why\":\"connection\"",c.ann),"void after three seconds");
+    check(m.accept(g.id,1)==409 && m.view()->phase==Phase::Idle && c.only().state=="void" && c.shows("\"credit\":5000,\"seated\"",c.ann),"too late");
+    check(m.spin(lemon,1,c.ann)==425 && m.settled(g.id,5000)==200 && c.games().empty() && m.accept(g.id,1)==404,"the bet goes back");
+
+    // No connection
+    c.wait(5.1,false);
+    check(m.spin(lemon,1,c.ann)==504 && c.games().empty(),"nobody asks, so nobody can bet");
+    m.hear();
+
+    // The keyboard acts for the player
+    c.light(0);
+    check(m.press(Slot::Key::Main) && c.only().state=="asked" && m.accept(c.only().id,4900)==200,"the keyboard asks as well");
+    // The end of the visit waits for the game
+    check(m.depart(c.ann,false)==200 && m.view()->phase==Phase::Spin && c.says("\"visits\":[{") && m.depart(c.ben,false)==404,"after the game");
+    c.wait(6.6);
+    c.finished("finished");
+    check(c.says("\"visits\":[]") && c.says("\"slot\":1") && m.spin(lemon,1,c.ann)==409 && !c.shows("\"visit\":",c.ann),"the visit is over");
+    check(m.settled(c.only().id,0)==200,"settled after the visit");
+
+    // At once
+    check(c.seat(c.ann)==200,"seated again");
+    c.light(4,{pan,pan,pan});
+    c.bet();
+    c.wait(12);
+    check(m.view()->phase==Phase::Fry && m.depart(c.ann,true)==200 && m.view()->phase==Phase::Idle && c.says("\"visits\":[]"),"at once");
+    c.finished("interrupted");
+    check(c.only().win=="200","the average prize");
+    m.settled(c.only().id,0);
+
+    // A bet without an answer dies with the visit.
+    check(c.seat(c.ann)==200 && m.spin(lemon,1,c.ann)==204 && m.depart(c.ann,true)==200 && c.only().state=="void" && !m.view()->asking &&
+          m.accept(c.only().id,0)==409,"called off");
 }
 
-int main(int argc,char**) {
+void outages(const fs::path& dir) {
+    using Machine=Slot::Machine;
+    {
+        Casino c(dir/"outages");
+        auto& m=*c.m;
+        c.seat(c.ann);
+        m.spin(lemon,1,c.ann);
+        auto id=c.only().id;
+        {
+            auto after=c.cut("asked");
+            check(after->m->controlled() && after->games().empty() && after->m->accept(id,1)==404,"asked: forgotten");
+        }
+        // The disk is full
+        chmod(c.dir.c_str(),0500);
+        check(m.accept(id,4900)==500 && m.view()->phase==Phase::Idle && !m.view()->played && c.only().state=="void" && c.says("\"disk\":false") &&
+              c.shows("\"why\":\"disk\"",c.ann),"no game without the disk");
+        check(m.accept(id,4900)==409,"and not later either");
+        chmod(c.dir.c_str(),0700);
+        check(c.cut("disk")->games().empty() && m.settled(id,5000)==200,"nothing was saved");
+        c.light(1);
+        id=c.bet();
+        check(c.says("\"disk\":true"),"the disk is back");
+        {
+            auto after=c.cut("running");
+            after->finished("running: finished");
+            auto g=after->only();
+            check(g.id==id && g.visit==c.ann && g.win=="250" && g.bet==100 && g.on=="lemon" && g.result=="\"lemon\"" && after->says("\"visits\":[]"),"with its prize");
+            check(after->cut("again")->only().state=="finished","and again");
+            check(after->m->settled(id,1)==200,"settled");
+            after->start();
+            check(after->games().empty() && after->m->controlled(),"settled games are gone after a restart");
+        }
+        // The end can't be saved
+        chmod(c.dir.c_str(),0500);
+        c.wait(6.6);
+        std::this_thread::sleep_for(200ms);
+        check(m.view()->phase==Phase::Idle && c.only().state=="running" && c.only().win=="null" && c.says("\"disk\":false"),"not finished before it is saved");
+        chmod(c.dir.c_str(),0700);
+        c.start();
+        c.finished("finished after a restart");
+        check(c.only().id==id && c.only().win=="250","the same win");
+        check(c.m->arrive({c.ann,"Ann","http://a/",Machine::Slot,5000,{100,"C",false}})==200,"back again");
+        c.m->hear();
+        check(c.m->spin(lemon,1,c.ann)==425,"still not settled");
+        c.m->settled(id,5000);
+    }
+    {
+        // A party game
+        Casino c(dir/"party");
+        c.seat(c.ann);
+        c.light(4,{pan,pan,pan});
+        c.bet(bell,2);
+        c.wait(12);
+        check(c.m->view()->phase==Phase::Fry,"fry");
+        std::this_thread::sleep_for(100ms);
+        auto after=c.cut("party");
+        after->finished("a party game");
+        check(after->only().win=="400" && after->only().bet==200,"the average prize");
+        // The program ends normally
+        c.start();
+        c.finished("a normal end");
+        check(c.only().win=="400","the same");
+    }
+    {
+        // The ball rolls
+        Casino c(dir/"ball");
+        c.seat(c.ann,Machine::Roulette);
+        check(c.m->bet(17,200,c.ann)==204 && c.m->bet(roulette::Red,100,c.ann)==204,"chips");
+        c.numbers={17};
+        check(c.m->roll(c.ann)==204 && c.m->accept(c.only().id,4700)==200,"rolls");
+        auto after=c.cut("ball");
+        after->finished("the ball");
+        check(after->only().win=="7200" && after->only().on=="17, red" && after->only().result=="\"17\"","the ball has decided already");
+    }
+}
+
+void rounds(const fs::path& dir) {
+    using Machine=Slot::Machine;
+    Casino c(dir/"rounds");
+    auto& m=*c.m;
+    check(c.seat(c.ann,Machine::Roulette)==200 && c.seat(c.ben,Machine::Roulette,5000,"Ben",250)==200 && c.seat(c.cleo,Machine::Roulette,5000,"Cleo")==200 &&
+          c.says("\"seats\":{\"slot\":0,\"roulette\":5}"),"three players");
+    check(m.bet(1,100,"phone")==423 && m.wipe("phone")==423 && m.bet(1,100)==409,"paired phones only watch");
+    m.bet(17,100,c.ann);
+    m.bet(roulette::Red,200,c.ben);
+    m.bet(4,300,c.cleo);
+    check(m.allowed(c.ann)==204 && m.allowed(c.cleo)==204 && m.allowed("phone")==423 && m.allowed("phone",true)==423,"only players");
+    check(m.view()->message=="9 C on the table","in the unit of each player");
+    check(m.roll(c.ann)==204 && m.roll(c.ben)==204 && c.games().empty(),"the others wait for Cleo");
+    check(m.roll(c.cleo)==204 && c.games().size()==3 && m.view()->phase==Phase::Idle && m.view()->message=="No more bets!","asked together");
+    check(m.bet(1,100,c.ann)==409 && m.leave(c.ann)==409,"no more bets");
+    c.numbers={17};
+    check(m.accept(c.of(c.ann).id,4900)==200 && m.view()->phase==Phase::Idle && c.of(c.ann).state=="accepted","one has to wait for the others");
+    check(m.refuse(c.of(c.ben).id,"balance",150)==200 && m.view()->phase==Phase::Idle,"one is refused");
+    check(m.accept(c.of(c.cleo).id,4700)==200 && m.view()->phase==Phase::Roll && m.view()->total==400,"the ball rolls for the others");
+    check(c.games().size()==2 && c.of(c.ann).state=="running" && c.of(c.cleo).state=="running" && c.shows("\"why\":\"balance\"",c.ben),"two bets");
+    c.wait(8);
+    check(!c.shows("\"pocket\":\"17\"",c.ann) && !c.says("\"result\":\"17\"") && !c.says("3600"),"the ball still rolls");
+    c.wait(.5);
+    check(c.shows("\"pocket\":\"17\"",c.ann) && c.of(c.ann).state=="running","it lies still");
+    c.wait(.6);
+    c.finished("all at once");
+    check(c.of(c.ann).win=="3600" && c.of(c.cleo).win=="0" && c.of(c.ann).result=="\"17\"" && c.shows("\"payout\":3600",c.ann),"the wins");
+    check(m.view()->message=="17 BLACK! Ann wins 36 C!","the display shows the unit");
+    m.settled(c.of(c.ann).id,8500);
+    // Cleo's game is not settled, so only she can't go on.
+    m.bet(1,100,c.cleo);
+    check(m.roll(c.cleo)==425,"Cleo waits");
+    m.bet(2,100,c.ann);
+    check(m.bet(3,200,c.ben)==402 && m.bet(3,100,c.ben)==204,"Ben has less");
+    check(m.roll(c.ann)==204,"the last bets");
+    c.wait(14.9);
+    check(c.games().size()==1,"still time");
+    // Nobody waits any longer, and nobody waits for the disk while it draws.
+    c.wait(.2);
+    check(m.view()->asking && c.games().size()==3 && c.of(c.ann).state=="asked" && c.shows("\"why\":\"unsettled\"",c.cleo),"the time for the last bets is over");
+    check(c.of(c.ben).bet==100 && c.shows("},\"total\":100,",c.ben) && c.shows("},\"total\":0,",c.cleo),"Cleo gets the chips back");
+}
+
+void lastBets(const fs::path& dir) {
+    using Machine=Slot::Machine;
+    Casino c(dir/"last");
+    auto& m=*c.m;
+    c.seat(c.ann,Machine::Roulette);
+    c.seat(c.ben,Machine::Roulette,5000,"Ben");
+    c.seat(c.cleo,Machine::Roulette,5000,"Cleo");
+    m.bet(17,100,c.ann);
+    m.bet(18,100,c.ben);
+    m.bet(19,100,c.cleo);
+    m.roll(c.ann);
+    c.wait(15.1);
+    check(c.games().size()==3 && m.view()->asking,"asks for everybody with chips");
+    check(m.accept(c.of(c.ann).id,1)==200 && m.accept(c.of(c.ben).id,2)==200,"two answers");
+    c.numbers={18};
+    c.wait(3.01);
+    // This time the disk's thread starts the ball.
+    c.until([&]{ return m.view()->phase==Phase::Roll; },"the ball rolls without the third");
+    check(c.of(c.cleo).state=="void" && c.of(c.ann).state=="running" && m.accept(c.of(c.cleo).id,1)==409 && m.view()->total==200,"without an answer");
+    auto after=c.cut("disk");
+    after->finished("saved before the ball rolled");
+    check(after->games().size()==2 && after->of(c.ben).win=="3600","both bets");
+    // Ending a visit at once never tells the result early.
+    check(m.depart(c.ben,true)==200 && c.of(c.ben).state=="running","the ball decides");
+    // Somebody new must not inherit his bet.
+    check(c.seat("44444444-4444-4444-8444-444444444444",Machine::Roulette,700,"Dora")==200 &&
+          c.shows("\"name\":\"Dora\",\"credit\":700","44444444-4444-4444-8444-444444444444") && m.view()->guests.size()==3 && m.view()->guests.back().staked==0,"a new player");
+    c.wait(9.1);
+    c.until([&]{ return c.of(c.ben).state=="finished"; },"finished");
+    check(c.of(c.ben).win=="3600" && c.of(c.ann).win=="0","the wins");
+}
+
+void jackpots(const fs::path& dir) {
+    Casino c(dir/"jackpots");
+    auto& m=*c.m;
+    c.seat(c.ann);
+    // A quick game, a pair of nothing, and a party game: one win at the end.
+    c.light(4,{sling,sling,sling},{19,0,0,int(Mini::Race)-1});
+    auto id=c.bet(lemon,5);
+    c.wait(6.51);
+    check(m.view()->phase==Phase::Ready,"a quick game first");
+    int most=0;
+    bool quiet=true;
+    std::string seen;
+    for (int i=0; i<2000 && m.view()->phase!=Phase::Idle; ++i) {
+        auto g=c.only();
+        quiet=quiet && g.state=="running" && g.win=="null" && g.result=="null";
+        most=std::max(most,m.view()->payout);
+        c.wait(.1);
+    }
+    c.finished("finished");
+    check(quiet && m.view()->treat>0 && m.view()->prize>0 && c.only().win==std::to_string(m.view()->payout) &&
+          m.view()->payout==m.view()->treat+m.view()->prize && most==m.view()->payout,"everything in one win");
+    check(c.games().size()==1 && m.settled(id,5000)==200,"reported once");
+    c.wait(1);
+    check(c.games().empty(),"and never again");
+    // The golden egg with the pot. A slow button is enough.
+    c.light(4,{egg,egg,egg});
+    id=c.bet(lemon|bell,5);
+    int pot=m.view()->pot;
+    check(pot>0 && c.says("\"pot\":"+std::to_string(pot)),"the pot of this mode");
+    c.wait(6.51+1.8+2.8);
+    check(m.view()->phase==Phase::Push,"push");
+    c.wait(9.55);
+    check(m.view()->phase==Phase::Hatch && c.says("\"pot\":"+std::to_string(pot)) && c.only().state=="running","nobody knows yet that the pot is gone");
+    check(m.view()->laid==Laid::Fried,"nor what comes");
+    for (int i=0; i<4000 && m.view()->phase!=Phase::Idle; ++i) c.wait(.1);
+    c.finished("finished");
+    check(m.view()->laid==Laid::Golden && c.only().win==std::to_string(10000+pot) && c.says("\"pot\":0"),"the pot is in the win");
+    m.settled(id,5000);
+    // More than an account in Fireplace could hold
+    check(c.seat(c.ann,Slot::Machine::Slot,1000000)==200,"a rich player");
+    c.light(1);
+    c.bet();
+    c.wait(6.6);
+    c.finished("finished");
+    check(c.only().win=="250" ,"nothing is cut off");
+}
+
+void seats(const fs::path& dir) {
+    using Machine=Slot::Machine;
+    Casino c(dir/"seats");
+    auto& m=*c.m;
+    auto visits=[&] { auto text=c.json(); int n=0; for (size_t at=0; (at=text.find("\"idle\":",at))!=std::string::npos; ++at) ++n; return n; };
+    c.seat(c.ann);
+    c.wait(29);
+    check(c.seat(c.ben,Machine::Slot,5000,"Ben")==423 && m.allowed(c.ann)==204 && m.allowed(c.ben)==423 && m.allowed("phone")==423,"Ann is still there");
+    c.wait(29);
+    check(c.seat(c.ben)==423,"a tap counts");
+    c.wait(1.5);
+    check(c.seat(c.ben,Machine::Slot,5000,"Ben")==200 && visits()==1 && m.depart(c.ann,false)==404 && m.view()->player=="Ben","after 30 seconds the seat is free");
+    c.wait(31);
+    check(c.seat(c.ann,Machine::Roulette)==200 && visits()==1 && m.view()->machine==Machine::Roulette,"and the machine as well");
+    // Up to eight at the table
+    std::string id="55555555-5555-4555-8555-555555555550";
+    for (int i=0; i<7; ++i) { id.back()=char('0'+i); check(c.seat(id.c_str(),Machine::Roulette)==200,"a place"); }
+    check(c.seat(c.ben,Machine::Roulette)==422 && c.says("\"roulette\":0") && c.seat(c.ben)==409,"full");
+    for (int i=0; i<7; ++i) { id.back()=char('0'+i); c.wait(4.5); if (i!=3) check(m.wipe(id)==204,"a tap"); }
+    check(m.wipe(c.ann)==204 && c.says("\"roulette\":1") && c.seat(c.ben,Machine::Roulette)==200 && visits()==8,"one was away");
+    id.back()='3';
+    check(m.depart(id,false)==404,"that one lost the place");
+    // Five minutes, also while others play
+    for (int i=0; i<11; ++i) { c.wait(28); check(m.bet(1,0,c.ben)==204 && (i==9 || visits()==(i<9 ? 8 : 1)),"five minutes without a tap"); }
+    check(m.active(),"Ben plays on");
+    // Links for phones
+    check(m.invite(c.ann,"abc")==404 && m.invite(c.ben,"abc")==200 && !m.enter("abd","key") && m.enter("abc","key") && !m.enter("abc","other") &&
+          m.visitor("key")==c.ben && m.visitor("other").empty() && m.visitor("").empty(),"a link works once");
+    m.invite(c.ben,"def");
+    c.wait(100); m.wipe(c.ben);
+    c.wait(81);
+    check(!m.enter("def","late"),"and for three minutes");
+    m.invite(c.ben,"ghi");
+    check(m.enter("ghi","second") && m.visitor("second")==c.ben && m.visitor("key")==c.ben,"several phones");
+    m.close();
+    check(m.visitor("key").empty() && visits()==0 && c.says("\"open\":false"),"nothing after the visit");
+}
+
+void switching(const fs::path& dir) {
+    using Machine=Slot::Machine;
+    auto read=[](const fs::path& file) { std::ifstream in(file); return std::string(std::istreambuf_iterator<char>(in),{}); };
+    Casino c(dir/"switching",false);
+    auto* m=c.m.get();
+    std::string name;
+    m->open();
+    check(m->credit(3000)==204 && m->personalise(true,"ann")==204 && m->play(Machine::Slot,"ann")==204,"normal accounts");
+    check(m->control(true)==409 && !m->controlled(),"not while somebody plays");
+    c.light(4);
+    check(m->spin(lemon,5,"ann")==204 && m->control(true)==409,"not during a game");
+    c.wait(40);
+    m->hear();
+    Voucher code;
+    check(m->cash("ann",100,[](int,int) { return std::string("CODE"); },"2026-01-01",code)==204 && code.amount==2500,"a code");
+    check(m->credit(700,1)==204 && m->offer("ann").size()==8,"more");
+    m->close();
+    c.start();
+    m=c.m.get();
+    auto file=read(c.dir/"slot.tsv");
+    auto accounts=m->accounts("ann");
+    check(has(*m,"\"pot\":10,") && has(*m,"\"eggs\":1,") && m->control(true)==204 && m->control(true)==204 && m->controlled(),"on");
+    check(has(*m,"\"pot\":0,") && has(*m,"\"eggs\":0,") && has(*m,"\"controller\":1") && m->accounts("ann").find("\"accounts\":[]")!=std::string::npos,"an empty machine");
+    c.start();
+    m=c.m.get();
+    m->hear();
+    check(m->controlled() && has(*m,"\"pot\":0,"),"the mode survives a restart");
+    check(c.seat(c.ann)==200,"a player");
+    // Everything that has to do with Fireplace's own money
+    auto bank=[](int,int) { return std::string("X"); };
+    check(m->credit(100)==409 && m->credit(100,1)==409 && m->reset()==409 && m->reset(1)==409 && m->payOut("ann")==409 && m->payIn("ann")==409 &&
+          m->rename("ann","Zoe")==409 && m->rename(c.ann,"Zoe")==409 && m->remove(1)==409 && m->personalise(false,"ann")==409 && m->offer("ann").empty() &&
+          m->inspect("ann","1",name)==409 && m->link("ann","1")==409 && m->unlink("ann")==409 && m->cash("ann",100,bank,"",code)==409 &&
+          m->cash(c.ann,100,bank,"",code)==409 && m->settle("CODE",false)==409 && m->absorb("ann")==409 && m->trigger("fry","ann")==409 && m->trigger("stop")==409 &&
+          m->play(Machine::Slot,"ann")==409 && m->play(Machine::Roulette,"ann")==409 && m->leave(c.ann,true)==409,"off in this mode");
+    check(m->account("ann",true)=="ann" && !m->mayClose("ann") && c.shows("\"credit\":0,\"seated\":0","ann"),"a paired phone");
+    c.light(4);
+    c.bet(lemon,5);
+    c.wait(7);
+    c.finished("finished");
+    check(m->control(false)==409 && m->control(false,{"x"})==409 && m->controlled(),"a game is not settled");
+    check(m->books().find(R"("name":"Ann","game":"slot","state":"finished","bet":"5 C","win":"0 C")")!=std::string::npos,"the warning");
+    check(read(c.dir/"slot.tsv")==file,"the normal file was never touched");
+    check(m->control(false,{c.only().id})==204 && !m->controlled() && !fs::exists(c.dir/"controller.tsv") && c.games().empty() && !m->active(),"off");
+    check(m->accounts("ann")==accounts && has(*m,"\"pot\":10,") && has(*m,"\"eggs\":1,"),"everything is back");
+    c.start();
+    check(c.m->accounts("ann")==accounts && read(c.dir/"slot.tsv")==file && !c.m->controlled(),"also after a restart");
+    // Neither on nor off without the disk
+    chmod(c.dir.c_str(),0500);
+    check(c.m->control(true)==500 && !c.m->controlled(),"no disk");
+    chmod(c.dir.c_str(),0700);
+    check(c.m->control(true)==204,"on again");
+    check(c.says("\"games\":[]"),"with nothing from the last time");
+    std::ofstream(c.dir/"controller.tsv")<<"damaged";
+    // The destructor would repair it, so look at a copy.
+    auto after=c.cut("damaged");
+    check(after->m->controlled() && has(*after->m,"\"pot\":0,"),"a damaged file is no reason to play for the normal credits");
+    Slot memory{fs::path{}};
+    check(memory.control(true)==500,"the mode needs a disk");
+}
+
+void units() {
+    Unit c{100,"C",false}, odd{250,"$",true}, tiny{33,"",false}, plain;
+    check(c.money(100)=="1 C" && c.money(250)=="2.50 C" && c.money(123456)=="1’234.56 C" && c.money(5)=="0.05 C","one credit is a hundredth");
+    check(odd.money(100)=="$ 2.50" && odd.money(200)=="$ 5" && tiny.money(100)=="0.33" && tiny.money(50)=="0.16","rounded down");
+    check(plain.money(1250)=="1’250 C" && plain.number(1250)=="1’250" && plain.chip(500)=="500" && plain.chip(1500)=="1.5k" && plain.chip(20000)=="20k","as before");
+    check(c.chip(100)=="1" && odd.chip(100)=="2.50" && c.chip(150000)=="1.5k","chips");
+    check(visits::uuid(Casino::ann) && !visits::uuid("11111111-1111-4111-8111-11111111111") && !visits::uuid("11111111x1111-4111-8111-111111111111"),"visit ids");
+    check(visits::address("http://192.168.1.2:3000/me?a=1#b") && visits::address("https://home.example/") && !visits::address("javascript:alert(1)") &&
+          !visits::address("//x") && !visits::address("http://") && !visits::address("http://a/\"x") && !visits::address("http://a/ b") && !visits::address(""),"the way back");
+    auto a=visits::secret(32), b=visits::secret(32);
+    check(a.size()==32 && a!=b && a.find_first_not_of("0123456789abcdef")==std::string::npos,"secrets");
+}
+
+void crowd(const fs::path& dir) {
+    // Everybody at once, with a real clock.
+    using Machine=Slot::Machine;
+    auto folder=dir/"crowd";
+    fs::create_directories(folder);
+    Slot m(folder/"slot.tsv");
+    check(m.control(true)==204,"on");
+    std::atomic<bool> stop{false};
+    std::string id="55555555-5555-4555-8555-555555555550";
+    std::vector<std::string> all;
+    for (int i=0; i<4; ++i) { id.back()=char('0'+i); all.push_back(id); m.arrive({id,"P","http://a/",Machine::Roulette,100000,{100,"C",false}}); }
+    std::thread draw([&]{ while (!stop) { m.view(); m.status(all[0]); } });
+    std::thread audio([&]{ std::vector<float> s(1024); while (!stop) m.mix(s.data(),512); });
+    std::thread master([&]{
+        static const std::regex asked(R"re("id":"([0-9a-f]{32})","visit":"[^"]*","game":"\w+","state":"asked")re");
+        while (!stop) {
+            m.hear();
+            auto text=m.report(false,"1").json;
+            for (std::sregex_iterator i(text.begin(),text.end(),asked), end; i!=end; ++i) m.accept((*i)[1],99900);
+            m.await(m.pulse(),20ms);
+        }
+    });
+    std::vector<std::thread> players;
+    for (const auto& who:all) players.emplace_back([&,who]{ m.bet(3,100,who); m.roll(who); m.bet(4,100,who); });
+    for (auto& t:players) t.join();
+    bool rolls=false;
+    for (int i=0; i<2000 && !rolls; ++i) {
+        // Whoever has put new chips on the table is not ready any more.
+        for (const auto& who:all) m.roll(who);
+        rolls=m.view()->phase==Phase::Roll;
+        std::this_thread::sleep_for(5ms);
+    }
+    m.close();
+    stop=true;
+    for (auto* t:{&draw,&audio,&master}) t->join();
+    check(rolls && !m.active(),"the ball rolls for everybody");
+}
+
+}
+
+int main(int argc,char** argv) {
     try {
-        if (argc>1) { payback(); return 0; }            // Only the simulated evenings
+        const bool controller=argc>1 && argv[1]==std::string("controller");
+        if (argc>1 && !controller) { payback(); return 0; } // Only the simulated evenings
         auto dir=(fs::temp_directory_path()/"fireplace-slot-XXXXXX").string();
         check(mkdtemp(dir.data())!=nullptr,"test directory");
         struct Cleanup {
             std::string path;
             ~Cleanup() { chmod(path.c_str(),0700); std::error_code e; fs::remove_all(path,e); }
         } cleanup{dir};
+        auto mode=[&] {
+            units();
+            booking(dir);
+            outages(dir);
+            rounds(dir);
+            lastBets(dir);
+            jackpots(dir);
+            seats(dir);
+            switching(dir);
+            crowd(dir);
+        };
+        if (controller) { mode(); std::cout<<"Controller mode tests passed\n"; return 0; }
         rules();
         reels();
         pairs();
@@ -2089,6 +2643,7 @@ int main(int argc,char**) {
         hardware();
         sound();
         threads(dir);
+        mode();
         std::cout<<"Slot machine tests passed\n";
         return 0;
     } catch (const std::exception& e) {
