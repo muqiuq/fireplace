@@ -251,21 +251,26 @@ private:
     bool ending=false;
 };
 
-std::string readCookie(const Request& req,const std::string& name) {
+// A browser may send the same name more than once, if it has an old cookie for another path.
+std::vector<std::string> readCookies(const Request& req,const std::string& name) {
     const std::string prefix=name+"=";
+    std::vector<std::string> found;
     std::istringstream cookies(req.get_header_value("Cookie"));
     std::string item;
     while (std::getline(cookies>>std::ws,item,';')) {
-        if (item.compare(0,prefix.size(),prefix)==0) return item.substr(prefix.size());
+        if (item.compare(0,prefix.size(),prefix)==0) found.push_back(item.substr(prefix.size()));
     }
-    return {};
+    return found;
 }
 
-std::string pairingCookie(const Request& req) { return readCookie(req,"fireplace_pairing"); }
+std::string pairingCookie(const Request& req) {
+    auto found=readCookies(req,"fireplace_pairing");
+    return found.empty() ? std::string{} : found.front();
+}
 
-// A player of the game master. It ends with the visit, and the browser sends it nowhere else.
+// A player of the game master. It is worth nothing after the visit.
 void setPlayCookie(Response& res,const std::string& secret) {
-    res.set_header("Set-Cookie","fireplace_play="+secret+"; Path=/api/play; HttpOnly; SameSite=Strict"+(secret.empty() ? "; Max-Age=0" : ""));
+    res.set_header("Set-Cookie","fireplace_play="+secret+"; Path=/api/; HttpOnly; SameSite=Strict"+(secret.empty() ? "; Max-Age=0" : ""));
 }
 
 void setPairingCookie(Response& res,const std::string& secret) {
@@ -391,30 +396,45 @@ struct Remote::Impl {
     // Call with lock held. Browser pairings survive app restarts. Existing
     // API clients can still use their short-lived Authorization header.
     // The key belongs to this browser alone. With it, the slot machine finds the account.
-    struct Identity { int owner=0; std::string pairing, key; };
+    // `visit` is the seat of a player whom the game master has sent. The rights come from the
+    // pairing if there is one. `guest` has only the visit, and never becomes an admin.
+    struct Identity { int owner=0; std::string pairing, key, visit; bool guest=false; };
+    struct Player { std::string visit; int serial=0; };
+    Player visiting(const Request& req) {
+        Player player;
+        if (slot) for (const auto& secret:readCookies(req,"fireplace_play"))
+            if (player.visit.empty() && !secret.empty()) player.visit=slot->visitor(sha256(secret),&player.serial);
+        return player;
+    }
     Identity authenticate(const Request& req,Response& res,Clock::time_point now) {
+        auto player=visiting(req);
         if (req.has_header("Authorization")) {
             auto it=sessions.find(req.get_header_value("Authorization"));
             if (it==sessions.end() || it->second.expires<=now) return {};
-            return {it->second.owner,{},sha256(it->first)};
+            return {it->second.owner,{},sha256(it->first),player.visit};
         }
         auto secret=pairingCookie(req);
         auto digest=pairings.identify(secret);
-        if (digest.empty()) return {};
+        if (digest.empty()) {
+            if (player.visit.empty()) return {};
+            // Owners of pairings are positive, so these are never the same.
+            return {-player.serial,{},player.visit,player.visit,true};
+        }
         auto [it,added]=pairedOwners.try_emplace(digest,nextOwner);
         if (added) ++nextOwner;
         if (req.path=="/api/messages" && req.get_header_value("X-Fireplace-Renew")=="1")
             setPairingCookie(res,secret);
-        return {it->second,digest,digest};
+        return {it->second,digest,digest,player.visit};
     }
 
     bool isAdmin(const Request& req,const Identity& who) {
+        if (who.guest) return false;
         if (!who.pairing.empty()) return admins.includes(who.pairing);
         auto it=sessions.find(req.get_header_value("Authorization"));
         return it!=sessions.end() && !it->second.admin.empty() && it->second.admin==admins.ticket();
     }
     // Without a PIN, everybody who is paired may do everything.
-    bool trusted(const Request& req,const Identity& who) { return !admins.active() || isAdmin(req,who); }
+    bool trusted(const Request& req,const Identity& who) { return !who.guest && (!admins.active() || isAdmin(req,who)); }
 
     void administer(const Request& req,Response& res,const Identity& who,Clock::time_point now) {
         auto action=req.get_param_value("action"), pin=req.get_param_value("pin");
@@ -543,7 +563,9 @@ struct Remote::Impl {
     }
 
     // Only a paired viewer may receive a message list or see their own text.
-    void status(Response& res,int viewer=0,bool admin=false,const std::string& browser={}) {
+    void status(Response& res) { status(res,Identity{},false); }
+    void status(Response& res,const Identity& who,bool admin) {
+        const int viewer=who.owner;
         std::ostringstream out;
         const auto& burn=display.burn;
         out<<"{\"heat\":"<<display.heat<<",\"speed\":"<<display.speed
@@ -577,7 +599,7 @@ struct Remote::Impl {
         }
         if (music) out<<",\"music\":"<<music->status();
         if (video) out<<",\"video\":"<<video->status();
-        if (slot) out<<",\"slot\":"<<slot->status(slot->account(browser,admin),admin ? browser : std::string{});
+        if (slot) out<<",\"slot\":"<<slot->status(who.visit.empty() ? slot->account(who.key,admin) : who.visit,admin ? who.key : std::string{});
         if (!program.path.empty()) {
             auto now=fingerprint(program.path);
             out<<",\"app\":{\"version\":\""<<program.version<<"\",\"launch\":\""<<launch
@@ -591,7 +613,7 @@ struct Remote::Impl {
                <<",\"remaining\":"<<(last ? std::ceil(last->schedule.seconds-last->elapsed) : 0)
                <<",\"frequency\":"<<(last ? last->schedule.frequency : 100)<<"}";
         } else {
-            out<<",\"admin\":{\"active\":"<<admins.active()<<",\"me\":"<<admin<<'}'
+            out<<",\"paired\":"<<!who.guest<<",\"admin\":{\"active\":"<<admins.active()<<",\"me\":"<<admin<<'}'
                <<",\"cashier\":"<<(admins.active() && cashier.ready());
             out<<",\"messages\":[";
             bool first=true;
@@ -782,6 +804,8 @@ struct Remote::Impl {
         const auto& owner=who.owner;
         const auto& pairing=who.pairing;
         if (!owner) { res.status=401; return; }
+        // Only a pairing can become an admin or end here. A visit has "I'm done" instead.
+        if (who.guest && (req.path=="/api/admin" || req.path=="/api/logout")) { res.status=403; return; }
         if (req.path=="/api/admin") {
             administer(req,res,who,now);
             if (res.status==204 && req.get_param_value("action")=="deactivate") later.last=who.key;
@@ -862,7 +886,7 @@ struct Remote::Impl {
             messages.items.clear();
         } else if (req.path=="/api/state" || req.path=="/api/messages") {
             bool list=req.path=="/api/messages";
-            status(res,list ? owner : 0,list && admins.active() && isAdmin(req,who),list ? who.key : std::string{});
+            status(res,list ? who : Identity{},list && admins.active() && isAdmin(req,who));
             return;
         } else { res.status=404; return; }
         res.status=204;
@@ -908,7 +932,8 @@ struct Remote::Impl {
                 req.path=="/api/cashier" || req.path=="/api/controller";
             if (reserved && !chief) { res.status=403; return; }
             browser=who.key;
-            key=slot ? slot->account(browser,chief) : browser;
+            // In the casino, a player always acts for the visit.
+            key=!who.visit.empty() ? who.visit : slot ? slot->account(browser,chief) : browser;
             available=display.audioAvailable;
             guards=admins.active();
         }
@@ -1110,8 +1135,7 @@ struct Remote::Impl {
         }
     }
 
-    // The phone of a player whom the game master has sent. Its cookie only works here, and
-    // only for the moves in the casino.
+    // The casino of a player whom the game master has sent: the seat, the balance and the moves.
     void playing(const Request& req,Response& res) {
         if (!slot) { res.status=503; return; }
         auto action=req.get_param_value("action");
@@ -1122,10 +1146,9 @@ struct Remote::Impl {
             res.status=in ? 204 : 410;
             return;
         }
-        auto secret=readCookie(req,"fireplace_play");
-        auto who=secret.empty() ? std::string{} : slot->visitor(sha256(secret));
+        auto who=visiting(req).visit;
         if (who.empty()) {
-            if (!secret.empty()) setPlayCookie(res,{});
+            if (!readCookies(req,"fireplace_play").empty()) setPlayCookie(res,{});
             res.status=401;
         } else if (req.method=="GET") json(res,slot->status(who));
         else if (action=="leave") res.status=slot->depart(who,false)==200 ? 204 : 401;

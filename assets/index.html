@@ -35,7 +35,12 @@
     <h1>Casino</h1>
     <p id="visitText" role="status"></p>
     <a class="primary" id="overLink" rel="noreferrer" hidden>My account</a>
+    <button type="button" class="outline" id="overConnect">Connect with the PIN</button>
   </section>
+  <div id="visitBar" hidden>
+    <div><b id="visitName"></b> <span id="visitBalance"></span></div>
+    <button type="button" class="outline" id="showCasino">Only the casino</button>
+  </div>
   <div id="controls" hidden>
     <section class="card" id="fire">
       <div class="scene">
@@ -250,6 +255,7 @@
     <section class="card" id="slot" aria-labelledby="slotTitle" hidden>
       <div class="row">
         <h1 id="slotTitle">Casino</h1>
+        <button type="button" class="outline" id="showAll" hidden>Show everything</button>
         <button id="openMoney" class="outline">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
           Add credits

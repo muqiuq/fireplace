@@ -270,7 +270,7 @@ folder. The token is in `controller.token` with access rights 0600.
 | 500 | The disk can’t be written |
 
 ```json
-{"version":"1.1.29","change":418,"open":true,"busy":null,"disk":true,"pot":1240,
+{"version":"1.1.31","change":418,"open":true,"busy":null,"disk":true,"pot":1240,
  "game":"roulette","phase":"idle","seats":{"slot":0,"roulette":5},
  "visits":[{"id":"0197…","game":"roulette","idle":4}],
  "games":[{"id":"9f3c…","visit":"0197…","game":"roulette","state":"finished","bet":200,"win":3600,"on":"red, 17","result":"17"}]}
@@ -282,8 +282,20 @@ while the mode is on, so waiting requests don’t hold up the phones.
 The Makefile raises `CPPHTTPLIB_LISTEN_BACKLOG` from 5 to 64. Linux drops connections above this number, and they only come back a second later.
 
 **Phones of players** open `/#play=<code>`. The page removes the code from the address and exchanges it at `POST /api/play` for the cookie
-`fireplace_play`, which browsers only send to `/api/play`. That is the only route which knows the cookie: `GET` for the status, `POST` for the
-moves. All other routes still ask for the pairing. `GET` and `POST /api/controller` are the switch for admins, with the actions `on`, `off` and `token`.
+`fireplace_play`. `GET /api/play` returns the status of the casino for this visit, and `POST` makes the moves. The cookie counts only as long as
+the visit lasts, because `SlotMachine::visitor()` looks for it in the open visits.
+
+`authenticate()` in `src/remote.cpp` decides for every other route who is asking:
+
+| The browser has | `owner` | Rights | In the casino |
+| --- | --- | --- | --- |
+| A pairing | Of the pairing | Of the pairing, also as admin | Watches |
+| A visit (`guest`) | A negative number, new for every visit | Of a paired phone, never an admin: `trusted()` is false and `/api/admin` and `/api/logout` return 403 | The visit |
+| Both | Of the pairing | Of the pairing, also as admin | The visit |
+
+The page has two views. `onlyCasino` shows just the casino and asks only `/api/play`. In the full view, `refresh()` runs as for a paired phone, and
+`paired` in the answer says whether there is a pairing. `showView()` switches without a request that changes anything, and
+`sessionStorage` keeps the view. `GET` and `POST /api/controller` are the switch for admins, with the actions `on`, `off` and `token`.
 `off` needs the ids of all open games in `lose`, so nobody can lose one that the question didn’t show.
 
 `build/release/test_slot controller` runs only the tests of this mode, in about four seconds.

@@ -576,7 +576,7 @@ void checkController(const std::string& home) {
         check(answer->status==wanted,"exchange the code");
         auto cookie=answer->get_header_value("Set-Cookie");
         if (wanted!=204) { check(cookie.empty(),"no cookie"); return httplib::Headers{}; }
-        check(cookie.rfind("fireplace_play=",0)==0 && cookie.find("; Path=/api/play; HttpOnly; SameSite=Strict")!=std::string::npos,"its own cookie");
+        check(cookie.rfind("fireplace_play=",0)==0 && cookie.find("; Path=/api/; HttpOnly; SameSite=Strict")!=std::string::npos,"its own cookie");
         return httplib::Headers{{"X-Fireplace","1"},{"Cookie",cookie.substr(0,cookie.find(';'))}};
     };
     auto code=link();
@@ -592,15 +592,6 @@ void checkController(const std::string& home) {
           seen.find(R"("unit":{"price":100,"symbol":"C","position":"after"})")!=std::string::npos,"the player's page");
     check(get(guest,"/api/slot")->body.find("5000")==std::string::npos && get(guest,"/api/slot")->body.find("192.168.1.2")==std::string::npos,"others don't see the balance");
 
-    // The cookie opens nothing else
-    for (const char* path:{"state","messages","library","download?id=1","videos","slot","accounts","vouchers","cashier","controller","ytdlp","ytdlp/log?id=1"})
-        check(get(player,std::string("/api/")+path)->status==401,path);
-    for (auto [path,text]:{std::pair{"settings","name=power&value=0"},{"message","text=Hi&effect=flames&seconds=60&frequency=100"},{"manage","id=1&action=remove"},{"clear",""},{"screen","action=power&value=0"},
-                           {"button","action=export&create=1"},{"add-log",""},{"chemicals","action=add&chemical=copper&scoops=1"},{"restart",""},{"logout",""},{"admin","action=login&pin=0427"},
-                           {"library","action=rescan"},{"playlist","action=create&name=x"},{"music","action=play"},{"video","action=play&id=1"},{"slot","action=push&taps=1"},
-                           {"cashier","action=off"},{"controller","action=off"},{"ytdlp","action=install"}})
-        check(call(player,path,text)==401,path);
-    { httplib::Client client(remote.address()); check(client.Post("/api/upload",player,"test","audio/mpeg")->status==401,"upload"); }
     for (const char* action:{"open","close","credit&amount=100","reset","payout","payin","name&name=Zoe","personal&on=0","separate&on=1","absorb","remove&account=1","refund&account=1",
                              "trigger&event=fry","cash","offer","link&code=1","inspect&code=1","unlink","on","off","token","dance",""})
         check(call(player,"play",std::string("action=")+action)==400,action);
@@ -699,6 +690,150 @@ void checkController(const std::string& home) {
           master("/game/"+id+"/settled","balance=1")->status==403 && get(player,"/api/play")->status==401,"off");
     auto credit=[](const std::string& s) { auto at=s.find("\"credit\":"); return s.substr(at,s.find(",\"stake\"",at)-at); };
     check(credit(slot.status())==credit(before) && get(host,"/api/messages")->body.find(R"("admin":{"active":0)")!=std::string::npos,"the old credits are back");
+}
+
+// A player of the game master has the rights of a paired phone, but only for the visit, and never those of an admin.
+void checkVisitors(const std::string& home) {
+    using namespace std::chrono_literals;
+    const char* type="application/x-www-form-urlencoded";
+    std::filesystem::create_directories(home+"/videos");
+    SlotMachine slot(home+"/slot.tsv",{[](int) { return 0; },[]{ return std::chrono::steady_clock::now(); },{},{}});
+    Library library(home+"/music",home);
+    Music music(library);
+    VideoLibrary videos(home+"/videos",home);
+    VideoPlayer video(videos);
+    Ytdlp::Options offline;
+    offline.curl=home+"/missing-curl";
+    offline.search={home+"/no-tools"};
+    Ytdlp ytdlp(home+"/yt-dlp",library,offline);
+    Remote remote("assets/",18083,1.f,true,&music,nullptr,home,nullptr,&library,&ytdlp,&videos,&video,&slot,Program{"/nonexistent/fireplace","1.2.3"});
+    using Phone=httplib::Headers;
+    auto post=[&](const Phone& who,const std::string& path,const std::string& form,const std::string& root="/api/") {
+        httplib::Client client(remote.address());
+        return client.Post(root+path,who,form,type);
+    };
+    auto call=[&](const Phone& who,const std::string& path,const std::string& form) { return post(who,path,form)->status; };
+    auto get=[&](const Phone& who,const std::string& path) {
+        httplib::Client client(remote.address());
+        return client.Get("/api/"+path,who);
+    };
+    auto has=[](const std::string& text,const std::string& part) { return text.find(part)!=std::string::npos; };
+    auto field=[](const std::string& text,const std::string& name) {
+        auto from=text.find("\""+name+"\":\"")+name.size()+4;
+        return text.substr(from,text.find('"',from)-from);
+    };
+    auto cookie=[](const httplib::Result& answer) {
+        auto text=answer->get_header_value("Set-Cookie");
+        return text.substr(0,text.find(';'));
+    };
+    const Phone page={{"X-Fireplace","1"}};
+    auto pair=[&] {
+        call(page,"pin","");
+        return cookie(post(page,"login","remember=1&pin="+remote.state().pin));
+    };
+    auto with=[&](const std::string& cookies) { return Phone{{"X-Fireplace","1"},{"Cookie",cookies}}; };
+    auto hostKey=pair();
+    auto host=with(hostKey), guest=with(pair());
+    check(call(host,"admin","action=activate&pin=0427")==204 && call(host,"controller","action=on")==204,"the mode is on");
+    auto token=field(get(host,"controller")->body,"token");
+    auto master=[&](const std::string& path,const std::string& form="") { return post({},token+path,form,"/v1/"); };
+    const std::string ann="0197aaaa-0000-7000-8000-000000000001", ben="0197aaaa-0000-7000-8000-000000000002";
+    auto seat=[&](const std::string& id,const std::string& name) {
+        check(master("/visit/"+id,"game=roulette&name="+name+"&balance=5000&price=100&symbol=C&position=after&back=http%3A%2F%2F192.168.1.2%2Fme")->status==200,"a seat"); };
+    auto enter=[&](const std::string& id,const Phone& phone={{"X-Fireplace","1"}}) {
+        auto url=field(master("/visit/"+id+"/link")->body,"url");
+        return cookie(post(phone,"play","action=enter&code="+url.substr(url.find('=')+1)));
+    };
+    seat(ann,"Ann");
+    seat(ben,"Ben");
+    auto annKey=enter(ann);
+    auto player=with(annKey), tablet=with(enter(ann)), other=with(enter(ben));
+
+    // Everything outside the casino works as for a paired phone
+    auto messages=get(player,"messages")->body;
+    check(has(messages,R"("paired":0,"admin":{"active":1,"me":0})") && has(messages,R"("visit":{"name":"Ann")") && has(messages,R"("credit":5000)") &&
+          has(get(guest,"messages")->body,R"("paired":1)") && !has(get(guest,"messages")->body,R"("visit":{)"),"the whole page");
+    check(has(get(player,"slot")->body,R"("visit":{"name":"Ann")") && !has(get(player,"state")->body,R"("visit":{)"),"the casino belongs to the visit");
+    for (const char* path:{"state","messages","library","download?id=1","videos","slot","accounts","vouchers","cashier","controller","ytdlp","ytdlp/log?id=1"})
+        check(get(player,path)->status==get(guest,path)->status && get(player,path)->status!=401,path);
+    for (auto [path,form]:{std::pair{"settings","name=heat&value=120"},{"settings","name=power&value=0"},{"settings","name=power&value=1"},{"settings","name=slotVolume&value=40"},{"settings","name=autostart&value=1"},
+                           {"add-log",""},{"chemicals","action=add&chemical=copper&scoops=1"},{"chemicals","action=clear"},{"screen","action=power&value=0"},{"button","action=export&create=1"},{"button","action=list"},
+                           {"library","action=rescan"},{"library","action=delete&ids=1"},{"library","action=edit&id=1&title=x"},{"playlist","action=create&name=x"},{"music","action=stop"},{"music","action=play"},
+                           {"video","action=play&id=1"},{"video","action=delete&id=1"},{"video","action=stop"},{"restart",""},{"cashier","action=off"},{"controller","action=off"},{"controller","action=token"},
+                           {"ytdlp","action=install"},{"ytdlp","action=queue&url=https%3A%2F%2Fexample.com%2F"},{"ytdlp","action=dance"},{"slot","action=close"},{"slot","action=open"},{"slot","action=credit&amount=100"},
+                           {"slot","action=spin&fruits=lemon&stake=1"},{"slot","action=bet&spot=17&amount=100"},{"slot","action=personal&on=0"},{"slot","action=trigger&event=fry"},{"slot","action=name&name=Zoe"},{"slot","action=leave"}}) {
+        int mine=call(player,path,form), theirs=call(guest,path,form);
+        check(mine==theirs && mine!=401,(std::string(path)+" "+form).c_str());
+    }
+    check(remote.state().heat==120 && call(player,"video","action=play&id=1")==423 && call(player,"restart","")==423 && call(player,"slot","action=close")==423 &&
+          call(player,"button","action=list")==403 && call(player,"library","action=delete&ids=1")==403,"what needs an admin still does");
+    auto upload=[&](const Phone& who) { httplib::Client client(remote.address()); return client.Post("/api/upload",who,"test","audio/mpeg")->status; };
+    check(upload(player)==upload(guest) && upload(player)!=401,"upload");
+    check(call({{"Cookie",annKey}},"add-log","")==403,"the page's own header");
+
+    // Never an admin, not even with the right PIN or without any
+    for (const char* form:{"action=login&pin=0427","action=logout","action=activate&pin=1111","action=deactivate","action=dance",""}) check(call(player,"admin",form)==403,form);
+    check(call(player,"logout","")==403 && get(player,"messages")->status==200 && slot.controlled(),"nothing to sign out of");
+    std::filesystem::rename(home+"/admin",home+"/away");
+    check(call(guest,"button","action=list")==200 && call(player,"button","action=list")==403 && call(player,"admin","action=activate&pin=1111")==403 && call(player,"library","action=delete&ids=1")==403,"nor without a PIN");
+    std::filesystem::rename(home+"/away",home+"/admin");
+
+    // Each visit has its own messages. Its phones share them.
+    check(call(player,"message","text=Secret&effect=flames&seconds=600&frequency=100")==204 && has(get(player,"messages")->body,"Secret") && has(get(tablet,"messages")->body,"Secret"),"its own message");
+    for (const auto& who:{other,guest,host}) check(!has(get(who,"messages")->body,"Secret") && has(get(who,"messages")->body,R"("effect":"flames")") && call(who,"message","id=1&text=Mine&effect=flames&seconds=60&frequency=100")==403,"nobody else reads or edits it");
+    check(call(guest,"message","text=Paired&effect=smoke&seconds=600&frequency=100")==204 && !has(get(player,"messages")->body,"Paired"),"nor the other way round");
+
+    // Chips and the visit stay, whichever part of the page asks
+    check(call(player,"play","action=bet&spot=17&amount=100")==204 && call(player,"play","action=bet&spot=red&amount=200")==204,"chips");
+    for (int i=0; i<3; ++i) for (const char* path:{"play","messages","library","slot"}) check(get(player,path)->status==200,path);
+    check(has(get(player,"play")->body,R"("bets":{"17":100,"red":200})") && has(get(player,"messages")->body,R"("bets":{"17":100,"red":200})") && has(get(player,"slot")->body,R"("bets":{"17":100,"red":200})"),"the chips stay");
+    // Only the casino counts as a tap
+    auto idle=[&](const std::string& id) {
+        httplib::Client client(remote.address());
+        auto text=client.Get("/v1/"+token+"/casino")->body;
+        auto at=text.find("\"id\":\""+id);
+        return std::stoi(text.substr(text.find("\"idle\":",at)+7));
+    };
+    std::this_thread::sleep_for(1100ms);
+    call(player,"settings","name=heat&value=100");
+    call(player,"add-log","");
+    get(player,"messages");
+    check(idle(ann)>=1 && call(player,"play","action=wipe")==204 && idle(ann)==0,"only taps in the casino count");
+
+    // A paired phone with a visit: the pairing has the rights, and the visit has the seat
+    auto bothKey=hostKey+"; "+enter(ben,host);
+    auto both=with(bothKey);
+    messages=get(both,"messages")->body;
+    check(has(messages,R"("paired":1,"admin":{"active":1,"me":1})") && has(messages,R"("visit":{"name":"Ben")") && has(messages,R"("credit":5000)"),"both in one page");
+    check(call(both,"button","action=list")==200 && get(both,"controller")->status==200 && call(both,"video","action=play&id=1")==404 && call(both,"restart","")==500,"the rights of the admin");
+    check(call(both,"play","action=bet&spot=black&amount=500")==204 && has(get(both,"messages")->body,R"("bets":{"black":500})") && has(get(other,"play")->body,R"("bets":{"black":500})") &&
+          has(get(host,"slot")->body,R"("credit":0,"seated":0)") && call(host,"slot","action=bet&spot=red&amount=100")==409,"the chips of the visit");
+    check(call(both,"play","action=close")==400 && call(both,"slot","action=bet&spot=red&amount=100")==409,"moves only through the visit");
+    // An old cookie for another path comes first.
+    check(get(with("fireplace_play=old; "+annKey),"play")->status==200 && get(with("fireplace_play=old; "+annKey),"messages")->status==200 && get(with("fireplace_play=old"),"messages")->status==401,"the right one of two");
+    // Signing out ends the pairing, not the visit
+    auto thirdKey=pair();
+    auto third=with(thirdKey+"; "+annKey);
+    check(call(third,"logout","")==204 && has(get(third,"messages")->body,R"("paired":0)") && has(get(third,"play")->body,R"("name":"Ann")") && get(with(thirdKey),"messages")->status==401,"the visit goes on");
+
+    // The end
+    check(call(player,"play","action=leave")==204,"I'm done");
+    for (const auto& who:{player,tablet}) {
+        for (const char* path:{"play","state","messages","library","download?id=1","videos","slot","accounts","vouchers","cashier","controller","ytdlp","ytdlp/log?id=1"}) check(get(who,path)->status==401,path);
+        for (const char* path:{"play","settings","message","manage","clear","screen","button","add-log","chemicals","restart","logout","admin","library","playlist","music","video","slot","cashier","controller","ytdlp"})
+            check(call(who,path,"action=push&taps=1&name=heat&value=60")==401,path);
+        check(upload(who)==401,"no upload");
+    }
+    check(remote.state().heat==100 && get(third,"messages")->status==401,"nothing afterwards");
+    seat(ann,"Ann");
+    auto again=with(enter(ann));
+    check(get(player,"messages")->status==401 && get(again,"messages")->status==200 && !has(get(again,"messages")->body,"Secret"),"another visit with the same ID is somebody else");
+    check(master("/visit/"+ben+"/end","now=1")->status==200 && get(both,"play")->status==401 && get(both,"messages")->status==200 && !has(get(both,"messages")->body,R"("visit":{)") &&
+          has(get(both,"messages")->body,R"("me":1)") && get(other,"messages")->status==401,"a paired phone stays paired");
+    check(call(both,"slot","action=close")==204 && get(again,"messages")->status==401,"an admin closes the casino");
+    seat(ann,"Ann");
+    again=with(enter(ann));
+    check(get(again,"messages")->status==200 && call(host,"controller","action=off")==204 && get(again,"messages")->status==401 && get(again,"play")->status==401,"and nothing without the mode");
 }
 
 void checkScreen(const std::string& file) {
@@ -810,6 +945,7 @@ int main(int argc, char**) {
     checkCashier(dir+"/cashier");
     checkAdmins(dir+"/admins");
     checkController(dir+"/controller");
+    checkVisitors(dir+"/visitors");
     checkScreen(dir+"/schedule");
     bool monitor=true;
     ScreenPower screen(dir+"/screen.conf",[&](std::optional<bool> target){

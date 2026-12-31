@@ -370,7 +370,8 @@ public:
     // A phone exchanges a one-time code for its own key. Both end with the visit.
     int invite(const std::string& visit,const std::string& code);
     bool enter(const std::string& code,const std::string& key);
-    std::string visitor(const std::string& key);    // The visit, or empty
+    // The visit, or empty. `serial` is a number that no other visit gets, not even one with the same ID.
+    std::string visitor(const std::string& key,int* serial=nullptr);
 
     void volume(int percent);
     void mix(float* stereo,int frames);

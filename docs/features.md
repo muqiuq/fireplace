@@ -631,15 +631,22 @@ In the mode, the pot and the basket start empty every time you turn it on, and a
 
 - One person plays at the slot machine, or up to eight at the roulette table. The first one decides which game runs. To change it,
   everybody has to stop first.
-- The page shows the casino, the name, the balance, **I’m done** and a link back to the game master. A player can’t control
-  anything else: no fire, music, videos or messages. The link for a phone works once and for three minutes, but several phones can open
-  the same visit, each with its own link.
+- The page starts with only the casino: the name, the balance, **I’m done** and a link back to the game master. The link for a phone works
+  once and for three minutes, but several phones can open the same visit, each with its own link.
+- **Show everything** opens the whole page with fire, music, videos and messages. **Only the casino** at the top goes back. Switching
+  works at any time and changes nothing in the game. Reloading the page keeps the view.
+- As long as the visit lasts, a player can do the same as a paired phone, without a PIN. They can never log in as admin, so everything that
+  needs an admin stays closed.
+- If the phone is also paired, it keeps its own rights, also those of an admin. In the casino it plays with the balance of the visit.
 - After a tap on **SPIN**, nothing turns until the bet is booked. If there is no answer within three seconds, the phone says **No connection to the
   game master. Nothing was taken.**
 - At the roulette table, all bets are asked for together. If one is refused, these chips go back and the ball rolls for the others.
 - The next bet has to wait until the last game is booked.
 - A visit ends with **I’m done**, after 30 seconds without a tap if somebody else needs the place, and after five minutes without a tap in
   any case, also when others play on. It also ends when the casino closes or Fireplace restarts. A game that is running always ends first.
+  Only taps in the casino count, not those for the fire or the music.
+- After the visit, a paired phone shows the normal page. Any other phone loses all access at once. It can go back to the game master or
+  connect with the PIN from the screen.
 
 **What else is different:**
 

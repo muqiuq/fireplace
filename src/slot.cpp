@@ -3766,10 +3766,13 @@ bool SlotMachine::enter(const std::string& code,const std::string& key) {
     return false;
 }
 
-std::string SlotMachine::visitor(const std::string& key) {
+std::string SlotMachine::visitor(const std::string& key,int* serial) {
     auto& p=*impl;
     std::lock_guard<std::mutex> guard(p.lock);
     p.alive();
-    if (!key.empty()) for (const auto& v:p.visits) if (std::find(v.keys.begin(),v.keys.end(),key)!=v.keys.end()) return v.id;
+    if (!key.empty()) for (const auto& v:p.visits) if (std::find(v.keys.begin(),v.keys.end(),key)!=v.keys.end()) {
+        if (serial) *serial=v.purse;
+        return v.id;
+    }
     return {};
 }

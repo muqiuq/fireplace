@@ -13,8 +13,9 @@ let slot = null, slotTimer = 0;
 // Without an admin PIN, everybody who is paired may do everything.
 let admin = {active:0,me:0}, cashier = 0;
 const trusted = () => !admin.active || !!admin.me;
-// The game master has sent this player. The page then only shows the casino, and asks elsewhere.
-let player = false, back = '';
+// The game master has sent this player, and the casino belongs to the visit. The page starts with only the casino.
+// Without a pairing (`guest`), the visit also opens the rest of the page. `over` says why it has ended.
+let player = false, onlyCasino = false, guest = false, back = '', over = '';
 let yt = {revision:-1}, editingSource = false, codeDeadline = 0;
 // The library dialog shows a tab or one artist, album or playlist inside it.
 let view = {tab:'tracks',detail:null}, selecting = false, selection = new Set(), addingTo = null;
@@ -29,11 +30,14 @@ const ranges = [
 ];
 
 function paired(ready) {
-  $('pair').hidden = ready;
+  $('pair').hidden = ready || !!over;
+  $('visitOver').hidden = ready || !over;
+  $('visitText').textContent = over;
   $('controls').hidden = $('online').hidden = !ready;
   if (!ready) {
     ++version;
     connection = null;
+    leaveVisit();
     $('show').hidden = $('hint').hidden = false;
     $('pairError').textContent = '';
     pinDeadline = 0;
@@ -90,7 +94,8 @@ async function request(path, data, errors={}) {
     Object.assign(options,{method:'POST',body:data,signal:AbortSignal.timeout(300000)});
   } else if (data) Object.assign(options,{method:'POST',body:new URLSearchParams(data)});
   let response;
-  try { response = await fetch('/api/'+(player && path==='slot' ? 'play' : path),options); }
+  // Only closing the casino is up to an admin, who needs the pairing for it.
+  try { response = await fetch('/api/'+(player && path==='slot' && data?.action!=='close' ? 'play' : path),options); }
   catch { throw Error('Can’t reach the fire. Check your connection and try again.'); }
   if (errors[response.status] && response.status!==401) throw Error(errors[response.status]);
   const media = /^(library|playlist|ytdlp|music|video|slot)/.test(path);
@@ -114,13 +119,16 @@ async function request(path, data, errors={}) {
     pinDeadline = Date.now();
     throw Error('This PIN has expired or been used. Show a new PIN.');
   }
-  if (response.status === 401 && (player || path==='play')) {
+  if (response.status === 401 && (path==='play' || (player && path==='slot'))) {
     if (player) endVisit();
-    throw Error('Your visit is over.');
+    throw Error(visitEnd);
   }
   if (response.status === 401) {
     if (path === 'login') throw Error('Incorrect PIN. Check the fireplace and try again.');
-    if (current===connection) paired(false);
+    if (current===connection) {
+      if (player) over = visitEnd;
+      paired(false);
+    }
     if (path==='messages' || path==='logout') return null;
     throw Error('Please pair this device again.');
   }
@@ -226,13 +234,14 @@ $('login').onsubmit = async event => {
     if (!connection) report(Error('Allow cookies for this address to stay connected.'));
   } catch (e) { report(e); $('pin').select(); }
 };
-$('logout').onclick = () => slot?.me?.credit ? confirmAction('Sign out with '+credits(slot.me.credit)+'?',
+$('logout').onclick = () => slot?.me?.credit && !player ? confirmAction('Sign out with '+credits(slot.me.credit)+'?',
   'Your credits belong to this browser. After signing out, only an admin can still see them.','Sign out',signOut) : signOut();
 async function signOut() {
   $('logout').disabled = true;
   try {
     await request('logout',{});
-    paired(false);
+    // A visit goes on without the pairing.
+    if (player) { ++version; await refresh(); } else paired(false);
   } catch (e) { report(e); }
   finally { $('logout').disabled = false; }
 }
@@ -274,7 +283,8 @@ function updateAdmin(state={active:0,me:0}) {
   const before = trusted();
   admin = state;
   const on = !!state.active, me = on && !!state.me;
-  $('adminButton').hidden = !on;
+  $('adminButton').hidden = !on || guest;
+  $('logout').hidden = guest;
   $('adminButton').textContent = me ? 'Log out as admin' : 'Log in as admin';
   $('openEndpoints').hidden = $('openMoney').hidden = !trusted();
   // Without a PIN there are no admins, and no debug mode.
@@ -353,12 +363,20 @@ $('adminOff').onclick = async () => {
 
 let refreshing = false;
 async function refresh() {
-  if (!connection || pending || refreshing || player) return;
+  if (!connection || pending || refreshing || onlyCasino) return;
   refreshing = true;
   const previous = version;
   try {
     const state = await request('messages');
-    if (previous !== version || !connection) return;
+    if (previous !== version || !connection || onlyCasino) return;
+    guest = !state.paired;
+    if (state.slot?.visit) {
+      // Another tab may have opened the visit.
+      if (!player && guest && sessionStorage.getItem('player')!=='all') { openVisit(state.slot,false); return; }
+      player = true;
+    } else if (player) leaveVisit(visitEnd);
+    if (over) report(Error(over));
+    over = '';
     paired(true);
     $('online').classList.remove('off');
     $('online').querySelector("span").textContent = 'Connected';
@@ -371,7 +389,7 @@ async function refresh() {
     $('autostart').setAttribute('aria-checked',state.autostart===1);
     $('startupError').textContent = state.autostart===null ?
       'Check the Pi’s autostart folder. Fireplace can’t manage its startup entry.' : '';
-    updateAdmin(state.admin);
+    updateAdmin(guest ? {active:1,me:0} : state.admin);
     cashier = state.cashier;
     updateVideo(state.video);
     state.videoVolume = state.video?.volume ?? 0;
@@ -410,7 +428,10 @@ async function refresh() {
       $('appUpdate').textContent = '';
       $('restartError').textContent = 'Fireplace hasn’t come back. Check it at its screen.';
     }
-    if ($('controls').hidden && connection) $('pairError').textContent = e.message;
+    if ($('controls').hidden && connection) {
+      $('pair').hidden = false;
+      $('pairError').textContent = e.message;
+    }
     else report(e);
   } finally { refreshing = false; }
 }
@@ -2453,6 +2474,7 @@ function updateSlot(s) {
   $('leaveSeat').disabled = visit ? !!visit.ending : !idle;
   $('leaveSeat').textContent = visit?.ending ? 'Leaving after this game' : 'I’m done';
   if (visit) follow(visit);
+  drawView();
   const may = !!s.free;
   for (const b of $('slotMachines').children) {
     const on = !!s.open && b.dataset.machine===s.machine;
@@ -2463,7 +2485,7 @@ function updateSlot(s) {
   $('slot').classList.toggle('roulette',!!s.open && roulette);
   $('slot').classList.toggle('shared',!!s.personal);
   $('slotClose').disabled = !!s.open && !may && !admin.me;
-  $('slotClose').hidden = !!visit;
+  $('slotClose').hidden = !!visit && !admin.me;
   $('slotPanel').hidden = !s.open;
   if ($('slotSay').textContent!==s.message) $('slotSay').textContent = s.message;
   $('slotSay').classList.toggle('won',['prize','treat','winner','emperor'].includes(s.phase) || !!s.result?.payout);
@@ -2578,44 +2600,76 @@ function follow(visit) {
   if (notice>=0 && visit.notice.id!==notice) $('slotMessage').textContent = nothingTaken[visit.notice.why] || 'Nothing was taken.';
   notice = visit.notice.id;
 }
-function showPlayer(text) {
-  document.body.classList.add('player');
-  document.title = 'Casino';
-  for (const id of ['pair','online','controls']) $(id).hidden = true;
-  $('visitOver').hidden = !text;
-  $('visitText').textContent = text;
+const visitEnd = 'Your visit is over. Start again on your own page.';
+// Switching only changes the page. The visit, the chips and a running game stay on the fireplace.
+function drawView() {
+  document.body.classList.toggle('onlyCasino',onlyCasino);
+  document.title = onlyCasino ? 'Casino' : 'Fireplace · Remote';
+  $('visitBar').hidden = !player || onlyCasino;
+  $('showAll').hidden = !player || !onlyCasino;
+  $('visitName').textContent = slot?.visit?.name || '';
+  $('visitBalance').textContent = player ? $('slotCredit').textContent : '';
 }
-function endVisit(text='Your visit is over. Start again on your own page.') {
-  player = false;
-  connection = null;
+function showView(all) {
+  if (!player) return;
+  onlyCasino = !all;
+  sessionStorage.setItem('player',all ? 'all' : 'casino');
+  drawView();
+  scrollTo(0,0);
+  // The rest of the page wasn't kept up to date meanwhile.
+  if (all) refresh();
+}
+$('showAll').onclick = () => showView(true);
+$('showCasino').onclick = () => showView(false);
+function openVisit(state,all) {
+  player = true;
+  onlyCasino = !all;
+  over = '';
+  notice = -1;
+  connection = {renewAt:0};
+  sessionStorage.setItem('player',all ? 'all' : 'casino');
+  ++version;
+  paired(true);
+  // The next answer for the whole page says whether this browser is paired as well.
+  $('logout').hidden = $('adminButton').hidden = true;
+  updateSlot(state);
+  if (all) refresh();
+}
+function leaveVisit(text) {
+  if (text) over = text;
+  player = onlyCasino = guest = false;
   notice = -1;
   sessionStorage.removeItem('player');
-  clearTimeout(slotTimer);
-  slot = null;
-  showPlayer(text);
+  drawView();
 }
+// The seat is gone. A pairing opens the normal page, and without one the fireplace answers 401.
+function endVisit(text=visitEnd) {
+  leaveVisit(text);
+  $('controls').hidden = $('online').hidden = true;
+  clearTimeout(slotTimer);
+  connection = {renewAt:0};
+  ++version;
+  refresh();
+}
+$('overConnect').onclick = () => { over = ''; paired(false); };
 // False if this browser has no visit.
 async function startVisit(code='') {
+  const all = !code && sessionStorage.getItem('player')==='all';
   if (code) try {
     await request('play',{action:'enter',code});
   } catch (e) {
     // The same link may have been opened twice.
+    sessionStorage.removeItem('player');
     if (!await startVisit()) endVisit('This link has expired or was already used. Start again on your own page.');
     return true;
   }
   try {
-    const state = await request('play');
-    player = true;
-    connection = {renewAt:Infinity};
-    admin = {active:1,me:0};
-    notice = -1;
-    sessionStorage.setItem('player','1');
-    ++version;
-    showPlayer('');
-    $('controls').hidden = false;
-    updateSlot(state);
+    openVisit(await request('play'),all);
     return true;
-  } catch { return false; }
+  } catch (e) {
+    if (e.message===visitEnd) leaveVisit(sessionStorage.getItem('player') && visitEnd);
+    return false;
+  }
 }
 const visitCode = () => {
   const code = location.hash.match(/^#play=([0-9a-f]{32})$/)?.[1];
@@ -3478,7 +3532,7 @@ $('copyOutput').onclick = async () => {
 setInterval(updateTimers,250);
 setInterval(refresh,1500);
 document.addEventListener('visibilitychange',()=>{
-  if (document.hidden || player || !$('visitOver').hidden) return;
+  if (document.hidden || onlyCasino || over) return;
   // Another tab may have paired since the login page opened.
   if (!connection && !pinDeadline) connection = {renewAt:0};
   refresh();
@@ -3487,6 +3541,4 @@ document.addEventListener('visibilitychange',()=>{
   const code = visitCode();
   if ((code || sessionStorage.getItem('player')) && await startVisit(code)) return;
   await refresh();
-  // The browser of a player who has opened the address again
-  if (!connection) await startVisit();
 })();
