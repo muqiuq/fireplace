@@ -352,20 +352,12 @@ all YouTube downloads wait, and Fireplace tries again after 15 minutes, 1 hour a
 later. Downloads from other sites continue. **Try now** asks YouTube at once, but doing that often makes it worse.
 Install Deno if the card says that it is missing, and turn off a VPN.
 
-**YouTube cookies:** if it still happens often, Fireplace can log in to YouTube with cookies from your browser.
+**YouTube cookies:** if it still happens often, Fireplace can log in to YouTube with cookies from your browser. Export them with a spare Google account,
+because YouTube can block an account that is used with yt-dlp. Save them as `~/.fireplace/yt-dlp/cookies.txt` on the fireplace computer and tap
+**Check again**. **[The manual](youtube-cookies.md)** shows every step and explains the messages.
 
-1. Use a spare Google account. YouTube can block an account that is used with yt-dlp, for some time or forever.
-2. Open a private browser window and log in to YouTube. Then open `https://www.youtube.com/robots.txt` in the same tab.
-3. Export the cookies of `youtube.com` in the Netscape format, for example with a browser extension. The
-   [yt-dlp FAQ](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp) names some and warns about one that was malware.
-   Close the window without logging out. Otherwise the cookies stop working soon.
-4. Save the file as `~/.fireplace/yt-dlp/cookies.txt` on the fireplace computer. To copy it to a Pi, use `scp`.
-5. Tap **Check again**. The card then says whether the file contains a login.
-
-Fireplace uses the cookies only after YouTube has blocked a download without them, and then for six hours. It gives yt-dlp a copy with nothing but the
-lines for `youtube.com`, and makes your file readable only for you. When the cookies expire, the card tells you, and you
-export them again. **Whoever has this file can use the account.** That is why you can't upload it in the remote, which has no HTTPS. Delete
-the file to stop using it.
+Fireplace uses the cookies only after YouTube has blocked a download without them, and then for six hours. **Whoever has this file can use the
+account.** That is why you can't upload it in the remote, which has no HTTPS. Delete the file to stop using it.
 
 Only download content you have the right to download.
 
